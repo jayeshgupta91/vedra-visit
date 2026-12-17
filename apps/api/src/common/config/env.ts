@@ -1,0 +1,113 @@
+/**
+ * @file env.ts
+ * @module common/config
+ *
+ * Loads and validates the process environment once, at startup (fail fast). Every other part of
+ * the API reads settings from the typed `AppEnv` (injected as `APP_ENV`), never from
+ * `process.env` directly, so a missing or malformed variable stops the server with a clear
+ * message instead of failing later at the first request that needs it.
+ *
+ * Only infrastructure settings and secrets live here (docs/SETUP.md §2). Business behaviour is
+ * configured per tenant/site through ConfigService (SYSTEM_DESIGN §5), not through env vars.
+ */
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+
+/** A 256-bit key written as 64 hex characters (generated with `crypto.randomBytes(32)`). */
+const hexKey = z.string().regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (32 random bytes)');
+
+const postgresUrl = z
+  .url()
+  .refine((v) => /^postgres(ql)?:\/\//.test(v), 'must be a postgresql:// URL');
+
+/** Zod schema of the environment variables the API uses. */
+export const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
+  /** The only browser origin allowed by CORS (credentials are sent, so no wildcard). */
+  WEB_ORIGIN: z.url(),
+  /** Base URL used in links inside notifications. */
+  PUBLIC_WEB_URL: z.url(),
+  /** Runtime connection as the least-privilege `entrygate_app` role (ADR-009). */
+  DATABASE_URL: postgresUrl,
+  /**
+   * Max pooled DB connections. Kept small: the production server has 2 GB RAM shared with
+   * other apps, and Postgres spends ~10 MB per connection (SYSTEM_DESIGN §12).
+   */
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+  JWT_ACCESS_SECRET: hexKey,
+  JWT_REFRESH_SECRET: hexKey,
+  /** HMAC key for ID numbers. Never change after go-live: existing hashes would stop matching. */
+  ID_HASH_KEY: hexKey,
+  /** AES-256-GCM key for channel secrets stored in the DB. */
+  CONFIG_ENCRYPTION_KEY: hexKey,
+  UPLOAD_DIR: z.string().min(1).default('./var/uploads'),
+  // Web Push is configured in step 5; empty values are allowed until then.
+  VAPID_PUBLIC_KEY: z.string().optional().default(''),
+  VAPID_PRIVATE_KEY: z.string().optional().default(''),
+  VAPID_SUBJECT: z.string().optional().default(''),
+});
+
+/** The validated, typed environment. */
+export type AppEnv = z.infer<typeof EnvSchema>;
+
+/** Nest injection token for {@link AppEnv}. */
+export const APP_ENV = Symbol('APP_ENV');
+
+/**
+ * Thrown when the environment is invalid. The message names the offending variables and the
+ * rule they broke, but never their values: secrets must not end up in logs.
+ */
+export class EnvValidationError extends Error {
+  /**
+   * @param problems - One line per invalid variable, e.g. `JWT_ACCESS_SECRET: must be 64 hex…`.
+   */
+  constructor(readonly problems: string[]) {
+    super(`Invalid environment configuration:\n  ${problems.join('\n  ')}`);
+    this.name = 'EnvValidationError';
+  }
+}
+
+/**
+ * Validates a set of environment variables.
+ *
+ * @param source - Usually `process.env`; tests pass a plain object.
+ * @returns The typed environment with defaults applied.
+ * @throws EnvValidationError if any variable is missing or malformed.
+ */
+export function parseEnv(source: Record<string, string | undefined>): AppEnv {
+  const result = EnvSchema.safeParse(source);
+  if (!result.success) {
+    throw new EnvValidationError(
+      result.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),
+    );
+  }
+  return result.data;
+}
+
+/**
+ * Finds the repo-root `.env`. Both `apps/api/src/common/config` (tests, tsx) and
+ * `apps/api/dist/common/config` (compiled) are five directories below the repo root.
+ */
+function rootEnvFile(): string {
+  return path.resolve(import.meta.dirname, '../../../../../.env');
+}
+
+let cached: AppEnv | undefined;
+
+/**
+ * Loads the repo-root `.env` (if present) into `process.env`, validates it and caches the
+ * result. Variables already set in the real environment win, because `process.loadEnvFile`
+ * does not overwrite them; production sets them through PM2 instead of a file.
+ *
+ * @returns The validated environment (same object on every call).
+ * @throws EnvValidationError on invalid configuration.
+ */
+export function loadEnv(): AppEnv {
+  if (cached) return cached;
+  const file = rootEnvFile();
+  if (existsSync(file)) process.loadEnvFile(file);
+  cached = parseEnv(process.env);
+  return cached;
+}

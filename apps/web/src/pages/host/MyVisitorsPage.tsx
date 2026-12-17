@@ -1,0 +1,97 @@
+/**
+ * @file pages/host/MyVisitorsPage.tsx
+ * @module web/pages/host
+ *
+ * Host home: the one-time "Enable alerts" tap (browser autoplay policy: sound only plays after a
+ * user gesture; the choice is remembered), the visitors waiting for me, and my recent visitors
+ * (`GET /visits/mine`: today and the previous 7 days). When the API does not have that endpoint
+ * yet (404) only this session's decisions show.
+ * Governing permission: none beyond the host area; deciding needs approval.decide.
+ */
+import { Alert, Button, Card, Empty, Flex, Typography } from 'antd';
+import { BellFilled, BellOutlined } from '@ant-design/icons';
+import { useApprovalsMine, useDecidedVisits, useMyVisits } from '@/api/visits';
+import { PendingCard } from '@/features/ring/PendingCard';
+import { setAlertsEnabled, useAlertsEnabled } from '@/features/ring/alertsStore';
+import { useLabels } from '@/i18n/labels';
+import { playTone, unlockAudio } from '@/lib/sound';
+
+/** Host home page. */
+export default function MyVisitorsPage() {
+  const t = useLabels();
+  const alerts = useAlertsEnabled();
+  const pending = useApprovalsMine();
+  const decided = useDecidedVisits();
+  // `GET /visits/mine`: null while the API does not have it (older server), then only this
+  // session's decisions are shown.
+  const mine = useMyVisits();
+  const earlier = mine.data?.filter((v) => v.status !== 'PENDING_APPROVAL') ?? null;
+
+  const enable = async () => {
+    // The tap itself is the user gesture that unlocks sound; play a short test beep as feedback.
+    const ok = await unlockAudio();
+    setAlertsEnabled(true);
+    if (ok) playTone('success');
+  };
+
+  return (
+    <Flex vertical gap={16}>
+      <Typography.Title level={3} style={{ margin: 0 }}>
+        {t('host.visitors.title')}
+      </Typography.Title>
+      <Card styles={{ body: { padding: 16 } }}>
+        {alerts ? (
+          <Flex align="center" justify="space-between" gap={12} wrap>
+            <Typography.Text strong style={{ fontSize: 16 }}>
+              <BellFilled style={{ color: '#389e0d' }} /> {t('host.alerts.on')}
+            </Typography.Text>
+            <Button onClick={() => setAlertsEnabled(false)}>{t('host.alerts.off')}</Button>
+          </Flex>
+        ) : (
+          <Flex vertical gap={10}>
+            <Typography.Text>{t('host.alerts.help')}</Typography.Text>
+            <Button
+              type="primary"
+              size="large"
+              icon={<BellOutlined />}
+              style={{ minHeight: 64, fontSize: 20 }}
+              onClick={() => void enable()}
+            >
+              {t('host.alerts.enable')}
+            </Button>
+          </Flex>
+        )}
+      </Card>
+
+      <Typography.Title level={4} style={{ margin: 0 }}>
+        {t('host.waiting')}
+      </Typography.Title>
+      {pending.isError && <Alert type="warning" showIcon title={t('error.NETWORK_ERROR')} />}
+      {pending.data?.length === 0 && <Empty description={t('host.approvals.empty')} />}
+      {pending.data?.map((v) => (
+        <PendingCard key={v.id} visit={v} actions />
+      ))}
+
+      {earlier && earlier.length > 0 && (
+        <>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            {t('host.mine')}
+          </Typography.Title>
+          {earlier.map((v) => (
+            <PendingCard key={v.id} visit={v} />
+          ))}
+        </>
+      )}
+      {earlier === null && decided.length > 0 && (
+        <>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            {t('host.decided')}
+          </Typography.Title>
+          {decided.map((v) => (
+            <PendingCard key={v.id} visit={v} />
+          ))}
+        </>
+      )}
+    </Flex>
+  );
+}

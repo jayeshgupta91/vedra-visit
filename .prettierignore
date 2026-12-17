@@ -1,0 +1,10 @@
+# Files Prettier must not rewrite: generated output, lockfiles and hand-formatted docs.
+node_modules/
+dist/
+coverage/
+dev-dist/
+package-lock.json
+apps/api/src/generated/
+apps/api/prisma/migrations/
+*.md
+.claude/

@@ -1,0 +1,91 @@
+/*
+ * Entry Gate global styles: only what Ant Design tokens cannot express (reset, focus ring,
+ * safe-area insets for installed PWAs, reduced motion). Colours come from the AntD theme.
+ */
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  /* Installed PWAs on phones draw under the notch: pad with the safe-area insets. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+html[data-theme='dark'] body {
+  background: #141414;
+  color: rgb(255 255 255 / 85%);
+}
+
+html[data-theme='light'] body,
+html[data-theme='contrast'] body {
+  background: #ffffff;
+}
+
+/* Visible keyboard focus everywhere (WCAG 2.2 AA); thicker in high contrast. */
+:focus-visible {
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+html[data-theme='contrast'] :focus-visible {
+  outline: 4px solid #000000;
+  outline-offset: 3px;
+}
+
+.eg-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 1100;
+  padding: 12px 16px;
+  background: #fff;
+  color: #000;
+  border: 2px solid #000;
+}
+
+.eg-skip-link:focus {
+  left: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Host ring overlay: a gentle pulse on the header; off for reduced motion (rule above). */
+@keyframes eg-ring-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.eg-ring-pulse {
+  animation: eg-ring-pulse 1.2s ease-in-out infinite;
+}
+
+/* Bigger checkbox for guard tablets (consent on the review screen). */
+.eg-big-check .ant-checkbox-inner {
+  width: 32px;
+  height: 32px;
+}
+
+.eg-big-check .ant-checkbox-inner::after {
+  inset-inline-start: 30%;
+  width: 10px;
+  height: 18px;
+}

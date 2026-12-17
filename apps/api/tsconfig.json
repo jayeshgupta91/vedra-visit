@@ -1,0 +1,23 @@
+{
+  // @entrygate/api: editor, lint and typecheck config. Covers src (incl. tests), prisma/ and the
+  // config files; never emits. The emitting build config is tsconfig.build.json.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    // NestJS DI reads constructor parameter types at runtime (ADR-011).
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    // Resolve @entrygate/shared to its TypeScript source, so typecheck and tests need no prior
+    // build of the shared package (ADR-012).
+    "customConditions": ["@entrygate/source"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "prisma/**/*.ts",
+    "test/**/*.ts",
+    "prisma.config.ts",
+    "vitest.config.ts",
+    "vitest.integration.config.ts"
+  ]
+}

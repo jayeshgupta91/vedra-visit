@@ -1,0 +1,18 @@
+{
+  // @entrygate/api: emitting build (`tsc -b`) into dist/, run by `node dist/main.js`.
+  // References the shared package, so `tsc -b` builds shared first and the API imports its
+  // compiled dist/ at runtime (Node cannot load .ts from node_modules).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": ["node"],
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts"],
+  "references": [{ "path": "../../packages/shared/tsconfig.build.json" }]
+}

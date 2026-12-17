@@ -1,0 +1,12 @@
+{
+  // Type-check/lint scope for the Playwright E2E suite (Node, not the browser app).
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "lib": ["ES2023", "DOM"]
+  },
+  "include": ["./**/*.ts"]
+}

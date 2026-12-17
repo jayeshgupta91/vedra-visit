@@ -1,0 +1,14 @@
+{
+  // @entrygate/shared: emitting build (`tsc -b`). Produces dist/ (JS + .d.ts) for the API at
+  // runtime. Vite and Vitest read src/ directly via the "@entrygate/source" export condition.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": []
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts"]
+}

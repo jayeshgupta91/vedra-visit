@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Deploys Entry Gate from the LAPTOP to the shared VPS. The server has 1 vCPU and no swap, so all
+# compilation happens here; the server only installs production packages and runs the result.
+#
+#   build (laptop) -> package -> upload -> npm ci --omit=dev (server) -> backup -> migrate (laptop,
+#   through an SSH tunnel) -> [demo seed] -> switch -> health check -> rollback on failure
+#
+# Run from the repo root in Git Bash:
+#   DOMAIN=gate.example.com bash deploy/vps/deploy.sh
+#
+# Env:
+#   DOMAIN=...          required: the site's domain (also the Host header for the health check)
+#   HOST=cozy-staging   ssh alias of the server (root login; shared with cozyinvites)
+#   SKIP_TESTS=0        1 = skip the unit tests before building
+#   SEED=0              1 = load the DEMO data after migrating (resets demo visits; see README.md).
+#                       Requires DEMO_PASSWORD: the published demo password is replaced at once.
+#   DEMO_PASSWORD=...   with SEED=1: new password for all demo staff logins
+#   DEMO_PIN=...        with SEED=1: new PIN for the demo hosts (4–8 digits; default: unchanged 1234)
+#   TUNNEL_PORT=15433   local port for the Postgres tunnel
+#
+# Safety: a failed build or install touches nothing on the server; migrations run only after a good
+# install and a fresh backup; a failed health check switches back to the previous release.
+# Rollback by hand: README.md.
+set -euo pipefail
+
+: "${DOMAIN:?Set DOMAIN, e.g. DOMAIN=gate.example.com bash deploy/vps/deploy.sh}"
+HOST="${HOST:-cozy-staging}"
+SKIP_TESTS="${SKIP_TESTS:-0}"
+SEED="${SEED:-0}"
+TUNNEL_PORT="${TUNNEL_PORT:-15433}"
+BASE=/srv/entrygate
+TS=$(date +%Y%m%d%H%M%S)
+REL="$BASE/releases/$TS"
+KEEP_RELEASES=3
+
+cd "$(git rev-parse --show-toplevel)"
+ROOT=$(pwd)
+
+if [ "$SEED" = 1 ] && [ -z "${DEMO_PASSWORD:-}" ]; then
+  echo "SEED=1 needs DEMO_PASSWORD (the demo password in the repo is public and must not stay live on the internet)"
+  exit 1
+fi
+
+echo "==> Preflight"
+ssh -o BatchMode=yes "$HOST" "test -f $BASE/shared/api.env && test -f $BASE/shared/migrate.env" \
+  || { echo "Server not set up: run setup-server.sh first (README.md)"; exit 1; }
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+  echo "!!> Deploying UNCOMMITTED working-tree changes (git status is not clean)."
+fi
+GIT_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "uncommitted")
+
+echo "==> Build on the laptop"
+[ "$SKIP_TESTS" = 1 ] || npm run test:unit
+npm run build   # tsc -b (shared -> api into dist/) + web production build (mock forced off)
+node apps/web/scripts/route-size.mjs || echo "!!> route-size budget warning (not blocking)"
+
+echo "==> Package release $TS"
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"; [ -n "${TUNNEL_PID:-}" ] && kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+mkdir -p "$STAGE/packages/shared" "$STAGE/apps/api" "$STAGE/apps/web" "$STAGE/deploy"
+cp package.json package-lock.json .npmrc "$STAGE/"
+cp -r packages/shared/package.json packages/shared/dist "$STAGE/packages/shared/"
+cp -r apps/api/package.json apps/api/dist "$STAGE/apps/api/"
+cp apps/web/package.json "$STAGE/apps/web/"          # needed so the lockfile's workspaces resolve
+cp -r apps/web/dist "$STAGE/web"                     # static PWA served by Nginx
+cp -r deploy/vps "$STAGE/deploy/"
+printf 'release=%s\ngit=%s\nbuilt=%s\n' "$TS" "$GIT_REV" "$(date -Iseconds)" > "$STAGE/RELEASE"
+
+echo "==> Upload"
+ssh "$HOST" "mkdir -p $REL && chown entrygate:entrygate $REL"
+tar -C "$STAGE" -czf - . | ssh "$HOST" "runuser -u entrygate -- tar -xzf - -C $REL"
+
+echo "==> Install production packages on the server"
+# Only the API workspace (+ shared): no dev tools, no web build deps. Native modules (argon2, sharp)
+# get their Linux prebuilt binaries here, which is why node_modules is not shipped from Windows.
+if ! ssh "$HOST" "runuser -l entrygate -c 'set -e; cd $REL && npm ci --omit=dev --workspace @entrygate/api --no-audit --no-fund --loglevel=error'"; then
+  echo "!!> npm ci failed on the server: removing the release, nothing else was changed"
+  ssh "$HOST" "rm -rf $REL"
+  exit 1
+fi
+
+echo "==> Backup (restore point before migrating)"
+ssh "$HOST" "[ -L $BASE/current ] && /usr/local/bin/entrygate-backup || echo 'first deploy: nothing to back up'"
+
+echo "==> Migrate through an SSH tunnel (Prisma CLI runs here, not on the server)"
+MIG_URL=$(ssh "$HOST" "grep -m1 '^MIGRATION_DATABASE_URL=' $BASE/shared/migrate.env | cut -d= -f2-")
+TUNNEL_URL=${MIG_URL/localhost:5432/127.0.0.1:$TUNNEL_PORT}
+ssh -N -o ExitOnForwardFailure=yes -L "$TUNNEL_PORT:127.0.0.1:5432" "$HOST" &
+TUNNEL_PID=$!
+for _ in $(seq 1 20); do
+  node -e "require('net').connect($TUNNEL_PORT,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))" && break
+  sleep 0.5
+done
+# Real environment variables win over the root .env (process.loadEnvFile never overwrites), so this
+# targets the SERVER database, never the local one.
+( cd apps/api && MIGRATION_DATABASE_URL="$TUNNEL_URL" npx prisma migrate deploy ) || {
+  echo "!!> Migration failed: release not switched. The pre-deploy backup is in /var/backups/entrygate"
+  ssh "$HOST" "rm -rf $REL"; exit 1; }
+
+if [ "$SEED" = 1 ]; then
+  echo "==> Demo data (SEED=1)"
+  ( cd apps/api && MIGRATION_DATABASE_URL="$TUNNEL_URL" npx prisma db seed )
+  MIGRATION_DATABASE_URL="$TUNNEL_URL" DEMO_PASSWORD="$DEMO_PASSWORD" DEMO_PIN="${DEMO_PIN:-}" \
+    node deploy/vps/set-demo-passwords.mjs
+fi
+kill "$TUNNEL_PID" 2>/dev/null || true; TUNNEL_PID=
+
+echo "==> Switch to the new release and (re)start"
+ssh "$HOST" "REL=$REL BASE=$BASE DOMAIN=$DOMAIN KEEP=$KEEP_RELEASES bash -s" <<'REMOTE'
+set -euo pipefail
+as_app() { runuser -l entrygate -c "$1"; }
+PREV=""; [ -L "$BASE/current" ] && PREV=$(readlink -f "$BASE/current")
+echo "$PREV" > $BASE/previous-release
+ln -sfn "$REL" $BASE/current.tmp && mv -T $BASE/current.tmp $BASE/current
+chown -h entrygate:entrygate $BASE/current
+as_app "cd $BASE/current/deploy/vps && pm2 startOrReload ecosystem.config.cjs --update-env && pm2 save >/dev/null"
+
+# Up to ~30 s for Nest to boot. The health check goes through Nginx (Host header) and needs db "ok".
+CODE=000
+for _ in $(seq 1 15); do
+  BODY=$(curl -s -H "Host: $DOMAIN" http://127.0.0.1/api/v1/health || true)
+  CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: $DOMAIN" http://127.0.0.1/api/v1/health || true)
+  [ "$CODE" = 200 ] && echo "$BODY" | grep -q '"db":"ok"' && break
+  sleep 2
+done
+WEB=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: $DOMAIN" http://127.0.0.1/ || true)
+if [ "$CODE" != 200 ] || [ "$WEB" != 200 ]; then
+  echo "!!> Health check failed (api HTTP $CODE, web HTTP $WEB)"
+  as_app "pm2 logs entrygate-api --lines 40 --nostream" || true
+  if [ -n "$PREV" ]; then
+    echo "!!> Switching back to $PREV (the database keeps any new migration; restore the backup if needed)"
+    ln -sfn "$PREV" $BASE/current.tmp && mv -T $BASE/current.tmp $BASE/current
+    as_app "cd $BASE/current/deploy/vps && pm2 startOrReload ecosystem.config.cjs --update-env && pm2 save >/dev/null"
+  fi
+  exit 1
+fi
+echo "==> Health: api 200 (db ok), web 200"
+
+ls -1dt $BASE/releases/* | tail -n +$((KEEP + 1)) | while read -r old; do
+  [ "$old" = "$(readlink -f $BASE/current)" ] || [ "$old" = "$PREV" ] || rm -rf "$old"
+done
+REMOTE
+
+echo "==> Done: https://$DOMAIN  (release $TS, git $GIT_REV)"

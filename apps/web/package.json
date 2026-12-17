@@ -1,0 +1,51 @@
+{
+  "name": "@entrygate/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Entry Gate web app: React 19 + Vite 8 + Ant Design 6 PWA for guards, hosts, admins and auditors",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:mock": "vite --mode mock",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "dependencies": {
+    "@ant-design/icons": "6.3.4",
+    "@entrygate/shared": "0.1.0",
+    "@tanstack/react-query": "5.108.7",
+    "antd": "6.7.4",
+    "dayjs": "1.11.23",
+    "html5-qrcode": "2.3.9",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.5",
+    "workbox-core": "7.4.1",
+    "workbox-expiration": "7.4.1",
+    "workbox-precaching": "7.4.1",
+    "workbox-routing": "7.4.1",
+    "workbox-strategies": "7.4.1",
+    "workbox-window": "7.4.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@tanstack/react-query-devtools": "5.108.7",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-basic-ssl": "2.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.3.0",
+    "vite": "8.4.4",
+    "vite-plugin-pwa": "2.0.0"
+  }
+}

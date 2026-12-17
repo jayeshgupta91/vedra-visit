@@ -1,0 +1,638 @@
+// Entry Gate: Prisma schema (SYSTEM_DESIGN §7, CONVENTIONS §4).
+//
+// - The client is generated as ESM TypeScript into src/generated/prisma (gitignored) and runs
+//   through the pg driver adapter (@prisma/adapter-pg), so no Rust query engine ships with the API.
+// - Connection URLs are NOT here: prisma.config.ts gives migrations MIGRATION_DATABASE_URL
+//   (entrygate_owner), and PrismaService connects at runtime with DATABASE_URL (entrygate_app).
+// - Change this file only through the `db-change` skill (migration + grants + seed + docs).
+//
+// Table conventions (apply to every model below):
+// - UUID primary keys have NO database default: the app generates UUID v7 (time-ordered, so
+//   B-tree inserts stay local) with the `uuid` package. Only audit_logs uses a bigserial.
+// - Every tenant-owned table has `tenant_id` and at least one index that starts with it.
+// - Timestamps are `timestamptz(3)` (UTC, millisecond precision like JS Date).
+// - Status-like columns are plain text guarded by CHECK constraints in the migration SQL, not
+//   Postgres enums; the code lists live in @entrygate/shared (ADR-014).
+// - Things Prisma cannot express (CHECK constraints, append-only triggers, REVOKEs) live in the
+//   migration SQL with comments. Read the migration together with this file.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  runtime             = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Organisation & access ──────────────────────────────────────────────────────────────────
+
+/// A client organisation. The root of tenancy: every other table points here via tenant_id.
+model Tenant {
+  id            String   @id @db.Uuid
+  name          String
+  /// URL- and login-safe identifier (lowercase, kebab-case), used by PIN login (`tenantSlug`).
+  slug          String   @unique
+  /// ACTIVE | SUSPENDED (CHECK constraint in the migration).
+  status        String   @default("ACTIVE")
+  /// Bumped on every config change; clients compare it with their cached snapshot (§5.9).
+  configVersion Int      @default(1) @map("config_version")
+  /// Tenant-level settings until Config Core exists (ROADMAP step 2), e.g.
+  /// `{ "visitorIdentifier": VisitorIdentifierConfig }` (ADR-024). Always a JSON object (CHECK).
+  settings      Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sites            Site[]
+  gates            Gate[]
+  roles            Role[]
+  rolePermissions  RolePermission[]
+  users            User[]
+  employees        Employee[]
+  refreshTokens    RefreshToken[]
+  auditLogs        AuditLog[]
+  auditCheckpoints AuditCheckpoint[]
+  visitorTypes     VisitorType[]
+  formVersions     FormVersion[]
+  visitors         Visitor[]
+  files            StoredFile[]
+  visits           Visit[]
+  approvals        Approval[]
+  watchlist        WatchlistEntry[]
+  counters         Counter[]
+
+  @@map("tenants")
+}
+
+/// A physical location of a tenant (office, plant). Visits, gates and badge counters belong to a site.
+model Site {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  /// Short code, unique per tenant; used in badge numbers (e.g. HQ-261217-0042).
+  code      String
+  address   String?
+  /// IANA timezone (e.g. Asia/Kolkata). Data is stored in UTC and shown in this zone.
+  timezone  String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  gates     Gate[]
+  employees Employee[]
+  visits    Visit[]
+  counters  Counter[]
+
+  @@unique([tenantId, code])
+  @@map("sites")
+}
+
+/// An entry point of a site where guards check visitors in and out.
+model Gate {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  siteId    String   @map("site_id") @db.Uuid
+  name      String
+  /// Short code, unique per site (e.g. G1).
+  code      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site      Site    @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  checkIns  Visit[] @relation("VisitCheckInGate")
+  checkOuts Visit[] @relation("VisitCheckOutGate")
+
+  @@unique([tenantId, siteId, code])
+  @@map("gates")
+}
+
+/// A named set of permissions. System roles (ADMIN, GUARD, …) are seeded per tenant and cannot
+/// be deleted; tenants may add custom roles with their own codes.
+model Role {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// Stable code, unique per tenant (RoleCode in @entrygate/shared for system roles).
+  code        String
+  name        String
+  description String?
+  /// True for the built-in roles: their code is fixed and they cannot be deleted.
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  permissions RolePermission[]
+  users       User[]
+
+  @@unique([tenantId, code])
+  @@map("roles")
+}
+
+/// One permission granted to a role. What the permission guard checks at runtime; the defaults
+/// come from DEFAULT_ROLE_PERMISSIONS in @entrygate/shared.
+model RolePermission {
+  /// Denormalised from the role so the table follows the tenant_id rule and tenant-scoped
+  /// queries need no join.
+  tenantId   String   @map("tenant_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  /// A code from the permission catalogue (PERMISSIONS in @entrygate/shared), e.g. visit.checkin.
+  permission String
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permission])
+  @@index([tenantId, roleId])
+  @@map("role_permissions")
+}
+
+/// A person who can log in: by email + password (admins, guards, auditors) and/or by
+/// employee code + PIN (hosts). Exactly one role per user.
+model User {
+  id               String    @id @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  name             String
+  phone            String?
+  /// Login email, stored lowercase (CHECK in the migration). Unique per tenant when present.
+  email            String?
+  /// Employee code for PIN login. Unique per tenant when present.
+  employeeCode     String?   @map("employee_code")
+  /// argon2id hash; NULL means password login is disabled for this user.
+  passwordHash     String?   @map("password_hash")
+  /// argon2id hash; NULL means PIN login is disabled for this user.
+  pinHash          String?   @map("pin_hash")
+  roleId           String    @map("role_id") @db.Uuid
+  /// Sites the user may act on. No foreign key (Postgres arrays can't have one): the API
+  /// validates the ids against `sites` of the same tenant when users are saved.
+  siteIds          String[]  @default([]) @map("site_ids") @db.Uuid
+  /// Set when the user is also an employee (a host), so approvals can be matched to them.
+  employeeId       String?   @unique @map("employee_id") @db.Uuid
+  isActive         Boolean   @default(true) @map("is_active")
+  /// Consecutive failed logins (password or PIN); reset on success. Drives the lockout (§10).
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  /// Logins are refused until this time (423 ACCOUNT_LOCKED). NULL = not locked.
+  lockedUntil      DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastLoginAt      DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant              Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  role                Role             @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  employee            Employee?        @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  refreshTokens       RefreshToken[]
+  formVersionsCreated FormVersion[]    @relation("FormVersionCreatedBy")
+  filesCreated        StoredFile[]     @relation("FileCreatedBy")
+  visitsCheckedIn     Visit[]          @relation("VisitCheckInBy")
+  visitsCheckedOut    Visit[]          @relation("VisitCheckOutBy")
+  visitsOverridden    Visit[]          @relation("VisitOverrideBy")
+  approvalsDecided    Approval[]       @relation("ApprovalDecidedBy")
+  watchlistCreated    WatchlistEntry[] @relation("WatchlistCreatedBy")
+
+  // NULLs never collide in a Postgres unique index, so "unique when present" needs no partial index.
+  @@unique([tenantId, email])
+  @@unique([tenantId, employeeCode])
+  @@index([tenantId, roleId])
+  // `POST /auth/login` sends only { email, password } (ROADMAP §3.1), so login must find the
+  // user by email before the tenant is known. The same email may exist in several tenants;
+  // the auth service must treat more than one active match as ambiguous.
+  @@index([email])
+  @@map("users")
+}
+
+/// An employee of the tenant who can receive visitors (a host). May or may not have a login.
+model Employee {
+  id         String   @id @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  /// Employee code (HR id), unique per tenant. Matches users.employee_code for hosts with a PIN login.
+  code       String
+  name       String
+  phone      String?
+  email      String?
+  /// Free text for now.
+  // TODO(step-2): replace with department_item_id → lookup_items (DEPARTMENT list, §7).
+  department String?
+  managerId  String?  @map("manager_id") @db.Uuid
+  /// Home site; host lists at the gate are filtered by it.
+  siteId     String   @map("site_id") @db.Uuid
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site             Site       @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  /// Reporting line; used later by approval escalation ("host's manager", §5.7).
+  manager          Employee?  @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports          Employee[] @relation("EmployeeManager")
+  user             User?
+  hostedVisits     Visit[]
+  approvals        Approval[]
+  visitorsLastHost Visitor[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, siteId, isActive])
+  @@index([tenantId, managerId])
+  @@map("employees")
+}
+
+/// A rotating refresh token (the httpOnly `eg_refresh` cookie). Only a hash is stored.
+/// Rotation: each refresh revokes the presented token and issues a new one in the same family.
+/// Presenting an already-revoked token = reuse (theft) → revoke the whole family.
+model RefreshToken {
+  id           String    @id @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// SHA-256 (hex) of the opaque token. The raw token only ever exists in the cookie.
+  tokenHash    String    @unique @map("token_hash")
+  /// Shared by every token descended from one login; the unit of revocation on reuse.
+  familyId     String    @map("family_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  /// Set on rotation, logout, admin revocation or reuse detection. NULL = still usable.
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// The token that replaced this one on rotation (forensics for reuse detection).
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  createdIp    String?   @map("created_ip")
+  userAgent    String?   @map("user_agent")
+  /// Installed-PWA device id, when the client sends one.
+  deviceId     String?   @map("device_id")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@index([familyId])
+  // For the cleanup job that deletes expired tokens.
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ─── Audit (SYSTEM_DESIGN §11) ──────────────────────────────────────────────────────────────
+
+/// The tamper-evident audit trail. APPEND-ONLY: a trigger blocks UPDATE/DELETE/TRUNCATE and
+/// entrygate_app has only INSERT + SELECT (migration init_org_access_audit, ADR-005/009).
+/// Rows are written only by AuditService, in the same transaction as the change they record.
+/// Not partitioned yet (ADR-007). No foreign keys to users/sites/gates: the record must
+/// outlive what it points to, so it keeps the actor's name and role as they were.
+model AuditLog {
+  /// Global insertion id. Ordering within a tenant uses `seq`, not this.
+  id          BigInt   @id @default(autoincrement())
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// Server time of the action (never client time; that goes in meta).
+  at          DateTime @default(now()) @db.Timestamptz(3)
+  /// Per-tenant gap-free sequence, starting at 1, assigned under a per-tenant advisory lock.
+  seq         BigInt
+  /// Correlates all records produced by one request/action.
+  requestId   String?  @map("request_id")
+  /// USER | SYSTEM | PUBLIC | API (ActorType in @entrygate/shared; CHECK in the migration).
+  actorType   String   @map("actor_type")
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  /// Actor name and role code at the moment of the action (kept if the user is renamed later).
+  actorName   String?  @map("actor_name")
+  actorRole   String?  @map("actor_role")
+  siteId      String?  @map("site_id") @db.Uuid
+  gateId      String?  @map("gate_id") @db.Uuid
+  ip          String?
+  userAgent   String?  @map("user_agent")
+  deviceId    String?  @map("device_id")
+  /// AuditCategory, e.g. VISIT.
+  category    String
+  /// CATEGORY.PAST_TENSE_VERB, e.g. VISIT.CHECKED_OUT (CONVENTIONS §6).
+  action      String
+  /// Entity type, e.g. Visit, User, ConfigEntry.
+  entity      String?
+  /// Text, not uuid: some entities have non-uuid keys (config keys, bigint ids).
+  entityId    String?  @map("entity_id")
+  /// Human-readable label, e.g. "Visit HQ-261217-0042". No personal data (§11.4).
+  entityLabel String?  @map("entity_label")
+  /// SUCCESS | DENIED | FAILED (CHECK in the migration).
+  outcome     String
+  /// Mandatory for the actions listed in audit.reasonRequired.
+  reason      String?
+  /// Field-level diff [{field, from, to}]; personal data and secrets are redacted.
+  changes     Json?
+  meta        Json?
+  /// Hash of the previous record of the same tenant; NULL only for seq = 1 (CHECK).
+  prevHash    String?  @map("prev_hash")
+  /// SHA-256 hex of prev_hash ‖ canonical_json(record) (§11.3).
+  hash        String
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  // Also the index for chain verification (walk seq in order per tenant).
+  @@unique([tenantId, seq])
+  @@index([tenantId, at])
+  @@index([tenantId, entity, entityId])
+  @@index([tenantId, actorUserId, at])
+  @@index([tenantId, category, action, at])
+  @@index([tenantId, requestId])
+  @@map("audit_logs")
+}
+
+/// Result of one audit chain verification (nightly job or "Verify now"). APPEND-ONLY like
+/// audit_logs: a checkpoint is evidence, so it must not be rewritten after the fact.
+model AuditCheckpoint {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// The chain was verified from seq 1 up to and including this seq (0 = no records yet).
+  uptoSeq     BigInt   @map("upto_seq")
+  /// The record hash at upto_seq: the value admins can export as outside proof.
+  /// NULL only when upto_seq = 0.
+  hash        String?
+  /// OK | BROKEN (CHECK in the migration).
+  status      String
+  /// First seq whose hash did not match, when status = BROKEN.
+  brokenAtSeq BigInt?  @map("broken_at_seq")
+  verifiedAt  DateTime @default(now()) @map("verified_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, verifiedAt])
+  @@map("audit_checkpoints")
+}
+
+// ─── Visitor types, forms & visits (demo track D1, migration visits_core) ──────────────────
+// Simplified for the client demo (docs/DEMO_PLAN.md §5): visitor-type behaviour flags are plain
+// columns until the config core exists (ROADMAP Step 2), forms belong directly to a visitor type
+// (no separate `forms` table), and approvals are single-step (the host).
+
+/// A kind of visitor (Guest, Vendor, …) with its badge colour, behaviour flags and the form
+/// version currently shown at check-in. Admins edit it in Config Studio (audited CONFIG).
+model VisitorType {
+  id                     String   @id @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  /// Stable UPPER_SNAKE code, unique per tenant (CHECK in the migration). Keys `visitors.profile`.
+  code                   String
+  name                   String
+  /// Badge / chip colour `#RRGGBB` (CHECK in the migration).
+  color                  String
+  /// True: the visit waits in PENDING_APPROVAL until the host decides (or a guard overrides).
+  requiresApproval       Boolean  @default(false) @map("requires_approval")
+  photoRequired          Boolean  @default(true) @map("photo_required")
+  /// Maximum visit length; `visits.expected_out_at` = check-in + this. Past it = overstay.
+  maxDurationMinutes     Int      @default(240) @map("max_duration_minutes")
+  isActive               Boolean  @default(true) @map("is_active")
+  sortOrder              Int      @default(0) @map("sort_order")
+  /// The form version shown at check-in. NULL only while the type is being created.
+  publishedFormVersionId String?  @unique @map("published_form_version_id") @db.Uuid
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant               Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  publishedFormVersion FormVersion?  @relation("PublishedFormVersion", fields: [publishedFormVersionId], references: [id], onDelete: Restrict)
+  formVersions         FormVersion[] @relation("VisitorTypeFormVersions")
+  visits               Visit[]
+  visitorsLastType     Visitor[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive, sortOrder])
+  @@map("visitor_types")
+}
+
+/// One published version of a visitor type's form (FormDefinition in @entrygate/shared).
+/// IMMUTABLE: a trigger blocks changing definition/consent/version after insert, so every visit
+/// can always be rendered with the exact form it was captured with. Publishing = a new row.
+model FormVersion {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  visitorTypeId   String   @map("visitor_type_id") @db.Uuid
+  /// 1, 2, 3 … per visitor type.
+  version         Int
+  /// `{ fields: FormField[], consentText }`, validated by FormDefinitionSchema before insert.
+  definition      Json
+  /// SHA-256 hex of definition.consentText; copied to each visit as proof of what was accepted.
+  consentTextHash String   @map("consent_text_hash")
+  /// Admin who published it. NULL for seeded versions.
+  createdBy       String?  @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  visitorType   VisitorType  @relation("VisitorTypeFormVersions", fields: [visitorTypeId], references: [id], onDelete: Restrict)
+  createdByUser User?        @relation("FormVersionCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  publishedFor  VisitorType? @relation("PublishedFormVersion")
+  visits        Visit[]
+
+  @@unique([visitorTypeId, version])
+  @@index([tenantId, visitorTypeId])
+  @@map("form_versions")
+}
+
+/// A person who has visited (or is visiting), identified by mobile number per tenant.
+/// Holds what the gate needs for repeat-visitor auto-fill; the visit rows hold the history.
+model Visitor {
+  id                 String    @id @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  /// Contact mobile: 10 digits, starts 6–9, no +91 (MobileSchema; CHECK in the migration).
+  /// Unique per tenant only while the identifier type is MOBILE (then it equals identifier_value).
+  mobile             String
+  /// How this visitor is identified (ADR-024): MOBILE | EMAIL | ID_NUMBER | CUSTOM (CHECK).
+  /// The tenant setting at the time of the visitor's first visit.
+  identifierType     String    @default("MOBILE") @map("identifier_type")
+  /// Canonical value used for matching (normalizeVisitorIdentifier). For ID_NUMBER this is the
+  /// HMAC-SHA256 (ID_HASH_KEY) of the normalised number, never the number itself.
+  identifierValue    String    @map("identifier_value")
+  /// What screens may show: the value, or for ID_NUMBER the masked last 4 characters.
+  identifierDisplay  String    @map("identifier_display")
+  fullName           String    @map("full_name")
+  /// Latest photo, reused on the next visit.
+  photoFileId        String?   @map("photo_file_id") @db.Uuid
+  visitCount         Int       @default(0) @map("visit_count")
+  lastVisitAt        DateTime? @map("last_visit_at") @db.Timestamptz(3)
+  /// Last custom answers per visitor type code: `{ "VENDOR": { "company": "…" } }`.
+  /// Never contains `sensitive` fields (ID numbers).
+  profile            Json      @default("{}")
+  lastVisitorTypeId  String?   @map("last_visitor_type_id") @db.Uuid
+  lastHostEmployeeId String?   @map("last_host_employee_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  photoFile       StoredFile?  @relation("VisitorPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  lastVisitorType VisitorType? @relation(fields: [lastVisitorTypeId], references: [id], onDelete: SetNull)
+  lastHost        Employee?    @relation(fields: [lastHostEmployeeId], references: [id], onDelete: SetNull)
+  visits          Visit[]
+
+  // A visitor is matched by the tenant's configured identifier (ADR-024).
+  @@unique([tenantId, identifierType, identifierValue])
+  // Contact mobile: watchlist checks and the visit search by mobile.
+  @@index([tenantId, mobile])
+  // Name search in the visit log / reports.
+  @@index([tenantId, fullName])
+  @@map("visitors")
+}
+
+/// An uploaded file (visitor photo, later ID scans/exports). Bytes live on disk under UPLOAD_DIR;
+/// only metadata is here. `purged_at` is set when retention deletes the bytes (row kept for audit).
+model StoredFile {
+  id        String    @id @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  /// VISITOR_PHOTO for now (CHECK-free text: more kinds come later).
+  kind      String
+  /// Path relative to UPLOAD_DIR, never an absolute or user-supplied path.
+  path      String
+  mime      String
+  sizeBytes Int       @map("size_bytes")
+  /// SHA-256 hex of the stored bytes.
+  sha256    String
+  purgedAt  DateTime? @map("purged_at") @db.Timestamptz(3)
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser User?     @relation("FileCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  visitorPhotos Visitor[] @relation("VisitorPhoto")
+  visitPhotos   Visit[]   @relation("VisitPhoto")
+
+  @@index([tenantId, kind, createdAt])
+  @@map("files")
+}
+
+/// One visit: from the guard's submit to check-out. Status moves only through
+/// VisitsService.transition() (SYSTEM_DESIGN §7.1); status is text + CHECK (VISIT_STATUSES).
+/// Overstay is derived (CHECKED_IN and now > expected_out_at), not stored.
+model Visit {
+  id                  String    @id @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  siteId              String    @map("site_id") @db.Uuid
+  visitorId           String    @map("visitor_id") @db.Uuid
+  visitorTypeId       String    @map("visitor_type_id") @db.Uuid
+  /// The form version the answers were captured with (renders custom_data forever).
+  formVersionId       String    @map("form_version_id") @db.Uuid
+  hostEmployeeId      String    @map("host_employee_id") @db.Uuid
+  purpose             String
+  /// VisitStatus code (CHECK in the migration).
+  status              String
+  /// `<SITE>-<YYMMDD>-<NNNN>` from `counters`, assigned at check-in. Unique per tenant.
+  badgeNo             String?   @map("badge_no")
+  /// Opaque random token printed as the QR code; check-out looks it up. Globally unique.
+  qrToken             String?   @unique @map("qr_token")
+  /// Answers to the form (keys = field keys). Sensitive fields hold only the masked value.
+  customData          Json      @default("{}") @map("custom_data")
+  photoFileId         String?   @map("photo_file_id") @db.Uuid
+  /// Last 4 characters of an ID number, e.g. `XXXXXXXX1234`. The full number is never stored.
+  idNumberMasked      String?   @map("id_number_masked")
+  /// HMAC-SHA256 (ID_HASH_KEY) of the normalised ID number, for watchlist matching.
+  idNumberHash        String?   @map("id_number_hash")
+  /// Copied from the form version: proof of which consent text the visitor accepted.
+  consentTextHash     String    @map("consent_text_hash")
+  consentAt           DateTime  @map("consent_at") @db.Timestamptz(3)
+  /// check_in_at + visitor type max duration. Past it while CHECKED_IN = overstay.
+  expectedOutAt       DateTime? @map("expected_out_at") @db.Timestamptz(3)
+  checkInAt           DateTime? @map("check_in_at") @db.Timestamptz(3)
+  checkInGateId       String?   @map("check_in_gate_id") @db.Uuid
+  checkInBy           String?   @map("check_in_by") @db.Uuid
+  checkOutAt          DateTime? @map("check_out_at") @db.Timestamptz(3)
+  checkOutGateId      String?   @map("check_out_gate_id") @db.Uuid
+  checkOutBy          String?   @map("check_out_by") @db.Uuid
+  /// When the host was asked to approve (guard countdown).
+  approvalRequestedAt DateTime? @map("approval_requested_at") @db.Timestamptz(3)
+  /// Guard who admitted a PENDING_APPROVAL visit without the host; reason is mandatory (CHECK).
+  overrideBy          String?   @map("override_by") @db.Uuid
+  overrideReason      String?   @map("override_reason")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site         Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  visitor      Visitor     @relation(fields: [visitorId], references: [id], onDelete: Restrict)
+  visitorType  VisitorType @relation(fields: [visitorTypeId], references: [id], onDelete: Restrict)
+  formVersion  FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
+  host         Employee    @relation(fields: [hostEmployeeId], references: [id], onDelete: Restrict)
+  photoFile    StoredFile? @relation("VisitPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  checkInGate  Gate?       @relation("VisitCheckInGate", fields: [checkInGateId], references: [id], onDelete: SetNull)
+  checkOutGate Gate?       @relation("VisitCheckOutGate", fields: [checkOutGateId], references: [id], onDelete: SetNull)
+  checkInUser  User?       @relation("VisitCheckInBy", fields: [checkInBy], references: [id], onDelete: SetNull)
+  checkOutUser User?       @relation("VisitCheckOutBy", fields: [checkOutBy], references: [id], onDelete: SetNull)
+  overrideUser User?       @relation("VisitOverrideBy", fields: [overrideBy], references: [id], onDelete: SetNull)
+  approvals    Approval[]
+
+  @@unique([tenantId, badgeNo])
+  // Inside now / pending lists.
+  @@index([tenantId, siteId, status])
+  // Dashboard, reports, today's log.
+  @@index([tenantId, checkInAt])
+  @@index([tenantId, createdAt])
+  // Visitor history, host's approvals (`/approvals/mine`).
+  @@index([tenantId, visitorId])
+  @@index([tenantId, hostEmployeeId, status])
+  // Search inside custom answers (reports later).
+  @@index([customData], type: Gin)
+  @@map("visits")
+}
+
+/// A host's decision on a visit. Demo track: single step, approver = the visit's host.
+model Approval {
+  id                 String    @id @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  visitId            String    @map("visit_id") @db.Uuid
+  approverEmployeeId String    @map("approver_employee_id") @db.Uuid
+  /// PENDING | APPROVED | REJECTED (CHECK in the migration).
+  status             String    @default("PENDING")
+  decidedAt          DateTime? @map("decided_at") @db.Timestamptz(3)
+  /// The logged-in user who decided (the host's user account).
+  decidedByUserId    String?   @map("decided_by_user_id") @db.Uuid
+  remarks            String?
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  visit         Visit    @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  approver      Employee @relation(fields: [approverEmployeeId], references: [id], onDelete: Restrict)
+  decidedByUser User?    @relation("ApprovalDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, visitId])
+  @@index([tenantId, approverEmployeeId, status])
+  @@map("approvals")
+}
+
+/// People to warn about (ALERT) or refuse (BLOCK) at the gate, matched by mobile and/or ID hash.
+/// Managed by the security supervisor (`watchlist.manage`, ADR-026). Matching identifiers
+/// (mobile, ID) are fixed after creation: to change them, deactivate and add a new entry.
+model WatchlistEntry {
+  id             String   @id @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  mobile         String?
+  /// HMAC-SHA256 of the normalised ID number (same scheme as visits.id_number_hash).
+  idNumberHash   String?  @map("id_number_hash")
+  /// Last 4 characters of the ID number, e.g. `XXXXXX1234`, for display. Never the full number.
+  idNumberMasked String?  @map("id_number_masked")
+  name           String
+  reason         String
+  /// ALERT | BLOCK (CHECK in the migration).
+  action         String
+  isActive       Boolean  @default(true) @map("is_active")
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser User?  @relation("WatchlistCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, mobile])
+  @@index([tenantId, idNumberHash])
+  @@map("watchlist")
+}
+
+/// Per-site daily badge counter. Badge no = `<site code>-<YYMMDD>-<last_seq, 4 digits>`, with the
+/// date in the site's timezone. Incremented with `UPDATE … SET last_seq = last_seq + 1 RETURNING`
+/// (row lock) inside the check-in transaction, so numbers are gap-free per day.
+model Counter {
+  tenantId String   @map("tenant_id") @db.Uuid
+  siteId   String   @map("site_id") @db.Uuid
+  /// Local calendar date of the site.
+  date     DateTime @db.Date
+  lastSeq  Int      @default(0) @map("last_seq")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Restrict)
+
+  @@id([siteId, date])
+  @@index([tenantId, siteId])
+  @@map("counters")
+}

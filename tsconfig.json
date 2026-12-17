@@ -1,0 +1,9 @@
+{
+  // Entry Gate: solution file for `tsc -b` (npm run build). It builds the Node workspaces in
+  // dependency order: shared first, then the API that imports it. The web app is built by Vite.
+  "files": [],
+  "references": [
+    { "path": "./packages/shared/tsconfig.build.json" },
+    { "path": "./apps/api/tsconfig.build.json" }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  // Entry Gate: shared TypeScript compiler options for every workspace (CONVENTIONS §2).
+  // Workspaces extend this file and add only what is specific to them (outDir, lib, jsx…).
+  // TypeScript 6.0.x is used, not 7.x: see ADR-011.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    // Node-style ESM everywhere: NestJS 12 and the Prisma 7 client are ESM packages.
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    // Each file must be transpilable on its own: Vitest/Vite transform files one at a time.
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "useUnknownInCatchVariables": true,
+
+    "sourceMap": true,
+    "declaration": true,
+    "declarationMap": true,
+    // TS 6 defaults `types` to []: list ambient type packages explicitly per workspace.
+    "types": []
+  }
+}

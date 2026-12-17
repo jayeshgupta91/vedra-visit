@@ -1,0 +1,535 @@
+/**
+ * @file test/visits.int-spec.ts
+ * @module api/test
+ *
+ * Integration tests of the demo-track visit journey (DEMO_PLAN §1, §3) against entrygate_test,
+ * through the real HTTP stack:
+ *   - admin creates visitor types and publishes forms (audited CONFIG.*);
+ *   - check-in without approval → CHECKED_IN + badge + QR + audit row;
+ *   - check-in with approval → PENDING; host approves → CHECKED_IN; reject → REJECTED;
+ *   - override with a reason; check-out by QR, QR reuse → 404;
+ *   - invalid customData → 400; stale form version → 409 FORM_OUTDATED;
+ *   - sensitive ID numbers are stored masked + hashed only;
+ *   - watchlist BLOCK → 409 and a stored BLOCKED visit;
+ *   - photo upload/download, tenant isolation (another tenant's guard sees 404);
+ *   - report summary counts, xlsx export + audit row, audit viewer.
+ */
+import type { AuditLogPage, VisitSummary, VisitorType } from '@entrygate/shared';
+import sharp from 'sharp';
+import request from 'supertest';
+import { v7 as uuidv7 } from 'uuid';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  FIXTURE_PASSWORD,
+  FIXTURE_PIN,
+  type TenantFixture,
+  type TestApp,
+  auditRows,
+  createTenantFixture,
+  createTestApp,
+  retireFixtures,
+} from './helpers.js';
+
+let t: TestApp;
+let a: TenantFixture;
+let b: TenantFixture;
+let adminA: string;
+let guardA: string;
+let hostA: string;
+let guardB: string;
+let guest: VisitorType;
+let vendor: VisitorType;
+
+const api = (path: string) => `/api/v1${path}`;
+const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+async function login(email: string): Promise<string> {
+  const res = await request(t.http)
+    .post(api('/auth/login'))
+    .send({ email, password: FIXTURE_PASSWORD });
+  expect(res.status).toBe(200);
+  return (res.body as { accessToken: string }).accessToken;
+}
+
+const TYPE_DEFAULTS = {
+  color: '#FA8C16',
+  photoRequired: false,
+  maxDurationMinutes: 240,
+  isActive: true,
+  sortOrder: 10,
+};
+
+/** Check-in body for a type, with its current published form. */
+function visitBody(type: VisitorType, mobile: string, customData: Record<string, unknown>) {
+  return {
+    visitorTypeId: type.id,
+    mobile,
+    fullName: 'Ravi Kumar',
+    hostEmployeeId: a.host.employeeId,
+    purpose: 'Meeting',
+    customData,
+    formVersionId: type.form.versionId,
+    consent: true,
+  };
+}
+
+async function checkIn(
+  body: ReturnType<typeof visitBody> & { photoFileId?: string },
+  token = guardA,
+  gateId = a.gateId,
+) {
+  return request(t.http)
+    .post(api('/visits'))
+    .set(bearer(token))
+    .set('x-gate-id', gateId)
+    .send(body);
+}
+
+beforeAll(async () => {
+  t = await createTestApp();
+  a = await createTenantFixture(t.prisma);
+  b = await createTenantFixture(t.prisma);
+  [adminA, guardA, guardB] = await Promise.all([
+    login(a.admin.email),
+    login(a.guard.email),
+    login(b.guard.email),
+  ]);
+  const pin = await request(t.http)
+    .post(api('/auth/pin-login'))
+    .send({ tenantSlug: a.slug, employeeCode: 'E001', pin: FIXTURE_PIN });
+  expect(pin.status).toBe(200);
+  hostA = (pin.body as { accessToken: string }).accessToken;
+
+  // Visitor types through the admin API (covers create + publish).
+  const g = await request(t.http)
+    .post(api('/admin/visitor-types'))
+    .set(bearer(adminA))
+    .send({ ...TYPE_DEFAULTS, code: 'GUEST', name: 'Guest', requiresApproval: false });
+  expect(g.status).toBe(201);
+  const v = await request(t.http)
+    .post(api('/admin/visitor-types'))
+    .set(bearer(adminA))
+    .send({ ...TYPE_DEFAULTS, code: 'VENDOR', name: 'Vendor', requiresApproval: true });
+  expect(v.status).toBe(201);
+  const pg = await request(t.http)
+    .put(api(`/admin/visitor-types/${(g.body as VisitorType).id}/form`))
+    .set(bearer(adminA))
+    .send({
+      definition: {
+        consentText: 'I consent.',
+        fields: [{ key: 'company', label: 'Company', type: 'text', required: false }],
+      },
+    });
+  expect(pg.status).toBe(200);
+  guest = pg.body as VisitorType;
+  const pv = await request(t.http)
+    .put(api(`/admin/visitor-types/${(v.body as VisitorType).id}/form`))
+    .set(bearer(adminA))
+    .send({
+      definition: {
+        consentText: 'I consent. Only the last 4 characters of my ID are stored.',
+        fields: [
+          { key: 'company', label: 'Company', type: 'text', required: true },
+          {
+            key: 'idNumber',
+            label: 'ID number',
+            type: 'text',
+            required: true,
+            sensitive: 'id_number',
+          },
+        ],
+      },
+    });
+  expect(pv.status).toBe(200);
+  vendor = pv.body as VisitorType;
+  expect(vendor.form.version).toBe(2);
+});
+
+afterAll(async () => {
+  await t.audit.flushAccess();
+  await retireFixtures(t.prisma, a, b);
+  await t.app.close();
+});
+
+describe('visitor types', () => {
+  it('lists active types for the guard and audits config changes', async () => {
+    const res = await request(t.http).get(api('/visitor-types')).set(bearer(guardA));
+    expect(res.status).toBe(200);
+    expect((res.body as VisitorType[]).map((x) => x.code)).toEqual(['GUEST', 'VENDOR']);
+    const actions = (await auditRows(t.prisma, a.tenantId)).map((r) => r.action);
+    expect(actions).toContain('CONFIG.VISITOR_TYPE_CREATED');
+    const published = (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) => r.action === 'CONFIG.FORM_PUBLISHED' && r.entityLabel?.endsWith('v2'),
+    );
+    expect(published).toHaveLength(2);
+    expect(JSON.stringify(published[1]?.changes)).toContain('fields.idNumber');
+  });
+
+  it('refuses the admin list to a guard', async () => {
+    const res = await request(t.http).get(api('/admin/visitor-types')).set(bearer(guardA));
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('check-in', () => {
+  it('without approval → CHECKED_IN with badge, QR and an audit row', async () => {
+    const res = await checkIn(visitBody(guest, '9123456780', { company: 'Acme' }));
+    expect(res.status).toBe(201);
+    const visit = res.body as VisitSummary;
+    expect(visit.status).toBe('CHECKED_IN');
+    expect(visit.badgeNo).toMatch(/^HQ-\d{6}-0001$/);
+    expect(visit.qrToken).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    expect(visit.visitor.mobileMasked).toBe('91xxxxxx80');
+    expect(visit.gateIn?.id).toBe(a.gateId);
+    expect(visit.expectedOutAt).not.toBeNull();
+    const rows = await auditRows(t.prisma, a.tenantId);
+    const row = rows.find((r) => r.action === 'VISIT.CHECKED_IN' && r.entityId === visit.id);
+    expect(row?.entityLabel).toBe(`Visit ${visit.badgeNo}`);
+    expect(row?.gateId).toBe(a.gateId);
+
+    const lookup = await request(t.http)
+      .get(api('/visitors/lookup?mobile=9123456780'))
+      .set(bearer(guardA));
+    expect(lookup.body).toMatchObject({
+      visitor: {
+        fullName: 'Ravi Kumar',
+        visitCount: 1,
+        lastCustomData: { GUEST: { company: 'Acme' } },
+      },
+      watchlist: 'NONE',
+    });
+  });
+
+  it('rejects invalid customData with 400 and field paths', async () => {
+    const res = await checkIn(visitBody(vendor, '9123456781', { idNumber: '1234' }));
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_FAILED');
+    expect(JSON.stringify(res.body.details)).toContain('customData.company');
+    const extra = await checkIn(visitBody(guest, '9123456781', { company: 'X', hacked: 'y' }));
+    expect(extra.status).toBe(400);
+  });
+
+  it('stores a sensitive ID only masked + hashed', async () => {
+    const res = await checkIn(
+      visitBody(vendor, '9123456782', { company: 'ABC Traders', idNumber: '2345 6789 9012' }),
+    );
+    expect(res.status).toBe(201);
+    const id = (res.body as VisitSummary).id;
+    const row = await t.prisma.visit.findUniqueOrThrow({ where: { id } });
+    expect(row.customData).toEqual({ company: 'ABC Traders', idNumber: 'XXXXXXXX9012' });
+    expect(row.idNumberMasked).toBe('XXXXXXXX9012');
+    expect(row.idNumberHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(row)).not.toContain('23456789');
+    const visitor = await t.prisma.visitor.findFirstOrThrow({
+      where: { tenantId: a.tenantId, mobile: '9123456782' },
+    });
+    expect(visitor.profile).toEqual({ VENDOR: { company: 'ABC Traders' } });
+  });
+});
+
+describe('approval flow', () => {
+  it('with approval → PENDING; the host approves → CHECKED_IN', async () => {
+    const res = await checkIn(
+      visitBody(vendor, '9123456783', { company: 'B', idNumber: 'ABCDE1234F' }),
+    );
+    expect(res.status).toBe(201);
+    const pending = res.body as VisitSummary;
+    expect(pending.status).toBe('PENDING_APPROVAL');
+    expect(pending.badgeNo).toBeNull();
+    expect(pending.approvalRequestedAt).not.toBeNull();
+
+    const gateList = await request(t.http).get(api('/visits/pending')).set(bearer(guardA));
+    expect((gateList.body.items as VisitSummary[]).map((v) => v.id)).toContain(pending.id);
+
+    const mine = await request(t.http).get(api('/approvals/mine')).set(bearer(hostA));
+    expect(mine.status).toBe(200);
+    const items = mine.body.items as VisitSummary[];
+    expect(items.map((v) => v.id)).toContain(pending.id);
+    expect(items[0]?.qrToken).toBeNull();
+
+    const decided = await request(t.http)
+      .post(api(`/approvals/${pending.id}/decision`))
+      .set(bearer(hostA))
+      .send({ decision: 'APPROVE' });
+    expect(decided.status).toBe(200);
+    expect(decided.body.status).toBe('CHECKED_IN');
+    expect(decided.body.badgeNo).toMatch(/^HQ-\d{6}-\d{4}$/);
+
+    const again = await request(t.http)
+      .post(api(`/approvals/${pending.id}/decision`))
+      .set(bearer(hostA))
+      .send({ decision: 'REJECT' });
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe('INVALID_STATE');
+
+    const actions = (await auditRows(t.prisma, a.tenantId))
+      .filter((r) => r.entityId === pending.id)
+      .map((r) => r.action);
+    expect(actions).toEqual(['VISIT.APPROVAL_REQUESTED', 'APPROVAL.APPROVED', 'VISIT.CHECKED_IN']);
+  });
+
+  it('reject → REJECTED', async () => {
+    const res = await checkIn(
+      visitBody(vendor, '9123456784', { company: 'C', idNumber: 'X1234567' }),
+    );
+    const decided = await request(t.http)
+      .post(api(`/approvals/${(res.body as VisitSummary).id}/decision`))
+      .set(bearer(hostA))
+      .send({ decision: 'REJECT', remarks: 'Not expected today' });
+    expect(decided.status).toBe(200);
+    expect(decided.body.status).toBe('REJECTED');
+    const approval = await t.prisma.approval.findFirstOrThrow({
+      where: { visitId: (res.body as VisitSummary).id },
+    });
+    expect(approval).toMatchObject({ status: 'REJECTED', remarks: 'Not expected today' });
+  });
+
+  it('override needs a reason and admits the visit', async () => {
+    const res = await checkIn(
+      visitBody(vendor, '9123456785', { company: 'D', idNumber: 'Y1234567' }),
+    );
+    const id = (res.body as VisitSummary).id;
+    const short = await request(t.http)
+      .post(api(`/visits/${id}/override`))
+      .set(bearer(adminA))
+      .send({ reason: 'ok' });
+    expect(short.status).toBe(400);
+    const forbidden = await request(t.http)
+      .post(api(`/visits/${id}/override`))
+      .set(bearer(guardA))
+      .send({ reason: 'Host not answering' });
+    expect(forbidden.status).toBe(403);
+    const ok = await request(t.http)
+      .post(api(`/visits/${id}/override`))
+      .set(bearer(adminA))
+      .send({ reason: 'Host not answering the phone' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe('CHECKED_IN');
+    const row = (await auditRows(t.prisma, a.tenantId)).find(
+      (r) => r.action === 'VISIT.OVERRIDDEN' && r.entityId === id,
+    );
+    expect(row?.reason).toBe('Host not answering the phone');
+  });
+});
+
+describe('check-out', () => {
+  it('by QR; reusing the QR answers 404', async () => {
+    const res = await checkIn(visitBody(guest, '9123456786', {}));
+    const visit = res.body as VisitSummary;
+    expect(visit.qrToken).toBeTruthy();
+    const out = await request(t.http)
+      .post(api('/visits/checkout'))
+      .set(bearer(guardA))
+      .set('x-gate-id', a.gateId)
+      .send({ qrToken: visit.qrToken });
+    expect(out.status).toBe(200);
+    expect(out.body.status).toBe('CHECKED_OUT');
+    expect(out.body.gateOut?.id).toBe(a.gateId);
+    const reuse = await request(t.http)
+      .post(api('/visits/checkout'))
+      .set(bearer(guardA))
+      .send({ qrToken: visit.qrToken });
+    expect(reuse.status).toBe(404);
+    const byId = await request(t.http)
+      .post(api('/visits/checkout'))
+      .set(bearer(guardA))
+      .send({ visitId: visit.id });
+    expect(byId.status).toBe(409);
+    const inside = await request(t.http).get(api('/visits/inside')).set(bearer(guardA));
+    expect((inside.body.items as VisitSummary[]).map((v) => v.id)).not.toContain(visit.id);
+  });
+});
+
+describe('form versions and watchlist', () => {
+  it('refuses a stale form version with 409 FORM_OUTDATED', async () => {
+    const publish = await request(t.http)
+      .put(api(`/admin/visitor-types/${guest.id}/form`))
+      .set(bearer(adminA))
+      .send({
+        definition: {
+          consentText: 'I consent.',
+          fields: [
+            { key: 'company', label: 'Company', type: 'text', required: false },
+            { key: 'laptopSerial', label: 'Laptop serial no.', type: 'text', required: false },
+          ],
+        },
+      });
+    expect(publish.status).toBe(200);
+    const stale = await checkIn(visitBody(guest, '9123456787', {}));
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('FORM_OUTDATED');
+    guest = publish.body as VisitorType;
+    const fresh = await checkIn(visitBody(guest, '9123456787', { laptopSerial: 'SN-1' }));
+    expect(fresh.status).toBe(201);
+  });
+
+  it('BLOCK → 409 WATCHLIST_BLOCKED and a BLOCKED visit', async () => {
+    await t.prisma.watchlistEntry.create({
+      data: {
+        id: uuidv7(),
+        tenantId: a.tenantId,
+        mobile: '9123456789',
+        name: 'Test',
+        reason: 'test',
+        action: 'BLOCK',
+      },
+    });
+    const lookup = await request(t.http)
+      .get(api('/visitors/lookup?mobile=9123456789'))
+      .set(bearer(guardA));
+    expect(lookup.body.watchlist).toBe('BLOCK');
+    const res = await checkIn(visitBody(guest, '9123456789', {}));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('WATCHLIST_BLOCKED');
+    const blocked = await t.prisma.visit.findFirstOrThrow({
+      where: { tenantId: a.tenantId, status: 'BLOCKED' },
+    });
+    expect(blocked.badgeNo).toBeNull();
+    const actions = (await auditRows(t.prisma, a.tenantId))
+      .filter((r) => r.entityId === blocked.id)
+      .map((r) => r.action);
+    expect(actions).toEqual(['WATCHLIST.MATCHED', 'VISIT.BLOCKED']);
+  });
+});
+
+describe('photos and tenant isolation', () => {
+  it('uploads a photo as a small JPEG and streams it; another tenant gets 404', async () => {
+    const png = await sharp({
+      create: { width: 1200, height: 900, channels: 3, background: { r: 10, g: 120, b: 200 } },
+    })
+      .png()
+      .toBuffer();
+    const up = await request(t.http)
+      .post(api('/files?kind=VISITOR_PHOTO'))
+      .set(bearer(guardA))
+      .attach('file', png, { filename: 'photo.png', contentType: 'image/png' });
+    expect(up.status).toBe(201);
+    const fileId = (up.body as { id: string }).id;
+    const bad = await request(t.http)
+      .post(api('/files'))
+      .set(bearer(guardA))
+      .attach('file', Buffer.from('not an image'), {
+        filename: 'x.jpg',
+        contentType: 'image/jpeg',
+      });
+    expect(bad.status).toBe(400);
+
+    const res = await checkIn({ ...visitBody(guest, '9123456788', {}), photoFileId: fileId });
+    expect(res.status).toBe(201);
+    const visitId = (res.body as VisitSummary).id;
+
+    const get = await request(t.http)
+      .get(api(`/files/${fileId}`))
+      .set(bearer(guardA))
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(get.status).toBe(200);
+    expect(get.headers['content-type']).toContain('image/jpeg');
+    expect((await sharp(get.body as Buffer).metadata()).width).toBe(640);
+
+    // The host of the visit may see the photo too (approval ring).
+    const host = await request(t.http)
+      .get(api(`/files/${fileId}`))
+      .set(bearer(hostA));
+    expect(host.status).toBe(200);
+
+    const otherFile = await request(t.http)
+      .get(api(`/files/${fileId}`))
+      .set(bearer(guardB));
+    expect(otherFile.status).toBe(404);
+    const otherVisit = await request(t.http)
+      .get(api(`/visits/${visitId}`))
+      .set(bearer(guardB));
+    expect(otherVisit.status).toBe(404);
+    const otherList = await request(t.http).get(api('/visits/inside')).set(bearer(guardB));
+    expect(otherList.body.items).toEqual([]);
+
+    const detail = await request(t.http)
+      .get(api(`/visits/${visitId}`))
+      .set(bearer(guardA));
+    expect(detail.status).toBe(200);
+    expect(detail.body.formDefinition.fields).toHaveLength(2);
+    await t.audit.flushAccess();
+    const actions = (await auditRows(t.prisma, a.tenantId)).map((r) => r.action);
+    expect(actions).toContain('DATA_ACCESS.PHOTO_VIEWED');
+    expect(actions).toContain('DATA_ACCESS.VISIT_VIEWED');
+  });
+});
+
+describe('dashboard, reports and audit viewer', () => {
+  it('counts today and summarises the range', async () => {
+    const dash = await request(t.http).get(api('/dashboard/today')).set(bearer(adminA));
+    expect(dash.status).toBe(200);
+    // Admitted today: guest, vendor approved, vendor overridden, guest checked out, guest
+    // fresh-form, guest with photo = 6; one checked out.
+    expect(dash.body).toMatchObject({ checkedInToday: 6, checkedOutToday: 1, insideNow: 5 });
+    expect(dash.body.last7Days).toHaveLength(7);
+
+    const summary = await request(t.http).get(api('/reports/summary')).set(bearer(adminA));
+    expect(summary.status).toBe(200);
+    expect(summary.body.totalVisits).toBe(6);
+    expect(summary.body.byHour).toHaveLength(24);
+    expect(summary.body.byDay).toHaveLength(30);
+    expect(summary.body.topHosts[0]).toEqual({ name: 'Host One', visits: 6 });
+
+    const guard = await request(t.http).get(api('/reports/summary')).set(bearer(guardA));
+    expect(guard.status).toBe(403);
+  });
+
+  it('exports xlsx and audits the export with the row count', async () => {
+    const res = await request(t.http)
+      .get(api('/reports/export?format=xlsx'))
+      .set(bearer(adminA))
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('spreadsheetml');
+    expect((res.body as Buffer).subarray(0, 2).toString()).toBe('PK');
+    const row = (await auditRows(t.prisma, a.tenantId)).find(
+      (r) => r.action === 'DATA_ACCESS.REPORT_EXPORTED',
+    );
+    expect(row?.meta).toMatchObject({ rowCount: 6, format: 'xlsx' });
+  });
+
+  it('lists the audit log with a cursor and an entity timeline', async () => {
+    const page = await request(t.http).get(api('/audit/logs?limit=5')).set(bearer(adminA));
+    expect(page.status).toBe(200);
+    const first = page.body as AuditLogPage;
+    expect(first.items).toHaveLength(5);
+    expect(first.nextCursor).toBeTruthy();
+    const cursor = first.nextCursor ?? '';
+    const next = await request(t.http)
+      .get(api(`/audit/logs?limit=5&cursor=${cursor}`))
+      .set(bearer(adminA));
+    expect(BigInt((next.body as AuditLogPage).items[0]?.seq ?? '0')).toBeLessThan(BigInt(cursor));
+
+    const visitRow = (await auditRows(t.prisma, a.tenantId)).find(
+      (r) => r.action === 'APPROVAL.APPROVED',
+    );
+    const timeline = await request(t.http)
+      .get(api(`/audit/entity/Visit/${visitRow?.entityId}`))
+      .set(bearer(adminA));
+    expect(timeline.status).toBe(200);
+    expect((timeline.body as AuditLogPage).items.map((i) => i.action)).toEqual([
+      'VISIT.APPROVAL_REQUESTED',
+      'APPROVAL.APPROVED',
+      'VISIT.CHECKED_IN',
+    ]);
+    const filtered = await request(t.http)
+      .get(api('/audit/logs?category=CONFIG'))
+      .set(bearer(adminA));
+    expect(
+      (filtered.body.items as Array<{ category: string }>).every((i) => i.category === 'CONFIG'),
+    ).toBe(true);
+    const guard = await request(t.http).get(api('/audit/logs')).set(bearer(guardA));
+    expect(guard.status).toBe(403);
+  });
+});

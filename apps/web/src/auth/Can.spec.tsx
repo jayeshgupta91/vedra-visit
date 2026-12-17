@@ -1,0 +1,142 @@
+/**
+ * @file auth/Can.spec.tsx
+ * @module web/auth
+ *
+ * The permission gate: `<Can>` shows/hides by `user.permissions`, `<RequirePermission>` redirects
+ * anonymous users to /login and shows "no access" when the permission is missing, and the role
+ * landing logic picks the right area.
+ */
+import { render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import type { AuthUser, Permission } from '@entrygate/shared';
+import { Can, RequirePermission } from './Can';
+import { AuthContext, hasPermission, type AuthContextValue } from './authContext';
+import { areaFor, landingPathFor } from './roles';
+
+function makeUser(roleCode: string, permissions: Permission[]): AuthUser {
+  return {
+    id: '00000000-0000-4000-8000-000000000001',
+    name: 'Test User',
+    role: { code: roleCode, name: roleCode },
+    permissions,
+    tenant: { id: '00000000-0000-4000-8000-0000000000a1', name: 'Demo', slug: 'demo' },
+    sites: [],
+  };
+}
+
+function withAuth(user: AuthUser | null, children: ReactNode, status?: AuthContextValue['status']) {
+  const value: AuthContextValue = {
+    status: status ?? (user ? 'authenticated' : 'anonymous'),
+    user,
+    login: () => Promise.reject(new Error('unused')),
+    pinLogin: () => Promise.reject(new Error('unused')),
+    logout: () => Promise.resolve(),
+  };
+  return <AuthContext value={value}>{children}</AuthContext>;
+}
+
+describe('<Can>', () => {
+  it('renders children when the user has the permission', () => {
+    render(
+      withAuth(makeUser('GUARD', ['visit.checkin']), <Can permission="visit.checkin">secret</Can>),
+    );
+    expect(screen.getByText('secret')).toBeInTheDocument();
+  });
+
+  it('renders the fallback when the permission is missing', () => {
+    render(
+      withAuth(
+        makeUser('GUARD', ['visit.view']),
+        <Can permission="config.manage" fallback="nope">
+          secret
+        </Can>,
+      ),
+    );
+    expect(screen.queryByText('secret')).not.toBeInTheDocument();
+    expect(screen.getByText('nope')).toBeInTheDocument();
+  });
+
+  it('accepts a list where any permission is enough', () => {
+    render(
+      withAuth(
+        makeUser('X', ['audit.view']),
+        <Can permission={['config.manage', 'audit.view']}>either</Can>,
+      ),
+    );
+    expect(screen.getByText('either')).toBeInTheDocument();
+  });
+
+  it('hides everything from a logged-out user, even with no permission required', () => {
+    render(withAuth(null, <Can permission={[]}>hidden</Can>));
+    expect(hasPermission(null, [])).toBe(false);
+    expect(screen.queryByText('hidden')).not.toBeInTheDocument();
+  });
+});
+
+describe('<RequirePermission>', () => {
+  function renderAt(user: AuthUser | null, status?: AuthContextValue['status']) {
+    return render(
+      withAuth(
+        user,
+        <MemoryRouter initialEntries={['/secret']}>
+          <Routes>
+            <Route path="/login" element={<div>login page</div>} />
+            <Route
+              path="/secret"
+              element={
+                <RequirePermission permission="config.manage">
+                  <div>config screen</div>
+                </RequirePermission>
+              }
+            />
+          </Routes>
+        </MemoryRouter>,
+        status,
+      ),
+    );
+  }
+
+  it('lets a permitted user through', () => {
+    renderAt(makeUser('ADMIN', ['config.manage']));
+    expect(screen.getByText('config screen')).toBeInTheDocument();
+  });
+
+  it('sends an anonymous user to /login', () => {
+    renderAt(null);
+    expect(screen.getByText('login page')).toBeInTheDocument();
+  });
+
+  it('shows the no-access page when the permission is missing', async () => {
+    renderAt(makeUser('GUARD', ['visit.view']));
+    // The page is a lazy chunk, so it appears after a short load.
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument();
+    expect(screen.queryByText('config screen')).not.toBeInTheDocument();
+  });
+
+  it('shows a skeleton while the session is restoring', () => {
+    renderAt(null, 'loading');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('login page')).not.toBeInTheDocument();
+  });
+});
+
+describe('role landing', () => {
+  it.each([
+    ['ADMIN', [], '/admin'],
+    ['SECURITY_ADMIN', [], '/admin'],
+    ['GUARD', [], '/guard'],
+    ['HOST', [], '/host'],
+    ['AUDITOR', [], '/auditor'],
+  ] as const)('%s lands on %s', (code, permissions, path) => {
+    expect(landingPathFor(makeUser(code, [...permissions]))).toBe(path);
+  });
+
+  it('places a custom role by its permissions', () => {
+    expect(areaFor(makeUser('NIGHT_DESK', ['visit.checkin']))).toBe('guard');
+    expect(areaFor(makeUser('PA', ['approval.decide']))).toBe('host');
+    expect(areaFor(makeUser('NOTHING', []))).toBeNull();
+    expect(landingPathFor(makeUser('NOTHING', []))).toBe('/no-access');
+  });
+});

@@ -1,0 +1,40 @@
+/**
+ * @file config/permissions.spec.ts
+ * @module shared/config
+ *
+ * Guards the permission catalogue: codes are unique, every default role set only uses known
+ * codes, and the role defaults match SYSTEM_DESIGN §8 / §11.7.
+ */
+import { describe, expect, it } from 'vitest';
+import { ROLE_CODES, RoleCode } from '../enums.js';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CODES, isPermission } from './permissions.js';
+
+describe('permission catalogue', () => {
+  it('has unique codes in the `area.action` format', () => {
+    expect(new Set(PERMISSION_CODES).size).toBe(PERMISSION_CODES.length);
+    for (const code of PERMISSION_CODES) expect(code).toMatch(/^[a-z]+\.[a-z_]+$/);
+  });
+
+  it('contains the 15 MVP permissions from SYSTEM_DESIGN §8', () => {
+    expect(PERMISSION_CODES).toHaveLength(15);
+  });
+
+  it('recognises catalogue codes and rejects unknown ones', () => {
+    expect(isPermission('visit.checkin')).toBe(true);
+    expect(isPermission('visit.delete')).toBe(false);
+  });
+
+  it('defines defaults for every system role using only catalogue codes', () => {
+    for (const role of ROLE_CODES) {
+      const perms = DEFAULT_ROLE_PERMISSIONS[role];
+      expect(perms.length).toBeGreaterThan(0);
+      for (const p of perms) expect(isPermission(p)).toBe(true);
+    }
+  });
+
+  it('keeps the auditor read-only and the host limited to approvals', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.AUDITOR]).toEqual(['audit.view', 'audit.export']);
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.HOST]).toEqual(['approval.decide']);
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.GUARD]).not.toContain('visit.override');
+  });
+});

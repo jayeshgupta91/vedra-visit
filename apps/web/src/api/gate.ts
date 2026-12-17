@@ -1,0 +1,93 @@
+/**
+ * @file api/gate.ts
+ * @module web/api
+ *
+ * The gate this tablet is standing at. Check-in and check-out send it as the `x-gate-id` header
+ * so every visit and audit record knows where it happened (SYSTEM_DESIGN §6, request context).
+ *
+ * The choice is remembered on the device (localStorage; a gate id is not personal data). Gates
+ * are listed by `GET /gates` (TODO(contract): not yet in packages/shared; the demo API may not
+ * provide it, in which case the selector stays hidden and no header is sent).
+ */
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiRequest } from './client';
+
+const KEY = 'eg.gate';
+const listeners = new Set<() => void>();
+
+/** One selectable gate. */
+export interface GateOption {
+  id: string;
+  name: string;
+}
+
+function read(): string | null {
+  try {
+    return localStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** The remembered gate id, or null. For non-React callers (request headers). */
+export function getSelectedGateId(): string | null {
+  return read();
+}
+
+/** Remembers a gate on this device and tells subscribers. */
+export function setSelectedGateId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(KEY, id);
+    else localStorage.removeItem(KEY);
+  } catch {
+    // Storage blocked: the choice just won't survive a reload.
+  }
+  listeners.forEach((l) => l());
+}
+
+/** Request headers carrying the current gate (empty when none is chosen). */
+export function gateHeaders(): Record<string, string> {
+  const id = read();
+  return id ? { 'x-gate-id': id } : {};
+}
+
+/** Gates of the user's sites, tolerant of an API that does not list them yet. */
+export function useGates(): GateOption[] {
+  const query = useQuery({
+    queryKey: ['gates'],
+    queryFn: async () => {
+      try {
+        return (await apiRequest<{ items: GateOption[] }>('/gates')).items;
+      } catch {
+        return [] as GateOption[];
+      }
+    },
+    staleTime: 10 * 60_000,
+  });
+  return query.data ?? [];
+}
+
+/**
+ * The selected gate, defaulting to the first available gate (remembered) when none is chosen.
+ *
+ * @returns The gate id (or null) and a setter.
+ */
+export function useSelectedGate(): { gateId: string | null; setGateId: (id: string) => void } {
+  const gates = useGates();
+  const stored = useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    read,
+    () => null,
+  );
+  const valid = stored && gates.some((g) => g.id === stored) ? stored : null;
+  useEffect(() => {
+    // First visit on this tablet (or a stale id): pick the first gate so check-in works at once.
+    if (!valid && gates[0]) setSelectedGateId(gates[0].id);
+  }, [valid, gates]);
+  const setGateId = useCallback((id: string) => setSelectedGateId(id), []);
+  return { gateId: valid ?? gates[0]?.id ?? null, setGateId };
+}

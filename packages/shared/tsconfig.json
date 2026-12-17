@@ -1,0 +1,10 @@
+{
+  // @entrygate/shared: editor, lint and typecheck config. Covers sources AND tests; never emits.
+  // The emitting build config is tsconfig.build.json.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "vitest.config.ts"]
+}

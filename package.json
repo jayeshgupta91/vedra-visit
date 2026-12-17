@@ -1,0 +1,55 @@
+{
+  "name": "entry-gate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Entry Gate: configurable Visitor Management System (Vedra Tech)",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail -n api,web -c blue,magenta \"npm run dev -w @entrygate/api\" \"npm run dev -w @entrygate/web --if-present\"",
+    "build": "tsc -b && npm run build -w @entrygate/web --if-present",
+    "test": "vitest run",
+    "test:unit": "vitest run --project api --project shared --project web",
+    "test:int": "vitest run --project api-int",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:setup": "node scripts/db-setup.mjs",
+    "db:migrate": "npm run db:migrate -w @entrygate/api",
+    "db:migrate:deploy": "npm run db:migrate:deploy -w @entrygate/api",
+    "db:seed": "npm run db:seed -w @entrygate/api",
+    "db:reset": "node scripts/db-reset.mjs",
+    "db:studio": "npm run db:studio -w @entrygate/api",
+    "test:e2e": "playwright test -c apps/web/e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.12",
+    "concurrently": "10.1.0",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.0",
+    "pg": "8.23.1",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "argon2@0.45.3": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,246 @@
+/**
+ * @file api/client.ts
+ * @module web/api
+ *
+ * The one place that talks HTTP to the Entry Gate API (`/api/v1`, ROADMAP §3.1). Components never
+ * call `fetch`; they use the TanStack Query hooks in this folder, which use `apiRequest`.
+ *
+ * Security model (SYSTEM_DESIGN §10):
+ *   - The access token lives in a module variable only: never localStorage/sessionStorage, so an
+ *     XSS cannot read a long-lived secret and a reload simply refreshes through the httpOnly
+ *     `eg_refresh` cookie.
+ *   - A 401 on an authenticated call triggers ONE refresh shared by all concurrent calls
+ *     (single-flight: the refresh token rotates, so two parallel refreshes would invalidate each
+ *     other), then the original call is retried once. If the refresh fails the session is lost
+ *     and subscribers (AuthProvider) are told.
+ *   - The same single-flight holds ACROSS TABS (refreshCoordinator.ts: Web Locks + BroadcastChannel),
+ *     because all tabs share one cookie jar and two tabs refreshing with the same cookie at once
+ *     would look like token theft to the server (ADR-017).
+ *
+ * Errors are normalised into `ApiRequestError` carrying the contract `code`; UI text is chosen
+ * from the code, never from the server message (see `errorLabelKey`).
+ */
+import type { AuthTokenResponse } from '@entrygate/shared';
+import { validateResponse } from './contracts';
+import { createRefreshCoordinator } from './refreshCoordinator';
+
+/** Base path of the versioned API; the dev server and `vite preview` proxy it to :4100. */
+export const API_BASE = '/api/v1';
+
+/** An API or network failure with the machine-readable contract code. */
+export class ApiRequestError extends Error {
+  /** HTTP status, or 0 when the server could not be reached. */
+  readonly status: number;
+  /** Contract error code, e.g. `INVALID_CREDENTIALS`; `NETWORK_ERROR` for transport failures. */
+  readonly code: string;
+  /** Optional structured detail (validation issues). */
+  readonly details?: unknown;
+
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+// ---- access token (memory only) ----------------------------------------------------------
+
+let accessToken: string | null = null;
+
+/** In-memory access token store. Deliberately not persisted anywhere. */
+export const tokenStore = {
+  /** Current access token, or null when logged out. */
+  get: (): string | null => accessToken,
+  /** Stores a new access token. */
+  set: (token: string): void => {
+    accessToken = token;
+  },
+  /** Forgets the token (logout, failed refresh). */
+  clear: (): void => {
+    accessToken = null;
+  },
+};
+
+// ---- pluggable fetch (mock mode and tests) -----------------------------------------------
+
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+
+let fetchImpl: FetchFn = (input, init) => fetch(input, init);
+
+/**
+ * Replaces the transport. Used by the dev-only mock API and by tests; production code never
+ * calls it (the only caller outside tests is behind `import.meta.env.DEV` in main.tsx).
+ *
+ * @param impl - A fetch-compatible function, or `null` to restore the browser's fetch.
+ */
+export function setFetchImplementation(impl: FetchFn | null): void {
+  fetchImpl = impl ?? ((input, init) => fetch(input, init));
+}
+
+// ---- session-lost notification -----------------------------------------------------------
+
+const sessionLostListeners = new Set<() => void>();
+
+/**
+ * Subscribes to "the refresh failed, the user must log in again".
+ *
+ * @returns An unsubscribe function.
+ */
+export function onSessionLost(listener: () => void): () => void {
+  sessionLostListeners.add(listener);
+  return () => sessionLostListeners.delete(listener);
+}
+
+// ---- requests ----------------------------------------------------------------------------
+
+/** Options of {@link apiRequest}. */
+export interface ApiRequestOptions {
+  /** HTTP method; default GET. */
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** JSON body, or a FormData for multipart uploads (the browser sets the boundary header). */
+  body?: unknown;
+  /** Extra request headers, e.g. `x-gate-id` on check-in. */
+  headers?: Record<string, string>;
+  /** 'blob' returns the raw response body (photos, Excel export) instead of parsing JSON. */
+  responseType?: 'json' | 'blob';
+  /** Send the Bearer token and refresh on 401. Default true; login/refresh calls pass false. */
+  auth?: boolean;
+  /** Dev/test only: shared schema to validate the response against (see contracts.ts). */
+  validate?: 'AuthTokenResponseSchema' | 'AuthUserSchema';
+  /** Abort signal from TanStack Query. */
+  signal?: AbortSignal;
+  /** Called with the response headers of a successful call (e.g. `Content-Disposition` of a download). */
+  onHeaders?: (headers: Headers) => void;
+}
+
+async function send(path: string, opts: ApiRequestOptions): Promise<Response> {
+  const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
+  const headers: Record<string, string> = {
+    Accept: opts.responseType === 'blob' ? '*/*' : 'application/json',
+    ...opts.headers,
+  };
+  if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
+  const token = accessToken;
+  if (opts.auth !== false && token) headers['Authorization'] = `Bearer ${token}`;
+  try {
+    return await fetchImpl(`${API_BASE}${path}`, {
+      method: opts.method ?? 'GET',
+      headers,
+      body:
+        opts.body === undefined
+          ? undefined
+          : isForm
+            ? (opts.body as FormData)
+            : JSON.stringify(opts.body),
+      // Same-origin (proxy) so the httpOnly refresh cookie is sent and set.
+      credentials: 'same-origin',
+      signal: opts.signal,
+    });
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+    throw new ApiRequestError(0, 'NETWORK_ERROR', 'Cannot reach the server');
+  }
+}
+
+/** Reads the contract error body `{ code, message, details? }`; anything else becomes a generic error. */
+async function toError(response: Response): Promise<ApiRequestError> {
+  try {
+    const body = (await response.json()) as {
+      code?: unknown;
+      message?: unknown;
+      details?: unknown;
+    };
+    if (typeof body.code === 'string' && body.code.length > 0) {
+      const message = typeof body.message === 'string' ? body.message : body.code;
+      return new ApiRequestError(response.status, body.code, message, body.details);
+    }
+  } catch {
+    // Not JSON (e.g. a proxy error page): fall through to the generic mapping.
+  }
+  const code = response.status >= 500 ? 'SERVICE_UNAVAILABLE' : 'UNKNOWN';
+  return new ApiRequestError(response.status, code, response.statusText || 'Request failed');
+}
+
+let refreshing: Promise<AuthTokenResponse> | null = null;
+
+/** Cross-tab coordination of the refresh (one instance per tab). */
+export const refreshCoordinator = createRefreshCoordinator();
+
+/** The real `POST /auth/refresh` call. */
+function requestRefresh(): Promise<AuthTokenResponse> {
+  return apiRequest<AuthTokenResponse>('/auth/refresh', {
+    method: 'POST',
+    auth: false,
+    validate: 'AuthTokenResponseSchema',
+  });
+}
+
+/**
+ * Exchanges the refresh cookie for a new access token. Single-flight inside this tab (concurrent
+ * callers share one request) and across tabs (only one tab refreshes at a time and the others
+ * reuse its result), because the refresh token rotates and a reused one revokes the session.
+ *
+ * @returns The new session (token + user).
+ * @throws ApiRequestError when there is no valid refresh cookie (401) or the server is unreachable.
+ */
+export function refreshSession(): Promise<AuthTokenResponse> {
+  refreshing ??= (async () => {
+    try {
+      // The token this tab used when it got the 401: another tab's result must not be that one.
+      const session = await refreshCoordinator.refresh(requestRefresh, {
+        rejectedToken: tokenStore.get(),
+      });
+      tokenStore.set(session.accessToken);
+      return session;
+    } catch (error) {
+      // Forget the token only when the server said there is no session. A network error or 5xx
+      // says nothing about the session, so the token stays and the next request tries again.
+      if (error instanceof ApiRequestError && error.status === 401) tokenStore.clear();
+      throw error;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+/**
+ * Calls the API and returns the parsed JSON body.
+ *
+ * @param path - Path below `/api/v1`, e.g. `/me`.
+ * @param opts - See {@link ApiRequestOptions}.
+ * @returns The response body, typed by the caller; `undefined` for 204.
+ * @throws ApiRequestError for non-2xx responses and network failures.
+ * @sideeffect On 401 (authenticated calls) performs one shared refresh and retries once; if that
+ *   fails, clears the token and notifies `onSessionLost` subscribers.
+ */
+export async function apiRequest<T = unknown>(
+  path: string,
+  opts: ApiRequestOptions = {},
+): Promise<T> {
+  let response = await send(path, opts);
+
+  if (response.status === 401 && opts.auth !== false) {
+    try {
+      await refreshSession();
+    } catch (refreshError) {
+      // Only a definite "no valid session" ends the session. A network blip must not log a guard
+      // out in the middle of a shift (SYSTEM_DESIGN §9.1 "no surprise logouts").
+      if (refreshError instanceof ApiRequestError && refreshError.status === 401) {
+        sessionLostListeners.forEach((listener) => listener());
+      }
+      throw await toError(response);
+    }
+    response = await send(path, opts);
+  }
+
+  if (!response.ok) throw await toError(response);
+  opts.onHeaders?.(response.headers);
+  if (response.status === 204) return undefined as T;
+
+  if (opts.responseType === 'blob') return (await response.blob()) as T;
+  const json = (await response.json()) as T;
+  return opts.validate ? validateResponse(opts.validate, json) : json;
+}

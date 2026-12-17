@@ -1,0 +1,21 @@
+{
+  // @entrygate/web: editor, lint and typecheck config for the React app (src, tests, Vite config).
+  // Vite does the emitting; `tsc` only type-checks. The web app is bundled, so module resolution
+  // is "bundler" (the root base uses nodenext for the Node workspaces).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    // WebWorker is added only for src/sw.ts (the service worker); skipLibCheck hides the clashes
+    // between the two lib sets and sw.ts re-declares `self` with the worker type.
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "WebWorker"],
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"],
+    "allowImportingTsExtensions": false,
+    // Resolve @entrygate/shared to its TypeScript source (ADR-012).
+    "customConditions": ["@entrygate/source"],
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "vitest.config.ts"]
+}

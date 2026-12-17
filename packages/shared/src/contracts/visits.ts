@@ -1,0 +1,342 @@
+/**
+ * @file contracts/visits.ts
+ * @module shared/contracts
+ *
+ * Demo-track API contract (docs/DEMO_PLAN.md §3): visitor types, hosts, visitors, photos,
+ * visits (check-in / check-out / inside now), approvals, dashboard, reports and the audit log
+ * viewer. The API validates requests with these schemas; the web app types its hooks with them.
+ *
+ * All routes are under `/api/v1`, require a Bearer token, and are tenant- and site-scoped on the
+ * server. Errors use `ApiError` (contracts/errors.ts).
+ */
+import { z } from 'zod';
+import { VISIT_STATUSES } from '../enums.js';
+import { FormDefinitionSchema, MobileSchema } from './forms.js';
+import {
+  VISITOR_IDENTIFIER_MAX_LENGTH,
+  VisitorIdentifierInfoSchema,
+} from './visitor-identifier.js';
+
+const Uuid = z.uuid();
+const IsoDateTime = z.iso.datetime({ offset: true });
+
+/* ------------------------------------------------------------------ visitor types & forms -- */
+
+/**
+ * `GET /visitor-types` (guard+): active types with their published form.
+ * `GET /admin/visitor-types` (config.manage): all types, including inactive ones.
+ */
+export const VisitorTypeSchema = z.object({
+  id: Uuid,
+  code: z.string(),
+  name: z.string(),
+  /** Badge / chip colour, `#RRGGBB`. */
+  color: z.string(),
+  requiresApproval: z.boolean(),
+  photoRequired: z.boolean(),
+  /** Maximum visit length; after it the visit is flagged as overstay. */
+  maxDurationMinutes: z.number().int(),
+  isActive: z.boolean(),
+  sortOrder: z.number().int(),
+  form: z.object({ versionId: Uuid, version: z.number().int(), definition: FormDefinitionSchema }),
+});
+/** A visitor type with its currently published form. */
+export type VisitorType = z.infer<typeof VisitorTypeSchema>;
+
+/** `POST /admin/visitor-types` and `PUT /admin/visitor-types/:id` body (settings only). */
+export const VisitorTypeUpsertSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^[A-Z][A-Z0-9_]{1,29}$/, 'Use UPPER_CASE letters, digits and _'),
+  name: z.string().trim().min(1).max(60),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  requiresApproval: z.boolean(),
+  photoRequired: z.boolean(),
+  maxDurationMinutes: z.number().int().min(15).max(1440),
+  isActive: z.boolean(),
+  sortOrder: z.number().int().min(0).max(999),
+});
+/** Body for creating/updating a visitor type. */
+export type VisitorTypeUpsert = z.infer<typeof VisitorTypeUpsertSchema>;
+
+/**
+ * `PUT /admin/visitor-types/:id/form` body. It publishes a NEW form version: published
+ * versions are never edited, so old visits keep rendering with the form they were captured
+ * with. Returns the updated `VisitorType`. Audited as `CONFIG.FORM_PUBLISHED`.
+ */
+export const PublishFormSchema = z.object({ definition: FormDefinitionSchema });
+
+/* ---------------------------------------------------------------------------------- hosts -- */
+
+/** `GET /employees?search=&limit=` (guard+): host picker. Matches name, code or department. */
+export const EmployeeSummarySchema = z.object({
+  id: Uuid,
+  code: z.string(),
+  name: z.string(),
+  department: z.string().nullable(),
+  /** Masked for display, e.g. `98xxxxxx21`. The full number is only used by the "Call host" link. */
+  phone: z.string().nullable(),
+});
+/** A host shown in the picker. */
+export type EmployeeSummary = z.infer<typeof EmployeeSummarySchema>;
+
+/* -------------------------------------------------------------------------------- visitors -- */
+
+/**
+ * `GET /visitors/lookup?mobile=` (visit.checkin): repeat-visitor auto-fill.
+ * Returns `{ visitor: null }` for a first-time visitor.
+ */
+export const VisitorLookupResponseSchema = z.object({
+  visitor: z
+    .object({
+      id: Uuid,
+      mobile: z.string(),
+      /** The configured identifier this visitor was matched on (ADR-024). */
+      identifier: VisitorIdentifierInfoSchema,
+      fullName: z.string(),
+      /** Last photo; the guard can reuse it ("Use this photo") or retake. */
+      photoFileId: Uuid.nullable(),
+      visitCount: z.number().int(),
+      lastVisitAt: IsoDateTime.nullable(),
+      /** Last-used custom answers per visitor type code, for pre-filling the form. */
+      lastCustomData: z.record(z.string(), z.record(z.string(), z.unknown())),
+      lastVisitorTypeId: Uuid.nullable(),
+      lastHost: z.object({ id: Uuid, name: z.string() }).nullable(),
+    })
+    .nullable(),
+  /** Set when the mobile number is on the watchlist (ALERT shows a warning; BLOCK refuses entry). */
+  watchlist: z.enum(['NONE', 'ALERT', 'BLOCK']),
+});
+/** Repeat-visitor lookup result. */
+export type VisitorLookupResponse = z.infer<typeof VisitorLookupResponseSchema>;
+
+/**
+ * `POST /files` (multipart, field `file`, query `kind=VISITOR_PHOTO`) → `{ id }`.
+ * The API resizes to max 640 px JPEG and strips EXIF. Max 5 MB; images only.
+ * `GET /files/:id` streams the image (auth + tenant check; the access is audited). The web app
+ * fetches it as a blob with the Bearer token, since `<img src>` can't send headers.
+ */
+export const FileUploadResponseSchema = z.object({ id: Uuid });
+
+/* ---------------------------------------------------------------------------------- visits -- */
+
+/** `POST /visits` (visit.checkin): check-in. Header `x-gate-id` identifies the gate. */
+export const CreateVisitSchema = z.object({
+  visitorTypeId: Uuid,
+  /** Contact number, always captured (the host / emergency list needs it). */
+  mobile: MobileSchema,
+  /**
+   * The configured visitor identifier as typed (ADR-024). Required unless the tenant's identifier
+   * type is MOBILE, where `mobile` is the identifier. The API normalises it.
+   */
+  identifier: z.string().trim().min(1).max(VISITOR_IDENTIFIER_MAX_LENGTH).optional(),
+  fullName: z.string().trim().min(2).max(100),
+  photoFileId: Uuid.optional(),
+  hostEmployeeId: Uuid,
+  purpose: z.string().trim().min(1).max(200),
+  /** Answers to the visitor type's published form; validated with `buildCustomDataSchema`. */
+  customData: z.record(z.string(), z.unknown()),
+  /** The form version shown to the guard; the API rejects a stale version (409 FORM_OUTDATED). */
+  formVersionId: Uuid,
+  /** Visitor accepted the consent text of that form version. */
+  consent: z.literal(true),
+});
+/** Check-in request body. */
+export type CreateVisit = z.infer<typeof CreateVisitSchema>;
+
+/** A visit as shown in lists and on the badge. */
+export const VisitSummarySchema = z.object({
+  id: Uuid,
+  status: z.enum(VISIT_STATUSES),
+  badgeNo: z.string().nullable(),
+  /** Opaque token printed as the QR code. Only returned to `visit.checkin` users. */
+  qrToken: z.string().nullable(),
+  visitor: z.object({
+    id: Uuid,
+    fullName: z.string(),
+    mobileMasked: z.string(),
+    photoFileId: Uuid.nullable(),
+  }),
+  visitorType: z.object({ id: Uuid, code: z.string(), name: z.string(), color: z.string() }),
+  host: z.object({ id: Uuid, name: z.string(), department: z.string().nullable() }),
+  purpose: z.string(),
+  gateIn: z.object({ id: Uuid, name: z.string() }).nullable(),
+  gateOut: z.object({ id: Uuid, name: z.string() }).nullable(),
+  createdAt: IsoDateTime,
+  checkInAt: IsoDateTime.nullable(),
+  checkOutAt: IsoDateTime.nullable(),
+  expectedOutAt: IsoDateTime.nullable(),
+  /** True when checked in and past `expectedOutAt`. */
+  overstay: z.boolean(),
+  /** Pending approval: when the host was asked, for the guard's countdown. */
+  approvalRequestedAt: IsoDateTime.nullable(),
+});
+/** A visit as shown in lists, on the badge and in the host's approval list. */
+export type VisitSummary = z.infer<typeof VisitSummarySchema>;
+
+/** `GET /visits/:id`: summary + the captured answers rendered with their own form version. */
+export const VisitDetailSchema = VisitSummarySchema.extend({
+  customData: z.record(z.string(), z.unknown()),
+  formDefinition: FormDefinitionSchema,
+  approvals: z.array(
+    z.object({
+      decision: z.enum(['PENDING', 'APPROVED', 'REJECTED']),
+      approverName: z.string().nullable(),
+      decidedAt: IsoDateTime.nullable(),
+      remarks: z.string().nullable(),
+    }),
+  ),
+  overrideReason: z.string().nullable(),
+  /**
+   * The host's full, dialable phone for the guard's "Call host" button. Only filled for users
+   * with `visit.checkin`; null otherwise or when the host has no phone.
+   */
+  hostPhone: z.string().nullable(),
+});
+/** Full visit detail. */
+export type VisitDetail = z.infer<typeof VisitDetailSchema>;
+
+/**
+ * `POST /visits/checkout` (visit.checkout): by QR token (scan) or visit id (manual search).
+ * Returns `VisitSummary`. 404 VISIT_NOT_FOUND for an unknown/used token, 409 INVALID_STATE if
+ * the visit isn't checked in.
+ */
+export const CheckoutSchema = z.union([
+  z.object({ qrToken: z.string().min(16).max(64) }),
+  z.object({ visitId: Uuid }),
+]);
+/** Check-out request body. */
+export type Checkout = z.infer<typeof CheckoutSchema>;
+
+/**
+ * `POST /visits/:id/override` (visit.override): admit a PENDING_APPROVAL visit without the
+ * host's answer. A reason is mandatory (audited `VISIT.OVERRIDDEN`). Returns `VisitSummary`.
+ */
+export const OverrideSchema = z.object({ reason: z.string().trim().min(5).max(300) });
+
+/**
+ * List endpoints, all returning `{ items: VisitSummary[] }`:
+ * - `GET /visits/inside` (visit.view): currently CHECKED_IN at the user's sites (the evacuation list).
+ * - `GET /visits?from=&to=&status=&q=` (visit.view): today's log / search; `q` matches name,
+ *   mobile or badge number. Max 200 items, newest first.
+ * - `GET /visits/pending` (visit.view): PENDING_APPROVAL at the gate (guard countdown + "Call host").
+ * - `GET /visits/mine` (approval.decide): the signed-in host's visits created today and in the
+ *   previous 7 days (site timezone), newest first.
+ */
+export const VisitListResponseSchema = z.object({ items: z.array(VisitSummarySchema) });
+/** Visit list response. */
+export type VisitListResponse = z.infer<typeof VisitListResponseSchema>;
+
+/** Query of `GET /visits`. */
+export const VisitSearchQuerySchema = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  status: z.enum(VISIT_STATUSES).optional(),
+  q: z.string().trim().max(100).optional(),
+});
+
+/* ------------------------------------------------------------------------------- approvals -- */
+
+/**
+ * `GET /approvals/mine` (approval.decide): PENDING_APPROVAL visits where the logged-in host is
+ * the host, as `{ items: VisitSummary[] }`. The web app polls it every few seconds to ring.
+ * `POST /approvals/:visitId/decision` body below → `VisitSummary`. Audited `APPROVAL.APPROVED` /
+ * `APPROVAL.REJECTED`. 409 INVALID_STATE if already decided.
+ */
+export const ApprovalDecisionSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  remarks: z.string().trim().max(300).optional(),
+});
+/** Host decision body. */
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
+
+/* --------------------------------------------------------------------- dashboard & reports -- */
+
+/** `GET /dashboard/today` (visit.view): live counters for the admin dashboard. */
+export const DashboardTodaySchema = z.object({
+  checkedInToday: z.number().int(),
+  checkedOutToday: z.number().int(),
+  insideNow: z.number().int(),
+  pendingApproval: z.number().int(),
+  overstay: z.number().int(),
+  /** Last 7 days including today, oldest first. */
+  last7Days: z.array(z.object({ date: z.iso.date(), visits: z.number().int() })),
+});
+/** Dashboard counters. */
+export type DashboardToday = z.infer<typeof DashboardTodaySchema>;
+
+/**
+ * `GET /reports/summary?from=&to=` (report.view).
+ * `GET /reports/export?from=&to=&format=xlsx` (report.export) streams an Excel visitor register
+ * (audited `DATA_ACCESS.REPORT_EXPORTED` with filters + row count; mobile numbers masked).
+ */
+export const ReportSummarySchema = z.object({
+  from: z.iso.date(),
+  to: z.iso.date(),
+  totalVisits: z.number().int(),
+  uniqueVisitors: z.number().int(),
+  avgDurationMinutes: z.number().nullable(),
+  byType: z.array(
+    z.object({ code: z.string(), name: z.string(), color: z.string(), visits: z.number().int() }),
+  ),
+  byDay: z.array(z.object({ date: z.iso.date(), visits: z.number().int() })),
+  byHour: z.array(z.object({ hour: z.number().int().min(0).max(23), visits: z.number().int() })),
+  topHosts: z.array(z.object({ name: z.string(), visits: z.number().int() })),
+});
+/** Report summary. */
+export type ReportSummary = z.infer<typeof ReportSummarySchema>;
+
+/** Query of the report endpoints. Defaults: the last 30 days. Max range 366 days. */
+export const ReportQuerySchema = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+});
+
+/* ------------------------------------------------------------------------------- audit log -- */
+
+/** One audit record as shown in the viewer (never contains personal data values). */
+export const AuditLogItemSchema = z.object({
+  id: z.string(),
+  seq: z.string(),
+  at: IsoDateTime,
+  actorType: z.string(),
+  actorName: z.string().nullable(),
+  actorRole: z.string().nullable(),
+  category: z.string(),
+  action: z.string(),
+  entity: z.string().nullable(),
+  entityId: z.string().nullable(),
+  entityLabel: z.string().nullable(),
+  outcome: z.string(),
+  reason: z.string().nullable(),
+  ip: z.string().nullable(),
+  gateName: z.string().nullable(),
+  changes: z.unknown().nullable(),
+});
+/** An audit record in the viewer. */
+export type AuditLogItem = z.infer<typeof AuditLogItemSchema>;
+
+/**
+ * `GET /audit/logs?from=&to=&category=&action=&q=&cursor=&limit=` (audit.view), newest first,
+ * `limit` ≤ 100. `GET /audit/entity/:entity/:id` returns the full timeline of one entity (e.g. a
+ * visit) oldest first as `{ items, nextCursor: null }`. Viewing is itself audited
+ * (`DATA_ACCESS.AUDIT_TRAIL_VIEWED`).
+ */
+export const AuditLogPageSchema = z.object({
+  items: z.array(AuditLogItemSchema),
+  nextCursor: z.string().nullable(),
+});
+/** One page of the audit log. */
+export type AuditLogPage = z.infer<typeof AuditLogPageSchema>;
+
+/** Query of `GET /audit/logs`. */
+export const AuditLogQuerySchema = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  category: z.string().max(40).optional(),
+  action: z.string().max(80).optional(),
+  q: z.string().trim().max(100).optional(),
+  cursor: z.string().max(40).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});

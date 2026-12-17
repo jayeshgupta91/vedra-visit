@@ -1,0 +1,24 @@
+/* Emergency (evacuation) list: print only the list, one tidy table on paper. */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  .eg-emergency-print,
+  .eg-emergency-print * {
+    visibility: visible !important;
+  }
+
+  .eg-emergency-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    color: #000;
+    background: #fff;
+  }
+
+  .eg-no-print {
+    display: none !important;
+  }
+}
