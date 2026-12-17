@@ -16,6 +16,31 @@ import { apiRequest } from './client';
 const KEY = 'eg.gate';
 const listeners = new Set<() => void>();
 
+/** Set when the remembered gate disappeared (closed by an admin) and another was chosen. */
+let fallbackNotice: { name: string } | null = null;
+
+function setFallbackNotice(next: { name: string } | null): void {
+  fallbackNotice = next;
+  listeners.forEach((l) => l());
+}
+
+/** Short notice that the remembered gate was closed, or null; `dismiss` hides it. */
+export function useGateNotice(): { name: string } | null {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    () => fallbackNotice,
+    () => null,
+  );
+}
+
+/** Hides the "gate closed" notice. */
+export function dismissGateNotice(): void {
+  if (fallbackNotice) setFallbackNotice(null);
+}
+
 /** One selectable gate. */
 export interface GateOption {
   id: string;
@@ -86,8 +111,12 @@ export function useSelectedGate(): { gateId: string | null; setGateId: (id: stri
   const valid = stored && gates.some((g) => g.id === stored) ? stored : null;
   useEffect(() => {
     // First visit on this tablet (or a stale id): pick the first gate so check-in works at once.
-    if (!valid && gates[0]) setSelectedGateId(gates[0].id);
-  }, [valid, gates]);
+    if (!valid && gates[0]) {
+      // A remembered gate that is no longer listed was closed (ADR-027): say so, do not switch silently.
+      if (stored) setFallbackNotice({ name: gates[0].name });
+      setSelectedGateId(gates[0].id);
+    }
+  }, [valid, gates, stored]);
   const setGateId = useCallback((id: string) => setSelectedGateId(id), []);
   return { gateId: valid ?? gates[0]?.id ?? null, setGateId };
 }

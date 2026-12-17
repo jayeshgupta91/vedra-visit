@@ -135,6 +135,7 @@ export const routes: RouteObject[] = [
           ...page(() => import('@/pages/admin/ConfigStudioPage'), 'config.manage'),
         },
         { path: 'users', ...page(() => import('@/pages/admin/UsersPage'), 'user.manage') },
+        { path: 'roles', ...page(() => import('@/pages/admin/RolesPage'), 'user.manage') },
         { path: 'sites', ...page(() => import('@/pages/admin/SitesPage'), 'org.manage') },
         {
           path: 'watchlist',

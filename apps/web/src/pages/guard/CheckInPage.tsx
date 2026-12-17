@@ -15,7 +15,7 @@
  * Governing permission: visit.checkin (route).
  */
 import { useState } from 'react';
-import { Alert, Button, Flex, Progress, Skeleton, Typography } from 'antd';
+import { Alert, Button, Flex, Progress, Skeleton, theme, Typography } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, CheckOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -30,6 +30,7 @@ import {
 } from '@/api/visits';
 import { useLabel, useLabels } from '@/i18n/labels';
 import { initialCustomData } from '@/lib/customData';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import {
   buildCreateVisit,
   canProceed,
@@ -81,7 +82,7 @@ function PhotoStep({
         <Flex gap={12} wrap justify="center">
           <Button
             size="large"
-            style={{ minHeight: 64, minWidth: 160 }}
+            style={{ minHeight: 64, minWidth: 140 }}
             onClick={() => setRetaking(true)}
           >
             {t('photo.retake')}
@@ -125,6 +126,8 @@ function PhotoStep({
 /** The check-in page. */
 export default function CheckInPage() {
   const t = useLabels();
+  const mobile = useIsMobile();
+  const { token } = theme.useToken();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const typesQuery = useVisitorTypes();
@@ -295,21 +298,27 @@ export default function CheckInPage() {
           />
         )}
 
+      {/* Sticky action bar. On a phone it has a solid background (the form scrolls under it, never
+          through it), the primary button takes the remaining width and the bottom safe-area is kept. */}
       <Flex
         justify="space-between"
         gap={12}
         style={{
-          marginTop: 28,
+          marginTop: mobile ? 16 : 28,
           position: 'sticky',
           bottom: 0,
-          padding: '12px 0',
-          background: 'inherit',
+          padding: mobile ? '10px 0 max(10px, env(safe-area-inset-bottom))' : '12px 0',
+          background: mobile ? token.colorBgLayout : 'inherit',
+          borderTop: mobile
+            ? `${token.lineWidth}px solid ${token.colorBorderSecondary}`
+            : undefined,
+          zIndex: 5,
         }}
       >
         <Button
           size="large"
           icon={<ArrowLeftOutlined />}
-          style={{ minHeight: 64, minWidth: 140 }}
+          style={{ minHeight: 64, minWidth: mobile ? 96 : 140 }}
           onClick={() => go(state.step === 'mobile' ? 'mobile' : prevStep(state.step))}
           disabled={state.step === 'mobile'}
         >
@@ -319,7 +328,12 @@ export default function CheckInPage() {
           <Button
             type="primary"
             size="large"
-            style={{ minHeight: 64, minWidth: 200, fontSize: 20 }}
+            style={{
+              minHeight: 64,
+              minWidth: mobile ? 0 : 200,
+              flex: mobile ? 1 : undefined,
+              fontSize: 20,
+            }}
             disabled={!ok}
             onClick={next}
           >
@@ -330,14 +344,23 @@ export default function CheckInPage() {
           <Button
             type="primary"
             size="large"
-            style={{ minHeight: 64, minWidth: 200, fontSize: 20 }}
+            style={{
+              minHeight: 64,
+              minWidth: mobile ? 0 : 200,
+              flex: mobile ? 1 : undefined,
+              fontSize: 20,
+            }}
             onClick={next}
           >
             {t('common.next')} <ArrowRightOutlined />
           </Button>
         )}
         {photoSkippable && (
-          <Button size="large" style={{ minHeight: 64, minWidth: 160 }} onClick={next}>
+          <Button
+            size="large"
+            style={{ minHeight: 64, minWidth: mobile ? 0 : 160, flex: mobile ? 1 : undefined }}
+            onClick={next}
+          >
             {t('photo.skip')}
           </Button>
         )}
@@ -348,7 +371,12 @@ export default function CheckInPage() {
             icon={<CheckOutlined />}
             loading={create.isPending}
             disabled={!ok}
-            style={{ minHeight: 72, minWidth: 240, fontSize: 24 }}
+            style={{
+              minHeight: 72,
+              minWidth: mobile ? 0 : 240,
+              flex: mobile ? 1 : undefined,
+              fontSize: 24,
+            }}
             onClick={submit}
           >
             {t('checkin.submit')}

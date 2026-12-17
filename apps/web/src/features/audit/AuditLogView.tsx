@@ -8,22 +8,12 @@
  * (for visit records) the visit's full timeline, and an "Integrity check" button that verifies
  * the tamper-evident hash chain and shows OK or BROKEN. Viewing is itself audited by the server.
  * Users with `audit.export` also get an "Export" button (CSV / Excel of the current filters, see
- * AuditExportModal). Props: `fixedCategory` (locks the category filter), `title`.
+ * AuditExportModal). On a phone the table becomes tappable cards, the filters stack and the drawer
+ * is full width. Props: `fixedCategory` (locks the category filter), `title`.
  * Governing permission: audit.view; the export button needs audit.export.
  */
 import { useMemo, useState } from 'react';
-import {
-  Alert,
-  Button,
-  Descriptions,
-  Drawer,
-  Flex,
-  Input,
-  Select,
-  Table,
-  Tabs,
-  Typography,
-} from 'antd';
+import { Alert, Button, Descriptions, Drawer, Flex, Input, Select, Tabs, Typography } from 'antd';
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -34,8 +24,10 @@ import { AUDIT_CATEGORIES, type AuditLogItem } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { Can } from '@/auth/Can';
 import { useAuditLogs, useVerifyIntegrity } from '@/api/visits';
+import { ResponsiveList } from '@/components/ResponsiveList';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime } from '@/lib/format';
+import { useDrawerWidth } from '@/lib/useMediaQuery';
 import { AuditExportModal } from './AuditExportModal';
 import { AuditTimeline, ChangesView, OutcomeTag } from './AuditViews';
 import { actionText } from './auditText';
@@ -53,7 +45,7 @@ function IntegrityCheck() {
   const verify = useVerifyIntegrity();
   const r = verify.data;
   return (
-    <Flex vertical gap={8} align="flex-end">
+    <Flex vertical gap={8} className="eg-integrity">
       <Button
         size="large"
         icon={<SafetyOutlined />}
@@ -83,6 +75,7 @@ function IntegrityCheck() {
 /** The audit log viewer. */
 export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
   const t = useLabels();
+  const drawerWidth = useDrawerWidth(560);
   const [category, setCategory] = useState<string | undefined>(fixedCategory);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -105,11 +98,18 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
 
   return (
     <div style={{ maxWidth: 1300 }}>
-      <Flex justify="space-between" align="flex-start" wrap gap={12} style={{ marginBottom: 16 }}>
+      <Flex
+        justify="space-between"
+        align="flex-start"
+        wrap
+        gap={12}
+        className="eg-toolbar"
+        style={{ marginBottom: 16 }}
+      >
         <Typography.Title level={2} style={{ margin: 0 }}>
           {title}
         </Typography.Title>
-        <Flex gap={8} align="flex-start" wrap>
+        <Flex gap={8} align="flex-start" wrap className="eg-toolbar-actions">
           <Can permission="audit.export">
             <Button size="large" icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>
               {t('auditExport.button')}
@@ -118,10 +118,11 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
           <IntegrityCheck />
         </Flex>
       </Flex>
-      <Flex gap={12} wrap style={{ marginBottom: 16 }}>
+      <Flex gap={12} wrap className="eg-filters" style={{ marginBottom: 16 }}>
         {!fixedCategory && (
           <Select
             allowClear
+            className="eg-full"
             style={{ width: 180 }}
             placeholder={t('audit.filter.category')}
             aria-label={t('audit.filter.category')}
@@ -132,6 +133,7 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
         )}
         <Input
           type="date"
+          className="eg-half"
           style={{ width: 160 }}
           aria-label={t('reports.from')}
           value={from}
@@ -139,6 +141,7 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
         />
         <Input
           type="date"
+          className="eg-half"
           style={{ width: 160 }}
           aria-label={t('reports.to')}
           value={to}
@@ -162,15 +165,13 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
           style={{ marginBottom: 12 }}
         />
       )}
-      <Table<AuditLogItem>
-        rowKey="id"
-        size="middle"
+      <ResponsiveList<AuditLogItem>
+        rows={query.isLoading ? undefined : items}
         loading={query.isLoading}
-        dataSource={items}
-        pagination={false}
-        scroll={{ x: 900 }}
-        locale={{ emptyText: t('audit.empty') }}
-        onRow={(row) => ({ onClick: () => setOpen(row), style: { cursor: 'pointer' } })}
+        emptyText={t('audit.empty')}
+        scrollX={900}
+        onRowClick={setOpen}
+        rowLabel={actionText}
         columns={[
           { title: '#', dataIndex: 'seq', width: 70 },
           { title: t('audit.col.when'), render: (_, r) => formatDateTime(r.at), width: 190 },
@@ -196,6 +197,24 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
             width: 110,
           },
         ]}
+        renderCard={(r) => (
+          <Flex vertical gap={4}>
+            <Flex justify="space-between" align="start" gap={8}>
+              <strong style={{ textTransform: 'capitalize' }}>{actionText(r)}</strong>
+              <OutcomeTag outcome={r.outcome} />
+            </Flex>
+            <Typography.Text type="secondary">
+              {formatDateTime(r.at)} · #{r.seq}
+            </Typography.Text>
+            <span>
+              {r.actorName ?? r.actorType}
+              {r.actorRole && <Typography.Text type="secondary"> ({r.actorRole})</Typography.Text>}
+            </span>
+            {(r.entityLabel ?? r.entity) && (
+              <Typography.Text type="secondary">{r.entityLabel ?? r.entity}</Typography.Text>
+            )}
+          </Flex>
+        )}
       />
       {query.hasNextPage && (
         <Flex justify="center" style={{ marginTop: 16 }}>
@@ -214,7 +233,7 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
       <Drawer
         open={!!open}
         onClose={() => setOpen(null)}
-        size={560}
+        size={drawerWidth}
         title={open ? actionText(open) : ''}
         destroyOnHidden
       >

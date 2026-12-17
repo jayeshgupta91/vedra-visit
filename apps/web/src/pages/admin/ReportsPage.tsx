@@ -17,6 +17,7 @@ import {
   Input,
   Row,
   Segmented,
+  Select,
   Skeleton,
   Statistic,
   Typography,
@@ -28,12 +29,14 @@ import { downloadReportExport, useReportSummary } from '@/api/visits';
 import { BarChart, HBarList } from '@/components/charts';
 import { useLabels } from '@/i18n/labels';
 import { daysAgoIso, todayIso } from '@/lib/format';
+import { useIsMobile } from '@/lib/useMediaQuery';
 
 const RANGES = { '7': 6, '30': 29, '90': 89 } as const;
 
 /** Reports page. */
 export default function ReportsPage() {
   const t = useLabels();
+  const mobile = useIsMobile();
   const [range, setRange] = useState<string>('30');
   const [from, setFrom] = useState(daysAgoIso(RANGES['30']));
   const [to, setTo] = useState(todayIso());
@@ -42,6 +45,13 @@ export default function ReportsPage() {
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to;
   const query = useReportSummary(from, to);
   const r = valid ? query.data : undefined;
+
+  const rangeOptions = [
+    { value: '7', label: t('reports.range.7') },
+    { value: '30', label: t('reports.range.30') },
+    { value: '90', label: t('reports.range.90') },
+    { value: 'custom', label: t('reports.range.custom') },
+  ];
 
   const pickRange = (value: string) => {
     setRange(value);
@@ -82,19 +92,23 @@ export default function ReportsPage() {
           </Button>
         </Can>
       </Flex>
-      <Flex gap={12} wrap align="center" style={{ marginBottom: 16 }}>
-        <Segmented
-          value={range}
-          onChange={(v) => pickRange(String(v))}
-          options={[
-            { value: '7', label: t('reports.range.7') },
-            { value: '30', label: t('reports.range.30') },
-            { value: '90', label: t('reports.range.90') },
-            { value: 'custom', label: t('reports.range.custom') },
-          ]}
-        />
+      <Flex gap={12} wrap align="center" className="eg-filters" style={{ marginBottom: 16 }}>
+        {/* Four labelled segments do not fit a phone: a Select with the same options does. */}
+        {mobile ? (
+          <Select
+            size="large"
+            aria-label={t('reports.range.custom')}
+            value={range}
+            onChange={pickRange}
+            options={rangeOptions}
+            style={{ flex: '1 1 100%' }}
+          />
+        ) : (
+          <Segmented value={range} onChange={(v) => pickRange(String(v))} options={rangeOptions} />
+        )}
         <Input
           type="date"
+          className="eg-half"
           style={{ width: 160 }}
           aria-label={t('reports.from')}
           value={from}
@@ -106,6 +120,7 @@ export default function ReportsPage() {
         />
         <Input
           type="date"
+          className="eg-half"
           style={{ width: 160 }}
           aria-label={t('reports.to')}
           value={to}

@@ -28,11 +28,11 @@ import {
   type EmployeeAdmin,
   type Permission,
   type RoleCode,
-  type RoleOption,
   type SiteOption,
   type StaffUser,
 } from '@entrygate/shared';
-import { MOCK_ACCOUNTS, MOCK_SITES } from './mockData';
+import { MOCK_ACCOUNTS } from './mockData';
+import { activeSiteOptions, allRoles, allSiteOptions, assignableRoles } from './mockOrgStore';
 import type { MockRequest } from './mockVisits';
 
 const KEY = 'eg.mock.adminUsers';
@@ -43,37 +43,8 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const err = (status: number, code: string, message: string) => json(status, { code, message });
 
-/** Assignable roles (SUPER_ADMIN and HOST are not offered, like the real API). */
-const ROLES: readonly RoleOption[] = [
-  {
-    id: uuid(701),
-    code: 'ADMIN',
-    name: 'Administrator',
-    description: 'Manages everything: configuration, people, sites, reports and audit.',
-  },
-  {
-    id: uuid(702),
-    code: 'SECURITY_ADMIN',
-    name: 'Security admin',
-    description: 'Runs the gates: visits, watchlist, reports and audit. No configuration.',
-  },
-  {
-    id: uuid(703),
-    code: 'GUARD',
-    name: 'Guard',
-    description: 'Checks visitors in and out at the gate.',
-  },
-  {
-    id: uuid(704),
-    code: 'AUDITOR',
-    name: 'Auditor',
-    description: 'Read-only access to the audit trail.',
-  },
-];
-
-const SITES: readonly SiteOption[] = MOCK_SITES.map((s) => ({ ...s }));
-
-interface MockEmployee {
+/** An employee of the mock (exported for the import mock). */
+export interface MockEmployee {
   id: string;
   code: string;
   name: string;
@@ -87,7 +58,8 @@ interface MockEmployee {
   createdAt: string;
 }
 
-interface MockStaff {
+/** A staff login of the mock. */
+export interface MockStaff {
   id: string;
   name: string;
   email: string | null;
@@ -103,14 +75,15 @@ interface MockStaff {
   createdAt: string;
 }
 
-interface State {
+/** The people-admin mock state. */
+export interface State {
   staff: MockStaff[];
   employees: MockEmployee[];
 }
 
 function seed(): State {
-  const site = SITES[0]?.id as string;
-  const roleOf = (code: string) => (ROLES.find((r) => r.code === code) as RoleOption).id;
+  const site = allSiteOptions()[0]?.id as string;
+  const roleOf = (code: string) => (allRoles().find((r) => r.code === code) as { id: string }).id;
   const account = (email: string) => MOCK_ACCOUNTS.find((a) => a.email === email);
   const staff = (
     email: string,
@@ -167,7 +140,8 @@ function seed(): State {
   };
 }
 
-function load(): State {
+/** Loads the people-admin state (seeded on first use). */
+export function load(): State {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) return JSON.parse(raw) as State;
@@ -177,7 +151,8 @@ function load(): State {
   return seed();
 }
 
-function save(state: State): void {
+/** Saves the people-admin state. */
+export function save(state: State): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
@@ -185,10 +160,10 @@ function save(state: State): void {
   }
 }
 
-const roleById = (id: string) => ROLES.find((r) => r.id === id);
+const roleById = (id: string) => allRoles().find((r) => r.id === id);
 
 function toStaff(s: MockStaff, state: State): StaffUser {
-  const role = roleById(s.roleId) as RoleOption;
+  const role = roleById(s.roleId) as { id: string; code: string; name: string };
   const employee = s.employeeCode
     ? state.employees.find((e) => e.code === s.employeeCode)
     : undefined;
@@ -199,7 +174,7 @@ function toStaff(s: MockStaff, state: State): StaffUser {
     phone: s.phone,
     employeeCode: s.employeeCode,
     role: { id: role.id, code: role.code, name: role.name },
-    sites: SITES.filter((x) => s.siteIds.includes(x.id)).map((x) => ({ ...x })),
+    sites: allSiteOptions().filter((x) => s.siteIds.includes(x.id)),
     isActive: s.isActive,
     hasPassword: s.hasPassword,
     hasPin: s.hasPin,
@@ -219,7 +194,7 @@ function toEmployee(e: MockEmployee, state: State): EmployeeAdmin {
     phone: e.phone,
     email: e.email,
     department: e.department,
-    site: { ...(SITES.find((s) => s.id === e.siteId) ?? (SITES[0] as SiteOption)) },
+    site: allSiteOptions().find((s) => s.id === e.siteId) ?? (allSiteOptions()[0] as SiteOption),
     manager: manager ? { id: manager.id, code: manager.code, name: manager.name } : null,
     isActive: e.isActive,
     canLogin: e.canLogin && e.isActive,
@@ -268,11 +243,13 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
 
   // ---- pickers -------------------------------------------------------------------------
   if (method === 'GET' && path === '/admin/roles') {
-    return has(req, 'user.manage') ? json(200, ROLES) : err(403, 'FORBIDDEN', 'Forbidden');
+    return has(req, 'user.manage')
+      ? json(200, assignableRoles())
+      : err(403, 'FORBIDDEN', 'Forbidden');
   }
   if (method === 'GET' && path === '/admin/sites') {
     return has(req, 'user.manage') || has(req, 'org.manage')
-      ? json(200, SITES)
+      ? json(200, activeSiteOptions())
       : err(403, 'FORBIDDEN', 'Forbidden');
   }
 
@@ -301,7 +278,7 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       if (!parsed.success) return validationError(parsed.error.issues);
       const v = parsed.data;
       if (!roleById(v.roleId)) return err(400, 'ROLE_NOT_ASSIGNABLE', 'Role not assignable');
-      if (v.siteIds.some((id) => !SITES.some((s) => s.id === id)))
+      if (v.siteIds.some((id) => !activeSiteOptions().some((s) => s.id === id)))
         return err(400, 'SITE_NOT_FOUND', 'Site not found');
       if (v.email && state.staff.some((s) => s.email === v.email))
         return err(409, 'EMAIL_TAKEN', 'Email already used');
@@ -341,7 +318,7 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       if (isSelf && v.roleId !== target.roleId)
         return err(409, 'CANNOT_MODIFY_SELF', 'You cannot change your own role');
       if (!roleById(v.roleId)) return err(400, 'ROLE_NOT_ASSIGNABLE', 'Role not assignable');
-      if (v.siteIds.some((id) => !SITES.some((s) => s.id === id)))
+      if (v.siteIds.some((id) => !activeSiteOptions().some((s) => s.id === id)))
         return err(400, 'SITE_NOT_FOUND', 'Site not found');
       if (v.email && state.staff.some((s) => s.id !== target.id && s.email === v.email))
         return err(409, 'EMAIL_TAKEN', 'Email already used');
@@ -427,7 +404,7 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       const parsed = CreateEmployeeSchema.safeParse(body);
       if (!parsed.success) return validationError(parsed.error.issues);
       const v = parsed.data;
-      if (!SITES.some((s) => s.id === v.siteId))
+      if (!activeSiteOptions().some((s) => s.id === v.siteId))
         return err(400, 'SITE_NOT_FOUND', 'Site not found');
       if (v.managerId && !state.employees.some((e) => e.id === v.managerId))
         return err(400, 'MANAGER_NOT_FOUND', 'Manager not found');
@@ -461,7 +438,7 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       const parsed = UpdateEmployeeSchema.safeParse(body);
       if (!parsed.success) return validationError(parsed.error.issues);
       const v = parsed.data;
-      if (!SITES.some((s) => s.id === v.siteId))
+      if (!activeSiteOptions().some((s) => s.id === v.siteId))
         return err(400, 'SITE_NOT_FOUND', 'Site not found');
       if (v.managerId && !state.employees.some((e) => e.id === v.managerId && e.id !== target.id))
         return err(400, 'MANAGER_NOT_FOUND', 'Manager not found');

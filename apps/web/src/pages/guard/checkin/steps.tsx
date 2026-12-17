@@ -43,7 +43,6 @@ import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
 import { validateCustomData } from '@/lib/customData';
 import { formatDate } from '@/lib/format';
-import { NumberPad } from './NumberPad';
 import {
   canQuickCheckIn,
   identifierInputProps,
@@ -66,7 +65,7 @@ export interface StepProps {
 /* ------------------------------------------------------------------------------ identifier -- */
 
 /**
- * Large text input for a non-mobile identifier (email, ID number, custom code): configured label
+ * Large input for the visitor identifier (mobile, email, ID number, custom code): configured label
  * and help text, the right on-screen keyboard, and the shared normalisation's message under it
  * once something has been typed.
  */
@@ -80,7 +79,9 @@ export function IdentifierInput({
   onChange: (value: string) => void;
 }) {
   const result = normalizeVisitorIdentifier(cfg, value);
-  const showError = value.trim().length > 0 && !result.ok;
+  // A mobile number is only judged once 10 digits are in, so the guard isn't nagged mid-typing.
+  const stillTyping = cfg.type === 'MOBILE' && value.replace(/\D/g, '').length < 10;
+  const showError = value.trim().length > 0 && !stillTyping && !result.ok;
   const hints = identifierInputProps(cfg);
   return (
     <div style={{ width: '100%', maxWidth: 560 }}>
@@ -230,24 +231,20 @@ export function MobileStep({
 
   return (
     <Flex vertical align="center" gap={20}>
-      {/* The input carries its own (configured) label for the other types. */}
-      {cfg.type === 'MOBILE' && (
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          {t('checkin.mobile.title')}
-        </Typography.Title>
-      )}
-      {cfg.type === 'MOBILE' ? (
-        <NumberPad
-          value={state.identifier}
-          onChange={(mobile) => patch({ identifier: mobile, mobile })}
-        />
-      ) : (
-        <IdentifierInput
-          cfg={cfg}
-          value={state.identifier}
-          onChange={(identifier) => patch({ identifier })}
-        />
-      )}
+      {/* One real input for every identifier type, using the device keyboard (tel pad for mobile). */}
+      <IdentifierInput
+        cfg={cfg}
+        value={state.identifier}
+        onChange={(identifier) => {
+          if (cfg.type !== 'MOBILE') {
+            patch({ identifier });
+            return;
+          }
+          // For MOBILE the identifier is also the contact number: keep the canonical 10 digits.
+          const n = normalizeVisitorIdentifier(cfg, identifier);
+          patch({ identifier, mobile: n.ok ? n.value : identifier.replace(/\D/g, '') });
+        }}
+      />
 
       <div style={{ width: '100%', maxWidth: 560, minHeight: 120 }} aria-live="polite">
         {complete && lookup.isLoading && <Skeleton active avatar paragraph={{ rows: 1 }} />}

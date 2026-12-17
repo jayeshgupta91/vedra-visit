@@ -22,6 +22,9 @@ export default tseslint.config(
       '**/dist/**',
       '**/coverage/**',
       '**/dev-dist/**',
+      // Playwright output (HTML report, traces, screenshots) is generated.
+      '**/playwright-report/**',
+      '**/test-results/**',
       // Prisma output is generated code; it is regenerated on every `prisma generate`.
       'apps/api/src/generated/**',
     ],

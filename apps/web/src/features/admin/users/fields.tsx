@@ -43,6 +43,9 @@ export function Field({ id, label, error, hint, required, children }: FieldProps
   const t = useLabels();
   return (
     <Form.Item
+      // Vertical on its own: the reset dialogs render Fields outside a <Form>, where the label
+      // would otherwise sit beside the control and squeeze it on a phone.
+      layout="vertical"
       label={label}
       htmlFor={id}
       required={required}

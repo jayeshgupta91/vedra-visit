@@ -11,6 +11,7 @@
  *   - ~45 visitors and ~66 visits: 60 past visits over the last 14 days (mostly CHECKED_OUT,
  *     2 REJECTED), 3 checked out earlier today, and 3 CHECKED_IN now (one overstaying);
  *   - the repeat visitor Rahul Sharma, mobile 9876543210 (Vendor, ABC Traders, 5 past visits);
+ *   - a stored avatar photo for Rahul and the three people inside now (seed-photos.ts);
  *   - host approvals for the approval types, and badge counters consistent with the badge numbers.
  *
  * IDEMPOTENT and REFRESHING: visit ids are deterministic (UUID v5 of tenant + index). A re-run
@@ -32,6 +33,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { v5 as uuidv5, v7 as uuidv7 } from 'uuid';
 import type { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import { seedVisitorPhotos } from './seed-photos.js';
 
 /** Fixed namespace for the seed's UUID v5 ids (any constant UUID works; never change it). */
 const SEED_NAMESPACE = '6f1c2b0e-5d3a-4c8e-9b7a-2e4f6a8c0d12';
@@ -577,7 +579,7 @@ function planVisits(now: Date): PlannedVisit[] {
 export async function seedVisits(
   prisma: PrismaClient,
   ctx: VisitSeedContext,
-): Promise<{ types: number; visitors: number; visits: number; insideNow: number }> {
+): Promise<{ types: number; visitors: number; visits: number; insideNow: number; photos: number }> {
   const { tenantId, siteId, siteCode } = ctx;
   const now = new Date();
   const types = await seedVisitorTypes(prisma, tenantId);
@@ -704,6 +706,15 @@ export async function seedVisits(
   await prisma.visit.createMany({ data: visits });
   await prisma.approval.createMany({ data: approvals });
 
+  // Stored photos for the repeat visitor (scene 5) and the people inside now (scene 6).
+  const photoPeople = [REPEAT_VISITOR, ...INSIDE_NOW].map((person) => ({
+    visitorId: visitorIds.get(person.mobile) as string,
+    mobile: person.mobile,
+    fullName: person.fullName,
+    visitIds: visits.filter((v) => v.visitorId === visitorIds.get(person.mobile)).map((v) => v.id),
+  }));
+  const photos = await seedVisitorPhotos(prisma, tenantId, photoPeople);
+
   // Badge counters: at least the highest seeded number of each day (never lowered).
   for (const [ymd, date] of counterDates) {
     const lastSeq = nextSeq.get(ymd) as number;
@@ -752,5 +763,6 @@ export async function seedVisits(
     visitors: visitorIds.size,
     visits: visits.length,
     insideNow: plans.filter((p) => p.status === 'CHECKED_IN').length,
+    photos,
   };
 }

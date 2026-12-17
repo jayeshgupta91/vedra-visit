@@ -111,6 +111,7 @@ Comment every non-obvious decision, workaround, security measure, and reference 
 - **Latest stable libraries:** React 19.x, Vite 8, Ant Design 6 (design tokens for theming), React Router 8, TanStack Query 5, vite-plugin-pwa 2. Use modern React patterns: function components, hooks, `use`/Suspense where it helps, no class components.
 - **Ease of use is a requirement, not polish.** Every screen follows SYSTEM_DESIGN §9.1: fewest taps, ≥ 48 px touch targets on guard and host screens, one primary action, skeleton loading, plain-language errors, undo for destructive actions, a keyboard path for admins.
 - **PWA:** follow SYSTEM_DESIGN §9.2. Never cache visitor photos, ID images or other personal data in the service worker cache. Clear IndexedDB on logout. Don't force a reload while a form is in progress.
+- **Responsive:** every screen must work at 360 px portrait without horizontal page scroll: use `useIsMobile`/`ResponsiveList`/`ChoiceFilter` (no antd Grid in the guard route), full-width drawers/modals come from `styles.css`, 44 px targets, device keyboard with the right `inputMode` (no custom keypads). Run the `mobile` Playwright project after UI changes.
 - **Accessibility:** WCAG 2.2 AA (labels, focus, contrast, no colour-only status).
 - **Performance budget:** guard route ≤ 250 KB JS gzipped; lazy-load admin screens; check with `npm run build -w apps/web` (bundle report).
 

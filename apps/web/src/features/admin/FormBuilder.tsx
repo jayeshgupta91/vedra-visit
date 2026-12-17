@@ -8,7 +8,8 @@
  * `DynamicForm` the guard uses, and Publish, which creates a NEW form version
  * (`PUT /admin/visitor-types/:id/form`, audited as CONFIG.FORM_PUBLISHED). Old visits keep the
  * version they were captured with. Governing permission: config.manage (route).
- * Props: `type` (the visitor type with its published form).
+ * Props: `type` (the visitor type with its published form). On a phone the editor and the live
+ * preview are two tabs instead of two columns.
  */
 import { useMemo, useState } from 'react';
 import {
@@ -22,6 +23,7 @@ import {
   Row,
   Select,
   Switch,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -38,6 +40,7 @@ import { usePublishForm } from '@/api/visits';
 import { DynamicForm } from '@/components/DynamicForm';
 import { initialCustomData } from '@/lib/customData';
 import { useLabels } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import {
   addRow,
   buildPublishPayload,
@@ -62,6 +65,7 @@ export interface FormBuilderProps {
 /** The form builder for one visitor type. Remount (key) when the type or version changes. */
 export function FormBuilder({ type, onPublished }: FormBuilderProps) {
   const t = useLabels();
+  const mobile = useIsMobile();
   const publish = usePublishForm();
   const [rows, setRows] = useState(() => toRows(type.form.definition));
   const [consent, setConsent] = useState(type.form.definition.consentText);
@@ -105,6 +109,143 @@ export function FormBuilder({ type, onPublished }: FormBuilderProps) {
       },
     );
   };
+
+  const editor = (
+    <Flex vertical gap={12}>
+      {rows.map((row, i) => (
+        <Card key={row.uid} size="small" styles={{ body: { padding: 12 } }}>
+          <Flex gap={8} wrap align="center">
+            <Input
+              style={{ flex: '2 1 200px' }}
+              value={row.field.label}
+              placeholder={t('builder.label')}
+              aria-label={t('builder.label')}
+              onChange={(e) => setRows((r) => updateRow(r, row.uid, { label: e.target.value }))}
+            />
+            <Select
+              style={{ flex: '1 1 140px' }}
+              value={row.field.type}
+              aria-label={t('builder.type')}
+              options={FORM_FIELD_TYPES.map((ft) => ({
+                value: ft,
+                label: t(`field.${ft}` as 'field.text'),
+              }))}
+              onChange={(v) => setRows((r) => updateRow(r, row.uid, { type: v }))}
+            />
+            <Flex align="center" gap={6}>
+              <Switch
+                checked={row.field.required}
+                aria-label={t('builder.required')}
+                onChange={(v) => setRows((r) => updateRow(r, row.uid, { required: v }))}
+              />
+              <span>{t('builder.required')}</span>
+            </Flex>
+            <Flex gap={4}>
+              <Button
+                aria-label={t('builder.up')}
+                icon={<ArrowUpOutlined />}
+                disabled={i === 0}
+                onClick={() => setRows((r) => moveRow(r, row.uid, -1))}
+              />
+              <Button
+                aria-label={t('builder.down')}
+                icon={<ArrowDownOutlined />}
+                disabled={i === rows.length - 1}
+                onClick={() => setRows((r) => moveRow(r, row.uid, 1))}
+              />
+              <Button
+                aria-label={t('builder.remove')}
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => setRows((r) => removeRow(r, row.uid))}
+              />
+            </Flex>
+          </Flex>
+          {row.field.type === 'select' && (
+            <Select
+              mode="tags"
+              style={{ width: '100%', marginTop: 8 }}
+              value={row.field.options ?? []}
+              placeholder={t('builder.options')}
+              aria-label={t('builder.options')}
+              tokenSeparators={[',']}
+              open={false}
+              onChange={(v) => setRows((r) => updateRow(r, row.uid, { options: v }))}
+            />
+          )}
+          {row.field.type === 'text' && (
+            <Checkbox
+              style={{ marginTop: 8 }}
+              checked={row.field.sensitive === 'id_number'}
+              onChange={(e) =>
+                setRows((r) =>
+                  updateRow(r, row.uid, {
+                    sensitive: e.target.checked ? 'id_number' : undefined,
+                  }),
+                )
+              }
+            >
+              {t('builder.sensitive')}
+            </Checkbox>
+          )}
+          <Typography.Text
+            type="secondary"
+            style={{ display: 'block', marginTop: 6, fontSize: 12 }}
+          >
+            {t('builder.key')}:{' '}
+            {row.isNew ? (
+              <Input
+                size="small"
+                style={{ width: 200 }}
+                value={row.field.key}
+                aria-label={t('builder.key')}
+                onChange={(e) => setRows((r) => updateRow(r, row.uid, { key: e.target.value }))}
+              />
+            ) : (
+              <code>{row.field.key}</code>
+            )}
+          </Typography.Text>
+        </Card>
+      ))}
+      <Button size="large" icon={<PlusOutlined />} onClick={() => setRows((r) => addRow(r))}>
+        {t('builder.add')}
+      </Button>
+      <div>
+        <Typography.Text strong>{t('builder.consent')}</Typography.Text>
+        <Input.TextArea
+          rows={4}
+          maxLength={1000}
+          value={consent}
+          onChange={(e) => setConsent(e.target.value)}
+          aria-label={t('builder.consent')}
+        />
+      </div>
+    </Flex>
+  );
+
+  const preview = (
+    <Card title={t('builder.preview')} style={mobile ? undefined : { position: 'sticky', top: 16 }}>
+      {livePreview.fields.length === 0 ? (
+        <Typography.Text type="secondary">{t('builder.preview.empty')}</Typography.Text>
+      ) : (
+        <DynamicForm
+          definition={livePreview}
+          value={{ ...initialCustomData(livePreview), ...previewValue }}
+          onChange={setPreviewValue}
+        />
+      )}
+      <Typography.Paragraph
+        type="secondary"
+        style={{
+          borderTop: '1px solid rgba(128,128,128,.3)',
+          paddingTop: 8,
+          marginBottom: 0,
+        }}
+      >
+        {consent}
+      </Typography.Paragraph>
+    </Card>
+  );
 
   return (
     <div>
@@ -151,147 +292,23 @@ export function FormBuilder({ type, onPublished }: FormBuilderProps) {
         />
       )}
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} xl={14}>
-          <Flex vertical gap={12}>
-            {rows.map((row, i) => (
-              <Card key={row.uid} size="small" styles={{ body: { padding: 12 } }}>
-                <Flex gap={8} wrap align="center">
-                  <Input
-                    style={{ flex: '2 1 200px' }}
-                    value={row.field.label}
-                    placeholder={t('builder.label')}
-                    aria-label={t('builder.label')}
-                    onChange={(e) =>
-                      setRows((r) => updateRow(r, row.uid, { label: e.target.value }))
-                    }
-                  />
-                  <Select
-                    style={{ flex: '1 1 140px' }}
-                    value={row.field.type}
-                    aria-label={t('builder.type')}
-                    options={FORM_FIELD_TYPES.map((ft) => ({
-                      value: ft,
-                      label: t(`field.${ft}` as 'field.text'),
-                    }))}
-                    onChange={(v) => setRows((r) => updateRow(r, row.uid, { type: v }))}
-                  />
-                  <Flex align="center" gap={6}>
-                    <Switch
-                      checked={row.field.required}
-                      aria-label={t('builder.required')}
-                      onChange={(v) => setRows((r) => updateRow(r, row.uid, { required: v }))}
-                    />
-                    <span>{t('builder.required')}</span>
-                  </Flex>
-                  <Flex gap={4}>
-                    <Button
-                      aria-label={t('builder.up')}
-                      icon={<ArrowUpOutlined />}
-                      disabled={i === 0}
-                      onClick={() => setRows((r) => moveRow(r, row.uid, -1))}
-                    />
-                    <Button
-                      aria-label={t('builder.down')}
-                      icon={<ArrowDownOutlined />}
-                      disabled={i === rows.length - 1}
-                      onClick={() => setRows((r) => moveRow(r, row.uid, 1))}
-                    />
-                    <Button
-                      aria-label={t('builder.remove')}
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() => setRows((r) => removeRow(r, row.uid))}
-                    />
-                  </Flex>
-                </Flex>
-                {row.field.type === 'select' && (
-                  <Select
-                    mode="tags"
-                    style={{ width: '100%', marginTop: 8 }}
-                    value={row.field.options ?? []}
-                    placeholder={t('builder.options')}
-                    aria-label={t('builder.options')}
-                    tokenSeparators={[',']}
-                    open={false}
-                    onChange={(v) => setRows((r) => updateRow(r, row.uid, { options: v }))}
-                  />
-                )}
-                {row.field.type === 'text' && (
-                  <Checkbox
-                    style={{ marginTop: 8 }}
-                    checked={row.field.sensitive === 'id_number'}
-                    onChange={(e) =>
-                      setRows((r) =>
-                        updateRow(r, row.uid, {
-                          sensitive: e.target.checked ? 'id_number' : undefined,
-                        }),
-                      )
-                    }
-                  >
-                    {t('builder.sensitive')}
-                  </Checkbox>
-                )}
-                <Typography.Text
-                  type="secondary"
-                  style={{ display: 'block', marginTop: 6, fontSize: 12 }}
-                >
-                  {t('builder.key')}:{' '}
-                  {row.isNew ? (
-                    <Input
-                      size="small"
-                      style={{ width: 200 }}
-                      value={row.field.key}
-                      aria-label={t('builder.key')}
-                      onChange={(e) =>
-                        setRows((r) => updateRow(r, row.uid, { key: e.target.value }))
-                      }
-                    />
-                  ) : (
-                    <code>{row.field.key}</code>
-                  )}
-                </Typography.Text>
-              </Card>
-            ))}
-            <Button size="large" icon={<PlusOutlined />} onClick={() => setRows((r) => addRow(r))}>
-              {t('builder.add')}
-            </Button>
-            <div>
-              <Typography.Text strong>{t('builder.consent')}</Typography.Text>
-              <Input.TextArea
-                rows={4}
-                maxLength={1000}
-                value={consent}
-                onChange={(e) => setConsent(e.target.value)}
-                aria-label={t('builder.consent')}
-              />
-            </div>
-          </Flex>
-        </Col>
-        <Col xs={24} xl={10}>
-          <Card title={t('builder.preview')} style={{ position: 'sticky', top: 16 }}>
-            {livePreview.fields.length === 0 ? (
-              <Typography.Text type="secondary">{t('builder.preview.empty')}</Typography.Text>
-            ) : (
-              <DynamicForm
-                definition={livePreview}
-                value={{ ...initialCustomData(livePreview), ...previewValue }}
-                onChange={setPreviewValue}
-              />
-            )}
-            <Typography.Paragraph
-              type="secondary"
-              style={{
-                borderTop: '1px solid rgba(128,128,128,.3)',
-                paddingTop: 8,
-                marginBottom: 0,
-              }}
-            >
-              {consent}
-            </Typography.Paragraph>
-          </Card>
-        </Col>
-      </Row>
+      {mobile ? (
+        <Tabs
+          items={[
+            { key: 'edit', label: t('builder.tab.edit'), children: editor },
+            { key: 'preview', label: t('builder.preview'), children: preview },
+          ]}
+        />
+      ) : (
+        <Row gutter={[16, 16]}>
+          <Col xs={24} xl={14}>
+            {editor}
+          </Col>
+          <Col xs={24} xl={10}>
+            {preview}
+          </Col>
+        </Row>
+      )}
     </div>
   );
 }

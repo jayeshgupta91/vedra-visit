@@ -29,6 +29,7 @@ import {
   type CreateVisit,
   type EditVisit,
   type FormDefinition,
+  OrgAdminErrorCode,
   type VisitDetail,
   VisitStatus,
   type VisitSummary,
@@ -1037,10 +1038,21 @@ export class VisitsService {
   /**
    * The site of a check-in: the validated gate's site, else the user's only/first site.
    *
-   * @throws AppException 400 GATE_REQUIRED when neither is known.
+   * @throws AppException 409 GATE_INACTIVE when the device's gate (or its site) was deactivated
+   *         (JwtAuthGuard accepted the header but recorded no location, ADR-027);
+   *         400 GATE_REQUIRED when no site is known.
    */
   private async resolveSite(): Promise<SiteInfo> {
     const ctx = RequestContext.get();
+    if (ctx.requestedGateId && !ctx.gateId) {
+      // Falling back to the user's first site would check the visitor in at a gate that is
+      // closed; the guard must choose an open gate instead.
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        OrgAdminErrorCode.GATE_INACTIVE,
+        'This gate has been closed by an administrator. Choose another gate, then try again.',
+      );
+    }
     const siteId = ctx.siteId ?? requirePrincipal().siteIds[0];
     const site = siteId
       ? await this.db.client.site.findFirst({

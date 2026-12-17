@@ -14,7 +14,8 @@
  *      tokens too (ADR-017);
  *   3. sets the principal + USER actor in the RequestContext;
  *   4. validates the `x-gate-id` header against the user's tenant and sites
- *      (403 GATE_NOT_ALLOWED, audited) and records gate + site in the context.
+ *      (403 GATE_NOT_ALLOWED, audited) and records gate + site in the context (only for an
+ *      active gate at an active site; check-in through an inactive one is 409 GATE_INACTIVE).
  */
 import { type CanActivate, type ExecutionContext, HttpStatus, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -124,16 +125,25 @@ export class JwtAuthGuard implements CanActivate {
     return true;
   }
 
-  /** Validates `x-gate-id` (already format-checked by the middleware). */
+  /**
+   * Validates `x-gate-id` (already format-checked by the middleware).
+   *
+   * A gate of the user's sites that was deactivated (or whose site was) is NOT refused here: the
+   * device must still be able to load `GET /gates` to choose a new gate, and check visitors out.
+   * No location is recorded for it, and check-in refuses it with 409 GATE_INACTIVE
+   * (VisitsService.resolveSite, ADR-027).
+   */
   private async resolveGate(principal: Principal): Promise<void> {
     const gateId = RequestContext.get().requestedGateId;
     if (!gateId) return;
     const gate = await this.db.client.gate.findFirst({
-      where: { id: gateId, isActive: true },
-      select: { id: true, siteId: true },
+      where: { id: gateId },
+      select: { id: true, siteId: true, isActive: true, site: { select: { isActive: true } } },
     });
     if (gate && principal.siteIds.includes(gate.siteId)) {
-      RequestContext.setLocation({ gateId: gate.id, siteId: gate.siteId });
+      if (gate.isActive && gate.site.isActive) {
+        RequestContext.setLocation({ gateId: gate.id, siteId: gate.siteId });
+      }
       return;
     }
     await this.audit.recordOutcome({

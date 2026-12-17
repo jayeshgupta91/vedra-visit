@@ -13,7 +13,7 @@ The pattern follows `C:\D_drive\Wedding\deploy\vps` (releases + `current` symlin
 | Code | `/srv/cozyprod/current` … | **`/srv/entrygate/current`** (`apps/api` + `web/`) |
 | Runtime secrets | `/srv/cozyprod/shared/api.env` | **`/srv/entrygate/shared/api.env`** (600 entrygate) |
 | Migration secret | (same file) | **`/srv/entrygate/shared/migrate.env`** (600 **root**: the API user can't read the schema-owner password) |
-| Database | `cozyinvites_prod` … | **`entrygate`**: roles `entrygate_owner` (migrations) + `entrygate_app` (runtime, can't alter schema or audit history); CONNECT revoked from everyone else |
+| Database | `cozyinvites_prod` … | **`vedravisit`** (PostgreSQL 16 on the server; checked 2026-12-17 with migrations, seed and all integration tests on 16.16): roles `entrygate_owner` (migrations) + `entrygate_app` (runtime, can't alter schema or audit history); CONNECT revoked from everyone else |
 | Uploads (visitor photos) | `/var/www/cozyprod-uploads` (public) | **`/var/lib/entrygate/uploads`** (700, **never** served by Nginx; streamed by the API after an auth check, audited) |
 | Backups | `/var/backups/cozyprod` | **`/var/backups/entrygate`** (root, 14 days, DB + photos, 04:00) |
 | Nginx site | `cozy-prod`, `cozy-staging` (default_server) | **`entrygate`** (`server_name <DOMAIN>`) |
@@ -79,8 +79,8 @@ runuser -l entrygate -c 'pm2 status; pm2 logs entrygate-api --lines 100'
 /usr/local/bin/entrygate-backup                                   # backup now (root)
 # restore (root)
 runuser -l entrygate -c 'pm2 stop entrygate-api'
-sudo -u postgres dropdb entrygate && sudo -u postgres createdb -O entrygate_owner -E UTF8 -T template0 entrygate
-gunzip -c /var/backups/entrygate/db-<stamp>.sql.gz | sudo -u postgres psql -q -v ON_ERROR_STOP=1 entrygate
+sudo -u postgres dropdb vedravisit && sudo -u postgres createdb -O entrygate_owner -E UTF8 -T template0 vedravisit
+gunzip -c /var/backups/entrygate/db-<stamp>.sql.gz | sudo -u postgres psql -q -v ON_ERROR_STOP=1 vedravisit
 DOMAIN=<domain> bash /srv/entrygate/current/deploy/vps/setup-server.sh   # re-applies CONNECT/default privileges + UTC (idempotent)
 tar -xzf /var/backups/entrygate/uploads-<stamp>.tar.gz -C /var/lib/entrygate/uploads && chown -R entrygate: /var/lib/entrygate/uploads
 runuser -l entrygate -c 'pm2 start entrygate-api'

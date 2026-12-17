@@ -18,6 +18,7 @@ import { useDecide } from '@/api/visits';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import { formatClock } from '@/lib/format';
 import { useElapsedSince } from './useElapsed';
 
@@ -31,6 +32,7 @@ export interface RingOverlayProps {
 /** Full-screen approval ring. */
 export function RingOverlay({ visit, onLater }: RingOverlayProps) {
   const t = useLabels();
+  const mobile = useIsMobile();
   const decide = useDecide();
   const [rejecting, setRejecting] = useState(false);
   const [remarks, setRemarks] = useState('');
@@ -68,11 +70,14 @@ export function RingOverlay({ visit, onLater }: RingOverlayProps) {
         <VisitorAvatar
           fileId={visit.visitor.photoFileId}
           name={visit.visitor.fullName}
-          size={200}
+          size={mobile ? 150 : 200}
           shape="square"
         />
       </div>
-      <Typography.Title level={1} style={{ color: '#fff', margin: 0, fontSize: 34 }}>
+      <Typography.Title
+        level={1}
+        style={{ color: '#fff', margin: 0, fontSize: mobile ? 28 : 34, overflowWrap: 'anywhere' }}
+      >
         {visit.visitor.fullName}
       </Typography.Title>
       <TypeTag type={visit.visitorType} />

@@ -189,6 +189,27 @@ export function wouldCreateManagerCycle(
 }
 
 /**
+ * The sites of an employee's linked login after the employee moved from one site to another:
+ * a HOST login works at exactly the employee's site; another role (a staff user who is also an
+ * employee) keeps its other sites, with the old employee site replaced by the new one.
+ *
+ * @param roleCode  - The login's role.
+ * @param siteIds   - The login's sites now.
+ * @param oldSiteId - The employee's site before the change.
+ * @param newSiteId - The employee's site after the change.
+ * @returns The login's sites after the change.
+ */
+export function linkedUserSiteIds(
+  roleCode: string,
+  siteIds: readonly string[],
+  oldSiteId: string,
+  newSiteId: string,
+): string[] {
+  if (roleCode === RoleCode.HOST) return [newSiteId];
+  return distinct([...siteIds.filter((s) => s !== oldSiteId), newSiteId]);
+}
+
+/**
  * @param ids - Ids, possibly repeated.
  * @returns The distinct ids in first-seen order.
  */

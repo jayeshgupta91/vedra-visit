@@ -89,3 +89,159 @@ html[data-theme='contrast'] :focus-visible {
   width: 10px;
   height: 18px;
 }
+
+/* ---- Phone layout (< 768 px, same breakpoint as lib/useMediaQuery useIsMobile) ----------------
+ * Page-level rules live in components (cards instead of tables, wrapping filter bars); these are
+ * the global ones that apply to every Ant Design overlay and control at once. */
+body {
+  /* Never scroll the page sideways; wide content scrolls inside its own wrapper. Only on body (it
+   * propagates to the viewport): hidden on html AND body would turn body into a scroll container. */
+  overflow-x: hidden;
+}
+
+@media (max-width: 767.98px) {
+  /* Drawers fill the screen (left/right placement); the footer buttons are easy to tap. */
+  .ant-drawer-left > .ant-drawer-content-wrapper,
+  .ant-drawer-right > .ant-drawer-content-wrapper {
+    width: 100% !important;
+    max-width: 100vw;
+  }
+
+  /* The nav drawer is a menu, not a form: keep it narrower than the screen. */
+  .eg-nav-drawer.ant-drawer-left > .ant-drawer-content-wrapper {
+    width: min(86vw, 320px) !important;
+  }
+
+  .ant-drawer-header,
+  .ant-drawer-body,
+  .ant-drawer-footer {
+    padding-inline: 16px;
+  }
+
+  .ant-drawer-footer > .ant-space,
+  .ant-drawer-footer > .ant-flex {
+    width: 100%;
+  }
+
+  /* Modals use the whole width minus a small gutter, with stacked full-width footer buttons. */
+  .ant-modal {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    margin-inline: auto;
+    top: 8px;
+  }
+
+  .ant-modal-footer {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+
+  .ant-modal-footer .ant-btn {
+    width: 100%;
+    margin: 0;
+    min-height: 44px;
+  }
+
+  /* The gate picker's pin icon is decoration; the select needs the room on a phone. */
+  .eg-gate-icon {
+    display: none;
+  }
+
+  /* Popovers (preferences, filters) never exceed the screen. */
+  .ant-popover {
+    max-width: calc(100vw - 16px);
+  }
+
+  .ant-popover .ant-popover-inner {
+    max-width: calc(100vw - 16px);
+  }
+
+  /* Tabs scroll inside their own bar instead of widening the page. */
+  .ant-tabs-nav {
+    margin-bottom: 12px;
+  }
+
+  /* Long words and ids wrap rather than push the layout wide. */
+  .ant-typography,
+  .ant-card-body,
+  .ant-descriptions-item-content,
+  .ant-alert-message,
+  .ant-alert-description {
+    overflow-wrap: anywhere;
+  }
+
+  .ant-card .ant-card-body {
+    padding: 16px;
+  }
+
+  /* Filter bars: search on its own row, selects/pickers two per row, actions below. Used by
+   * className="eg-toolbar" (outer) / "eg-filters" (inputs) / "eg-toolbar-actions" (buttons). */
+  .eg-toolbar,
+  .eg-filters {
+    width: 100%;
+  }
+
+  .eg-filters > .ant-input-search,
+  .eg-filters > .ant-input-affix-wrapper,
+  .eg-filters > .ant-input {
+    flex: 1 1 100%;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  .eg-filters > .ant-select,
+  .eg-filters > .ant-picker,
+  .eg-filters > .ant-segmented {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 140px;
+    width: auto !important;
+  }
+
+  .eg-filters > .eg-full {
+    flex: 1 1 100%;
+    width: 100% !important;
+  }
+
+  .eg-filters > .eg-half {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 130px;
+    width: auto !important;
+  }
+
+  .eg-toolbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .eg-toolbar-actions > .ant-btn-icon-only {
+    flex: 0 0 44px;
+  }
+
+  .eg-toolbar-actions > .ant-btn:not(.ant-btn-icon-only),
+  .eg-integrity,
+  .eg-integrity > .ant-btn {
+    flex: 1 1 auto;
+  }
+
+  .eg-toolbar-actions > .ant-btn-primary {
+    flex: 1 1 auto;
+  }
+
+  /* Tappable list cards: a visible pressed state, no text selection on tap. */
+  .eg-list-card[role='button'] {
+    cursor: pointer;
+  }
+
+  /* Descriptions: label above value is already handled by `column={1}` in the screens. */
+  .ant-table-wrapper .ant-table-cell {
+    padding: 10px 8px;
+  }
+}
+
+/* The badge / visit pass prints exactly the same on any screen size. */
+@media print {
+  body {
+    overflow: visible;
+  }
+}

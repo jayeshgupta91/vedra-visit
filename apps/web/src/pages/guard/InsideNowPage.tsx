@@ -17,6 +17,7 @@ import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabels } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import { formatDateTime, formatElapsed, formatTime } from '@/lib/format';
 import '@/features/EmergencyList.css';
 
@@ -38,6 +39,7 @@ function countByType(items: readonly VisitSummary[]) {
 /** The Inside now page. */
 export default function InsideNowPage() {
   const t = useLabels();
+  const mobile = useIsMobile();
   const query = useInside();
   const [openId, setOpenId] = useState<string | null>(null);
   const [emergency, setEmergency] = useState(false);
@@ -64,6 +66,7 @@ export default function InsideNowPage() {
           justify="space-between"
           align="center"
           className="eg-no-print"
+          gap={8}
           style={{ marginBottom: 16 }}
         >
           <Button size="large" onClick={() => setEmergency(false)} style={{ minHeight: 56 }}>
@@ -86,45 +89,49 @@ export default function InsideNowPage() {
             time: formatDateTime(new Date().toISOString()),
           })}
         </Typography.Paragraph>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 16 }}>
-          <thead>
-            <tr>
-              {[
-                '#',
-                t('inside.col.visitor'),
-                t('inside.col.type'),
-                t('inside.col.host'),
-                t('inside.col.since'),
-                t('inside.col.safe'),
-              ].map((h) => (
-                <th
-                  key={h}
-                  style={{ textAlign: 'left', borderBottom: '2px solid #000', padding: 6 }}
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((v, i) => (
-              <tr key={v.id}>
-                <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{i + 1}</td>
-                <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
-                  <strong>{v.visitor.fullName}</strong>
-                  <br />
-                  {v.visitor.mobileMasked}
-                </td>
-                <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{v.visitorType.name}</td>
-                <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{v.host.name}</td>
-                <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
-                  {formatTime(v.checkInAt)}
-                </td>
-                <td style={{ borderBottom: '1px solid #999', padding: 6, width: 60 }}>☐</td>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 16 }}>
+            <thead>
+              <tr>
+                {[
+                  '#',
+                  t('inside.col.visitor'),
+                  t('inside.col.type'),
+                  t('inside.col.host'),
+                  t('inside.col.since'),
+                  t('inside.col.safe'),
+                ].map((h) => (
+                  <th
+                    key={h}
+                    style={{ textAlign: 'left', borderBottom: '2px solid #000', padding: 6 }}
+                  >
+                    {h}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map((v, i) => (
+                <tr key={v.id}>
+                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{i + 1}</td>
+                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
+                    <strong>{v.visitor.fullName}</strong>
+                    <br />
+                    {v.visitor.mobileMasked}
+                  </td>
+                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
+                    {v.visitorType.name}
+                  </td>
+                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{v.host.name}</td>
+                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
+                    {formatTime(v.checkInAt)}
+                  </td>
+                  <td style={{ borderBottom: '1px solid #999', padding: 6, width: 60 }}>☐</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     );
   }
@@ -190,9 +197,13 @@ export default function InsideNowPage() {
                 background: v.overstay ? 'rgba(207,19,34,0.08)' : undefined,
               }}
             >
-              <Flex gap={16} align="center" style={{ width: '100%' }}>
-                <VisitorAvatar fileId={v.visitor.photoFileId} name={v.visitor.fullName} size={64} />
-                <Flex vertical flex={1} gap={2}>
+              <Flex gap={mobile ? 12 : 16} align="center" wrap style={{ width: '100%' }}>
+                <VisitorAvatar
+                  fileId={v.visitor.photoFileId}
+                  name={v.visitor.fullName}
+                  size={mobile ? 48 : 64}
+                />
+                <Flex vertical flex="1 1 160px" gap={2} style={{ minWidth: 0 }}>
                   <Flex gap={8} align="center" wrap>
                     <Typography.Text strong style={{ fontSize: 20 }}>
                       {v.visitor.fullName}
@@ -203,7 +214,7 @@ export default function InsideNowPage() {
                     {t('inside.hostLine', { host: v.host.name, since: formatTime(v.checkInAt) })}
                   </Typography.Text>
                 </Flex>
-                <Flex vertical align="flex-end">
+                <Flex vertical align={mobile ? 'flex-start' : 'flex-end'}>
                   <Typography.Text
                     strong
                     style={{ fontSize: 20, color: v.overstay ? '#cf1322' : undefined }}

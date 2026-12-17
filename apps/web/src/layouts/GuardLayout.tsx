@@ -7,6 +7,9 @@
  * full-width content area. Keeps the screen awake (Wake Lock) for as long as it is open.
  * Supervisors and admins (anyone who can open the admin area) also get an "Admin area" button, so
  * the gate screens opened from the admin console are never a dead end.
+ * On a phone (< 768 px) the header is compact: Home and Admin area become icon buttons, the
+ * account button is icon-only and the header wraps instead of overflowing; the page padding
+ * shrinks and the bottom safe-area inset is honoured.
  * Governing permission: any of visit.checkin / visit.checkout / visit.view (route guard).
  */
 import { Button, Flex, theme } from 'antd';
@@ -18,6 +21,7 @@ import { PreferencesButton } from '@/components/PreferencesPanel';
 import { useAuth, useCan } from '@/auth/authContext';
 import { ADMIN_AREA_PERMISSIONS } from '@/auth/roles';
 import { useLabel } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import { useWakeLock } from '@/pwa/useWakeLock';
 import { useBranding } from '@/theme/branding';
 
@@ -28,6 +32,7 @@ export default function GuardLayout() {
   const { user } = useAuth();
   const { appName } = useBranding();
   const { pathname } = useLocation();
+  const mobile = useIsMobile();
   const homeLabel = useLabel('nav.guard.home');
   const adminLabel = useLabel('nav.guard.admin');
   const canAdmin = useCan(ADMIN_AREA_PERMISSIONS);
@@ -41,41 +46,76 @@ export default function GuardLayout() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
-          height: 72,
-          padding: '0 20px',
+          gap: mobile ? 8 : 12,
+          // Safety net on a phone: a 5th control wraps to a second row instead of overflowing.
+          flexWrap: mobile ? 'wrap' : 'nowrap',
+          minHeight: mobile ? 64 : 72,
+          padding: mobile ? '8px 12px' : '0 20px',
           background: token.colorBgContainer,
           borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
         }}
       >
-        <Flex align="center" gap={16}>
+        <Flex align="center" gap={mobile ? 8 : 16} style={{ minWidth: 0 }}>
           {!onHome && (
             <Link to="/guard">
-              <Button type="primary" size="large" icon={<HomeOutlined />}>
-                {homeLabel}
+              <Button
+                type="primary"
+                size="large"
+                icon={<HomeOutlined />}
+                aria-label={mobile ? homeLabel : undefined}
+              >
+                {mobile ? null : homeLabel}
               </Button>
             </Link>
           )}
-          <Flex vertical style={{ lineHeight: 1.2 }}>
-            {/* Plain elements (not antd Typography) keep the guard's first-load bundle small. */}
-            <strong style={{ fontSize: 20 }}>{appName}</strong>
-            {site && <span style={{ opacity: 0.65 }}>{site}</span>}
-          </Flex>
+          {/* On a phone the brand only shows on the home screen; on inner pages the Home button
+              and the gate picker need the width. */}
+          {(!mobile || onHome) && (
+            <Flex vertical style={{ lineHeight: 1.2, minWidth: 0 }}>
+              {/* Plain elements (not antd Typography) keep the guard's first-load bundle small. */}
+              <strong style={{ fontSize: mobile ? 17 : 20, whiteSpace: 'nowrap' }}>
+                {appName}
+              </strong>
+              {site && !mobile && (
+                <span
+                  style={{
+                    opacity: 0.65,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {site}
+                </span>
+              )}
+            </Flex>
+          )}
         </Flex>
-        <Flex align="center" gap={8}>
+        <Flex align="center" gap={mobile ? 4 : 8}>
           {canAdmin && (
             <Link to="/admin">
-              <Button size="large" icon={<DashboardOutlined />}>
-                {adminLabel}
+              <Button
+                size="large"
+                icon={<DashboardOutlined />}
+                aria-label={mobile ? adminLabel : undefined}
+                title={adminLabel}
+              >
+                {mobile ? null : adminLabel}
               </Button>
             </Link>
           )}
           <GateSelector />
           <PreferencesButton />
-          <AccountButton />
+          <AccountButton compact={mobile} />
         </Flex>
       </header>
-      <main id="main" style={{ padding: 24 }}>
+      <main
+        id="main"
+        style={{
+          padding: mobile ? 12 : 24,
+          paddingBottom: `calc(${mobile ? 12 : 24}px + env(safe-area-inset-bottom))`,
+        }}
+      >
         <Outlet />
       </main>
     </div>

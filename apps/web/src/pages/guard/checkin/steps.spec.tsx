@@ -61,6 +61,10 @@ describe('IdentifierInput', () => {
   });
 
   it('picks the right on-screen keyboard and capitalisation', () => {
+    expect(identifierInputProps({ type: 'MOBILE', label: 'M', uppercase: true })).toMatchObject({
+      inputMode: 'tel',
+      type: 'tel',
+    });
     expect(identifierInputProps({ type: 'EMAIL', label: 'E', uppercase: true })).toMatchObject({
       inputMode: 'email',
       autoCapitalize: 'none',

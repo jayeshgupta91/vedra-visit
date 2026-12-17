@@ -84,10 +84,13 @@ export function isValidMobile(mobile: string): boolean {
 
 /** Keyboard hints for the identifier input per type (EMAIL gets the @ keyboard, ID/CUSTOM caps). */
 export function identifierInputProps(cfg: VisitorIdentifierConfig): {
-  inputMode: 'email' | 'text';
+  inputMode: 'email' | 'text' | 'tel';
   autoCapitalize: 'none' | 'characters';
-  type: 'email' | 'text';
+  type: 'email' | 'text' | 'tel';
 } {
+  // MOBILE: the device's own phone keypad (no on-screen number pad of our own: it overlapped the
+  // system keyboard on phones, and a hardware keyboard or barcode wedge works with a real input).
+  if (cfg.type === 'MOBILE') return { inputMode: 'tel', autoCapitalize: 'none', type: 'tel' };
   if (cfg.type === 'EMAIL') return { inputMode: 'email', autoCapitalize: 'none', type: 'email' };
   const caps = cfg.type === 'ID_NUMBER' || (cfg.type === 'CUSTOM' && cfg.uppercase);
   return { inputMode: 'text', autoCapitalize: caps ? 'characters' : 'none', type: 'text' };

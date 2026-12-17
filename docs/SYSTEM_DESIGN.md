@@ -627,6 +627,32 @@ Schemas: `packages/shared/src/contracts/security.ts`. Module `apps/api/src/modul
 - Watchlist audit: entity `WatchlistEntry`, label `Watchlist entry (<ALERT|BLOCK>)`; `changes` hold field names plus `action` and `isActive` values; name, mobile, ID and the entry's reason only as `"[changed]"`; `meta.matchOn` lists the identifier kinds.
 - Default grants: SECURITY_ADMIN has `watchlist.manage` + `visit.edit` (+ `audit.view`, not `audit.export`); AUDITOR has `audit.view` + `audit.export`; ADMIN has everything.
 
+#### Organisation set-up: sites & gates, roles, employee import (implemented, demo track D2e, ADR-027)
+
+Schemas and error codes: `packages/shared/src/contracts/org-admin.ts` (`OrgAdminErrorCode`, `LOCKED_ROLE_CODES`). Module `apps/api/src/modules/org-admin`. Tenant-wide.
+
+| Method | Path | Permission | Notes | Audit |
+|---|---|---|---|---|
+| GET | /admin/sites/tree | `org.manage` | `{ items }`: every site (active or not) by name with its gates by code, `employeeCount` (active employees), `activeVisitCount` (PENDING_APPROVAL + CHECKED_IN) | |
+| POST | /admin/sites | `org.manage` | `{ code, name, address?, timezone }`. Code upper-cased, fixed afterwards (it is in badge numbers). 400 INVALID_TIMEZONE (IANA names only, e.g. `Asia/Kolkata`; offsets refused); 409 SITE_CODE_TAKEN | `ADMIN.SITE_CREATED` |
+| PUT | /admin/sites/:id | `org.manage` | Name, address, time zone. 404 SITE_NOT_FOUND. No-op when unchanged | `ADMIN.SITE_UPDATED` |
+| POST | /admin/sites/:id/status | `org.manage` | `{ isActive }` → site. Deactivation refused while visitors wait or are inside (409 SITE_HAS_ACTIVE_VISITS, `details.activeVisitCount`) or for the last active site (409 LAST_ACTIVE_SITE) | `ADMIN.SITE_DEACTIVATED` / `SITE_REACTIVATED` |
+| POST | /admin/sites/:siteId/gates | `org.manage` | `{ code, name }`; code unique per site (409 GATE_CODE_TAKEN), fixed afterwards. Allowed on an inactive site | `ADMIN.GATE_CREATED` |
+| PUT | /admin/gates/:id | `org.manage` | `{ name }`. 404 GATE_NOT_FOUND | `ADMIN.GATE_UPDATED` |
+| POST | /admin/gates/:id/status | `org.manage` | `{ isActive }` → gate. The last active gate of an ACTIVE site cannot be deactivated (409 LAST_ACTIVE_GATE) | `ADMIN.GATE_DEACTIVATED` / `GATE_REACTIVATED` |
+| GET | /admin/roles/all | `user.manage` | `{ items }`: every role (system first), `isLocked` (ADMIN / SUPER_ADMIN), permissions, `userCount` | |
+| GET | /admin/permissions | `user.manage` | The catalogue: `{ code, group, label, description }[]` from `PERMISSIONS` (shared) | |
+| POST | /admin/roles | `user.manage` | Custom role `{ code, name, description?, permissions }`. 409 ROLE_CODE_TAKEN (also for the system codes, reserved); 400 UNKNOWN_PERMISSION; 403 CANNOT_GRANT_PERMISSION | `ADMIN.ROLE_CREATED` (denied: `SECURITY.PERMISSION_DENIED`) |
+| PUT | /admin/roles/:id | `user.manage` | Name, description, permissions (code fixed). ADMIN / SUPER_ADMIN permissions → 409 ROLE_LOCKED (name/description may change). Adding a permission the actor lacks → 403 CANNOT_GRANT_PERMISSION; removing is always allowed | `ADMIN.ROLE_UPDATED` (`changes.permissions` = removed → added) |
+| DELETE | /admin/roles/:id | `user.manage` | → 204. 409 ROLE_IS_SYSTEM, ROLE_IN_USE (`details.userCount`, inactive users count) | `ADMIN.ROLE_DELETED` |
+| POST | /admin/employees/import | `org.manage` | `{ mode: create\|upsert, dryRun, rows }` → `EmployeeImportResult` (200 also with row errors). ≤ 2000 rows (400 IMPORT_TOO_LARGE); ≤ 500 rows with a PIN (400 IMPORT_TOO_MANY_PINS, `details { max, found }`, dry run too). Per-row checks: schema, duplicate code in the file, site exists + active, create vs existing code, code held by another login, manager in DB or file, no manager loop. Apply: all rows in ONE transaction or none; upsert keeps stored values for empty optional cells and re-activates; `pin` creates the HOST login or resets its PIN (sessions revoked) | ONE `ADMIN.EMPLOYEES_IMPORTED`, `meta` = mode + counts only |
+
+- Inactive sites and gates: `GET /gates` lists active gates at active sites only; `GET /admin/sites` and `/me` sites list active sites only. An `x-gate-id` naming an inactive gate (or a gate of an inactive site) of the user's sites is accepted by JwtAuthGuard WITHOUT recording a location, so the device can still load `GET /gates` and check out; `POST /visits` then answers 409 GATE_INACTIVE. A gate outside the user's sites is still 403 GATE_NOT_ALLOWED.
+- Site/gate writes run under a per-tenant advisory lock (`eg.org:<tenant>`), so "last active" checks cannot race. Audit `changes`: codes, names, time zone, isActive; the site address only as `"[changed]"`. Labels `Site <code>`, `Gate <site>/<code>`, `Role <code>`, `Employee import (<mode>)`.
+- Role permissions are read from the database on every request (the JWT carries user, tenant, session and role code only), so a role change is enforced on the user's next API call; the web's `/me` copy refreshes on the next token refresh (≤ 15 min) or login.
+- Import performance (ADR-027): validation + writes of 2000 rows take ~1–2 s; each PIN costs one argon2id hash at the login parameters (~34 ms CPU), hashed before the transaction with at most 2 in flight (so logins and check-ins keep CPU). At most 500 PIN rows per file: worst case ≈ 19 s on one unloaded vCPU (measured 22 s on a fully loaded 4-core laptop). nginx gives this route a 180 s read timeout.
+- JSON request bodies are accepted up to 3 MB (`JSON_BODY_LIMIT`, app.setup.ts) for the import (the web accepts CSV files up to 2 MB).
+
 Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visit.edit, visit.view, visit.view_all_sites, approval.decide, report.view, report.export, watchlist.manage, org.manage, user.manage, config.manage, audit.view, audit.export`. System roles: `SUPER_ADMIN, ADMIN, SECURITY_ADMIN, GUARD, HOST, AUDITOR`. Custom roles are allowed.
 
 ---

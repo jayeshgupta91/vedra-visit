@@ -3,7 +3,7 @@
  * @module web/layouts
  *
  * Layout of the auditor area: a read-only audit workspace with a top menu (Audit log, Visit
- * timeline), preferences and the account button. Desktop-first, usable on a tablet.
+ * timeline), preferences and the account button. Desktop-first, usable on a tablet; on a phone the header wraps (brand + actions on row 1, the menu on row 2).
  * Governing permission: `audit.view` (route guard).
  */
 import { useMemo } from 'react';
@@ -13,6 +13,7 @@ import { AccountButton } from '@/components/AccountButton';
 import { PreferencesButton } from '@/components/PreferencesPanel';
 import { hasPermission, useAuth } from '@/auth/authContext';
 import { useLabels } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import { useBranding } from '@/theme/branding';
 import { AUDITOR_NAV } from './navConfig';
 
@@ -23,6 +24,7 @@ export default function AuditorLayout() {
   const { appName } = useBranding();
   const t = useLabels();
   const { pathname } = useLocation();
+  const mobile = useIsMobile();
 
   const visible = useMemo(
     () => AUDITOR_NAV.filter((item) => hasPermission(user, item.permission ?? [])),
@@ -38,8 +40,10 @@ export default function AuditorLayout() {
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: 24,
-          padding: '0 24px',
+          flexWrap: 'wrap',
+          gap: mobile ? 4 : 24,
+          padding: mobile ? '4px 8px' : '0 24px',
+          ...(mobile ? { height: 'auto', lineHeight: 'normal' } : {}),
           background: token.colorBgContainer,
           borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
         }}
@@ -49,7 +53,12 @@ export default function AuditorLayout() {
         </Typography.Text>
         <Menu
           mode="horizontal"
-          style={{ flex: 1, minWidth: 0, borderBottom: 0 }}
+          style={{
+            flex: mobile ? '1 0 100%' : 1,
+            minWidth: 0,
+            borderBottom: 0,
+            order: mobile ? 3 : 0,
+          }}
           selectedKeys={selected ? [selected.key] : []}
           items={visible.map((item) => ({
             key: item.key,
@@ -57,12 +66,12 @@ export default function AuditorLayout() {
             label: <Link to={item.path}>{t(item.labelKey)}</Link>,
           }))}
         />
-        <Flex align="center" gap={8}>
+        <Flex align="center" gap={8} style={{ marginInlineStart: mobile ? 'auto' : 0 }}>
           <PreferencesButton />
-          <AccountButton />
+          <AccountButton compact={mobile} />
         </Flex>
       </Layout.Header>
-      <Layout.Content id="main" style={{ padding: 24 }}>
+      <Layout.Content id="main" style={{ padding: mobile ? 12 : 24, minWidth: 0 }}>
         <Outlet />
       </Layout.Content>
     </Layout>

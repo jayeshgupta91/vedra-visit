@@ -22,6 +22,7 @@ import { AuthContext, type AuthContextValue } from '@/auth/authContext';
 import UsersPage from '@/pages/admin/UsersPage';
 import { EmployeesTab } from './EmployeesTab';
 import { StaffTab } from './StaffTab';
+import { setMobileViewport } from '@/test/viewport';
 
 const ADMIN_ID = '00000000-0000-4000-8000-000000000101';
 
@@ -54,11 +55,15 @@ function renderWith(ui: React.ReactNode, user: AuthUser = admin()) {
 }
 
 beforeEach(() => {
+  // These tests drive the phone layout (one card per person), the same one the old breakpoint
+  // hook gave in jsdom.
+  setMobileViewport(true);
   setFetchImplementation(createMockFetch({ latencyMs: 0 }));
   tokenStore.set(`mock.${ADMIN_ID}.${Date.now()}`);
 });
 
 afterEach(() => {
+  setMobileViewport(false);
   tokenStore.clear();
   setFetchImplementation(null);
 });

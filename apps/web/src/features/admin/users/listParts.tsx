@@ -3,97 +3,22 @@
  * @module web/features/admin/users
  *
  * Presentation pieces shared by the staff and employee lists:
- *   - `ResponsiveList`: an Ant Design table on wide screens that collapses to one card per row on
- *     small screens (the admin may be on a phone), with skeleton / empty / error states;
+ *   - `ResponsiveList`: re-exported from components/ResponsiveList (table on wide screens, one card
+ *     per row on a phone, with skeleton / empty / error states);
  *   - `StaffStatusTag` and `ActiveTag`: status chips with an icon AND a word (never colour only);
  *   - `ToggleActiveButton`: Deactivate / Reactivate behind a Popconfirm, optionally disabled with
  *     an explanatory tooltip (your own row);
  *   - `ActionButton`: a small button that can carry a tooltip even when disabled.
  */
 import type { ReactNode } from 'react';
-import {
-  Alert,
-  Button,
-  Card,
-  Empty,
-  Flex,
-  Grid,
-  Popconfirm,
-  Skeleton,
-  Table,
-  Tag,
-  Tooltip,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { Button, Popconfirm, Tag, Tooltip } from 'antd';
 import { CheckCircleOutlined, LockOutlined, PauseCircleOutlined } from '@ant-design/icons';
 import { useLabels } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import type { LabelKey } from '@/i18n/en';
 import type { StaffStatus } from './usersModel';
 
-/** Props of {@link ResponsiveList}. */
-export interface ResponsiveListProps<T extends { id: string }> {
-  rows: readonly T[] | undefined;
-  /** Table columns (wide screens). */
-  columns: ColumnsType<T>;
-  /** Card body (narrow screens). */
-  renderCard: (row: T) => ReactNode;
-  loading: boolean;
-  /** Plain-language message when the request failed. */
-  errorText?: string;
-  onRetry?: () => void;
-  emptyText: string;
-}
-
-/** Table on wide screens, cards on narrow ones; one place for loading, error and empty states. */
-export function ResponsiveList<T extends { id: string }>({
-  rows,
-  columns,
-  renderCard,
-  loading,
-  errorText,
-  onRetry,
-  emptyText,
-}: ResponsiveListProps<T>) {
-  const t = useLabels();
-  const screens = Grid.useBreakpoint();
-  const narrow = !screens.md;
-
-  if (errorText && !rows) {
-    return (
-      <Alert
-        type="error"
-        showIcon
-        title={errorText}
-        action={onRetry && <Button onClick={onRetry}>{t('common.retry')}</Button>}
-      />
-    );
-  }
-  if (loading && !rows) return <Skeleton active paragraph={{ rows: 6 }} />;
-  if (!narrow) {
-    return (
-      <Table<T>
-        rowKey="id"
-        size="middle"
-        loading={loading}
-        dataSource={rows ? [...rows] : []}
-        columns={columns}
-        pagination={false}
-        scroll={{ x: 960 }}
-        locale={{ emptyText }}
-      />
-    );
-  }
-  if (!rows || rows.length === 0) return <Empty description={emptyText} />;
-  return (
-    <Flex vertical gap={12}>
-      {rows.map((row) => (
-        <Card key={row.id} size="small">
-          {renderCard(row)}
-        </Card>
-      ))}
-    </Flex>
-  );
-}
+export { ResponsiveList } from '@/components/ResponsiveList';
 
 /** Chip of a staff login: Active, Inactive or Locked. */
 export function StaffStatusTag({ status }: { status: StaffStatus }) {
@@ -141,9 +66,10 @@ export function ActionButton({
   loading,
   icon,
 }: ActionButtonProps) {
+  const mobile = useIsMobile();
   const button = (
     <Button
-      size="small"
+      size={mobile ? 'middle' : 'small'}
       danger={danger}
       loading={loading}
       icon={icon}
@@ -185,6 +111,7 @@ export function ToggleActiveButton({
   loading,
 }: ToggleActiveButtonProps) {
   const t = useLabels();
+  const mobile = useIsMobile();
   const label = t(isActive ? 'users.deactivate' : 'users.reactivate');
   if (disabledReason !== undefined) {
     return <ActionButton label={label} danger disabledReason={disabledReason} />;
@@ -198,7 +125,7 @@ export function ToggleActiveButton({
       cancelText={t('common.cancel')}
       onConfirm={onConfirm}
     >
-      <Button size="small" danger={isActive} loading={loading}>
+      <Button size={mobile ? 'middle' : 'small'} danger={isActive} loading={loading}>
         {label}
       </Button>
     </Popconfirm>

@@ -10,8 +10,8 @@
  */
 import { theme } from 'antd';
 import { EnvironmentOutlined } from '@ant-design/icons';
-import { useGates, useSelectedGate } from '@/api/gate';
-import { useLabel } from '@/i18n/labels';
+import { dismissGateNotice, useGateNotice, useGates, useSelectedGate } from '@/api/gate';
+import { useLabel, useLabels } from '@/i18n/labels';
 
 /** Gate selector for the guard header. */
 export function GateSelector() {
@@ -19,30 +19,57 @@ export function GateSelector() {
   const { gateId, setGateId } = useSelectedGate();
   const { token } = theme.useToken();
   const label = useLabel('guard.gate');
-  if (gates.length < 2) return null;
+  const t = useLabels();
+  const notice = useGateNotice();
+  const closedNotice = notice && (
+    <button
+      type="button"
+      role="status"
+      onClick={dismissGateNotice}
+      style={{
+        minHeight: 44,
+        maxWidth: 'min(260px, 50vw)',
+        padding: '0 8px',
+        fontSize: 14,
+        textAlign: 'left',
+        borderRadius: token.borderRadius,
+        border: `${token.lineWidth}px solid ${token.colorWarning}`,
+        background: token.colorWarningBg,
+        color: token.colorText,
+      }}
+    >
+      {t('guard.gate.closed', { name: notice.name })}
+    </button>
+  );
+  if (gates.length < 2) return closedNotice || null;
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <EnvironmentOutlined aria-hidden="true" />
-      <select
-        aria-label={label}
-        value={gateId ?? ''}
-        onChange={(e) => setGateId(e.target.value)}
-        style={{
-          minHeight: 44,
-          padding: '0 12px',
-          fontSize: 16,
-          borderRadius: token.borderRadius,
-          border: `${token.lineWidth}px solid ${token.colorBorder}`,
-          background: token.colorBgContainer,
-          color: token.colorText,
-        }}
-      >
-        {gates.map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.name}
-          </option>
-        ))}
-      </select>
-    </label>
+    <>
+      {closedNotice}
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <EnvironmentOutlined aria-hidden="true" className="eg-gate-icon" />
+        <select
+          aria-label={label}
+          value={gateId ?? ''}
+          onChange={(e) => setGateId(e.target.value)}
+          style={{
+            minHeight: 44,
+            // Never wider than a third of a phone screen; the long gate name is cut by the picker.
+            maxWidth: 'min(200px, 34vw)',
+            padding: '0 8px',
+            fontSize: 16,
+            borderRadius: token.borderRadius,
+            border: `${token.lineWidth}px solid ${token.colorBorder}`,
+            background: token.colorBgContainer,
+            color: token.colorText,
+          }}
+        >
+          {gates.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
   );
 }

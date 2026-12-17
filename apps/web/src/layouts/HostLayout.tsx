@@ -63,7 +63,10 @@ export default function HostLayout() {
           {appName}
         </Typography.Text>
       </header>
-      <main id="main" style={{ flex: 1, padding: 16, paddingBottom: 96 }}>
+      <main
+        id="main"
+        style={{ flex: 1, padding: 16, paddingBottom: 'calc(88px + env(safe-area-inset-bottom))' }}
+      >
         <Outlet />
       </main>
       <ApprovalRinger />

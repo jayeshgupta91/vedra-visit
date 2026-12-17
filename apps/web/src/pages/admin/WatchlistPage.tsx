@@ -108,8 +108,8 @@ export default function WatchlistPage() {
       <Typography.Paragraph type="secondary">{t('watchlist.intro')}</Typography.Paragraph>
 
       <Flex vertical gap={16}>
-        <Flex gap={12} wrap align="center" justify="space-between">
-          <Flex gap={12} wrap align="center">
+        <Flex gap={12} wrap align="center" justify="space-between" className="eg-toolbar">
+          <Flex gap={12} wrap align="center" className="eg-filters">
             <Input.Search
               allowClear
               size="large"
@@ -144,7 +144,7 @@ export default function WatchlistPage() {
               ]}
             />
           </Flex>
-          <Flex gap={8}>
+          <Flex gap={8} className="eg-toolbar-actions">
             <Button
               size="large"
               icon={<ReloadOutlined />}

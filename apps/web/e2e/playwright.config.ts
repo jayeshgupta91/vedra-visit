@@ -38,11 +38,28 @@ export default defineConfig({
   projects: [
     {
       name: 'app',
-      testIgnore: ['**/pwa.spec.ts', '**/zz-audit.spec.ts'],
+      testIgnore: ['**/pwa.spec.ts', '**/zz-audit.spec.ts', '**/mobile.spec.ts'],
       use: {
         ...devices['Desktop Chrome'],
         baseURL: 'http://localhost:5173',
         // Fake camera for the check-in photo step: auto-accept the prompt, synthetic video feed.
+        launchOptions: {
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+        },
+        permissions: ['camera'],
+      },
+    },
+    {
+      // Phone layout sweep (mobile.spec.ts): 390x844 touch viewport on the dev server.
+      name: 'mobile',
+      testMatch: '**/mobile.spec.ts',
+      use: {
+        ...devices['Desktop Chrome'],
+        baseURL: 'http://localhost:5173',
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 2,
         launchOptions: {
           args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
         },

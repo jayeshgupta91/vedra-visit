@@ -12,7 +12,8 @@
  *   - password users admin / security / guard / auditor @demo.local;
  *   - employees E001–E005 (hosts, with department and phone), each with a PIN login and the HOST role;
  *   - the visit demo data (visitor types + forms, visitors, ~66 visits, approvals, badge
- *     counters): see seed-visits.ts (docs/DEMO_PLAN.md, wave D1);
+ *     counters, avatar photos of the repeat visitor and the people inside now): see
+ *     seed-visits.ts and seed-photos.ts (docs/DEMO_PLAN.md, wave D1);
  *   - two watchlist entries (ALERT 9000000001, BLOCK 9000000002): see seed-watchlist.ts (ADR-026).
  * Credentials are listed in docs/SETUP.md "Demo accounts (local only)".
  *
@@ -259,7 +260,8 @@ async function seed(prisma: PrismaClient): Promise<void> {
     `Seed OK: tenant "${tenant.slug}", site ${site.code}, 2 gates, ${roles} roles ` +
       `(${permissions} permissions), ${users} users, ${employees} employees, ` +
       `${visitStats.types} visitor types, ${visitStats.visitors} visitors, ${visitStats.visits} visits ` +
-      `(${visitStats.insideNow} inside now; repeat visitor 9876543210), ${watchlistActive} active ` +
+      `(${visitStats.insideNow} inside now; repeat visitor 9876543210), ${visitStats.photos} ` +
+      `seeded visitor photos, ${watchlistActive} active ` +
       `watchlist entries (ALERT 9000000001, BLOCK 9000000002). No audit rows (by design).`,
   );
 }

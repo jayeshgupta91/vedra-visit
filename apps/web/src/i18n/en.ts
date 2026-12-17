@@ -137,6 +137,7 @@ export const en = {
   'admin.palette.empty': 'Nothing matches that',
   'admin.palette.hint': 'Press Ctrl+K to open this at any time',
   'admin.palette.open': 'Quick search (Ctrl+K)',
+  'admin.nav.menu': 'Menu',
 
   // Auditor
   'auditor.log.title': 'Audit log',
@@ -166,6 +167,7 @@ export const en = {
   'pwa.update.busy': 'Finish what you are doing first, then reload.',
   'pwa.offline': 'You are offline. Some things may not work until the connection is back.',
   'guard.gate': 'Gate',
+  'guard.gate.closed': 'The gate you were at is closed. You are now at {name}.',
 } as const;
 
 import type { enScreens } from './enScreens';

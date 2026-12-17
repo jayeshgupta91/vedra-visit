@@ -5,7 +5,8 @@
  * Admin: visitor types, their forms and the visitor identifier (DEMO_PLAN scene 1: "make it yours"). A list of the
  * tenant's visitor types (coloured, with flags and form version) and, for the selected one, two
  * tabs: Settings (`VisitorTypeSettings`) and Form (`FormBuilder` with live preview and Publish).
- * A second top-level tab holds the "Visitor identifier" card (ADR-024). The rest of Config Studio (flows, rules, labels, notifications) arrives in ROADMAP step 2.
+ * On a phone the type list is a Select (with a "New visitor type" button) so the form is not pushed
+ * below a long list. A second top-level tab holds the "Visitor identifier" card (ADR-024). The rest of Config Studio (flows, rules, labels, notifications) arrives in ROADMAP step 2.
  * Governing permission: config.manage (route). Data: `GET /admin/visitor-types`.
  */
 import { useState } from 'react';
@@ -17,6 +18,7 @@ import {
   Empty,
   Flex,
   Row,
+  Select,
   Skeleton,
   Tabs,
   Tag,
@@ -30,10 +32,12 @@ import { FormBuilder } from '@/features/admin/FormBuilder';
 import { VisitorIdentifierSettings } from '@/features/admin/VisitorIdentifierSettings';
 import { VisitorTypeSettings } from '@/features/admin/VisitorTypeSettings';
 import { useLabels } from '@/i18n/labels';
+import { useIsMobile } from '@/lib/useMediaQuery';
 
 /** Config Studio page (visitor types + form builder). */
 export default function ConfigStudioPage() {
   const t = useLabels();
+  const mobile = useIsMobile();
   const query = useAdminVisitorTypes();
   // Owned here, outside the keyed FormBuilder, so the "Published" toast survives its remount.
   const [messageApi, holder] = message.useMessage();
@@ -61,34 +65,64 @@ export default function ConfigStudioPage() {
               <Row gutter={[16, 16]}>
                 <Col xs={24} lg={6}>
                   <Flex vertical gap={8}>
-                    <Typography.Text strong>{t('config.types')}</Typography.Text>
+                    {!mobile && <Typography.Text strong>{t('config.types')}</Typography.Text>}
                     {query.isLoading && <Skeleton active />}
-                    {types.map((x) => (
-                      <Card
-                        key={x.id}
-                        size="small"
-                        hoverable
-                        onClick={() => setSelectedId(x.id)}
-                        style={{
-                          cursor: 'pointer',
-                          borderLeft: `8px solid ${x.color}`,
-                          outline:
-                            x.id === activeId && selectedId !== 'new'
-                              ? '2px solid #1d4ed8'
-                              : undefined,
-                        }}
-                      >
-                        <Flex justify="space-between" align="center">
-                          <strong>{x.name}</strong>
-                          <Tag>{`v${x.form.version}`}</Tag>
-                        </Flex>
-                        <Flex gap={4} wrap style={{ marginTop: 4 }}>
-                          <Tag>{x.code}</Tag>
-                          {x.requiresApproval && <Tag color="gold">{t('config.approval')}</Tag>}
-                          {!x.isActive && <Tag color="red">{t('config.inactive')}</Tag>}
-                        </Flex>
-                      </Card>
-                    ))}
+                    {mobile ? (
+                      <Select
+                        size="large"
+                        aria-label={t('config.types')}
+                        value={selectedId === 'new' ? undefined : (activeId ?? undefined)}
+                        placeholder={t('config.types')}
+                        onChange={setSelectedId}
+                        options={types.map((x) => ({
+                          value: x.id,
+                          label: (
+                            <Flex align="center" gap={8}>
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  width: 12,
+                                  height: 12,
+                                  borderRadius: 6,
+                                  background: x.color,
+                                  display: 'inline-block',
+                                }}
+                              />
+                              {x.name} <Tag>{`v${x.form.version}`}</Tag>
+                            </Flex>
+                          ),
+                        }))}
+                      />
+                    ) : (
+                      <>
+                        {types.map((x) => (
+                          <Card
+                            key={x.id}
+                            size="small"
+                            hoverable
+                            onClick={() => setSelectedId(x.id)}
+                            style={{
+                              cursor: 'pointer',
+                              borderLeft: `8px solid ${x.color}`,
+                              outline:
+                                x.id === activeId && selectedId !== 'new'
+                                  ? '2px solid #1d4ed8'
+                                  : undefined,
+                            }}
+                          >
+                            <Flex justify="space-between" align="center">
+                              <strong>{x.name}</strong>
+                              <Tag>{`v${x.form.version}`}</Tag>
+                            </Flex>
+                            <Flex gap={4} wrap style={{ marginTop: 4 }}>
+                              <Tag>{x.code}</Tag>
+                              {x.requiresApproval && <Tag color="gold">{t('config.approval')}</Tag>}
+                              {!x.isActive && <Tag color="red">{t('config.inactive')}</Tag>}
+                            </Flex>
+                          </Card>
+                        ))}
+                      </>
+                    )}
                     <Button
                       icon={<PlusOutlined />}
                       size="large"

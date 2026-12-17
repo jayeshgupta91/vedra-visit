@@ -7,12 +7,13 @@
  * plus site and status filters (server side). Row actions: Edit (code is read-only), Set / Reset
  * PIN (creates the host's PIN login when missing) and Deactivate / Reactivate. A note explains
  * that deactivated employees disappear from the guard's host picker and their PIN stops working.
+ * "Import CSV" opens the lazy employee import wizard (`features/admin/import/`, ADR-027).
  * Governing permission: org.manage (the tab is hidden without it); data: `GET /admin/employees`.
  */
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Alert, Button, Flex, Input, Select, Tag, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons';
 import type { EmployeeAdmin } from '@entrygate/shared';
 import {
   useAdminEmployees,
@@ -27,6 +28,13 @@ import { EmployeeDrawer } from './EmployeeDrawer';
 import { ActionButton, ActiveTag, ResponsiveList, ToggleActiveButton } from './listParts';
 import { SecretModal } from './SecretModal';
 
+/** The import wizard is its own chunk: only admins who click "Import CSV" download it. */
+const EmployeeImportModal = lazy(() =>
+  import('@/features/admin/import/EmployeeImportModal').then((m) => ({
+    default: m.EmployeeImportModal,
+  })),
+);
+
 type ActiveFilter = 'all' | 'true' | 'false';
 
 /** Employees (hosts) tab. */
@@ -38,6 +46,7 @@ export function EmployeesTab() {
   const [active, setActive] = useState<ActiveFilter>('all');
   const [drawer, setDrawer] = useState<{ employee?: EmployeeAdmin } | null>(null);
   const [pinFor, setPinFor] = useState<EmployeeAdmin | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const debounced = useDebouncedValue(search.trim());
   const sites = useAdminSites();
@@ -141,8 +150,8 @@ export function EmployeesTab() {
     <Flex vertical gap={16}>
       {holder}
       <Alert type="info" showIcon title={t('users.emp.note')} />
-      <Flex gap={12} wrap align="center" justify="space-between">
-        <Flex gap={12} wrap align="center">
+      <Flex gap={12} wrap align="center" justify="space-between" className="eg-toolbar">
+        <Flex gap={12} wrap align="center" className="eg-filters">
           <Input.Search
             allowClear
             size="large"
@@ -176,7 +185,7 @@ export function EmployeesTab() {
             onChange={setActive}
           />
         </Flex>
-        <Flex gap={8}>
+        <Flex gap={8} className="eg-toolbar-actions">
           <Button
             size="large"
             icon={<ReloadOutlined />}
@@ -184,6 +193,13 @@ export function EmployeesTab() {
             loading={list.isFetching && !list.isLoading}
             onClick={() => void list.refetch()}
           />
+          <Button
+            size="large"
+            icon={<UploadOutlined aria-hidden />}
+            onClick={() => setImportOpen(true)}
+          >
+            {t('import.button')}
+          </Button>
           <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => setDrawer({})}>
             {t('users.emp.add')}
           </Button>
@@ -229,6 +245,12 @@ export function EmployeesTab() {
           void messageApi.success(t('users.updated', { name: employee.name }))
         }
       />
+
+      {importOpen && (
+        <Suspense fallback={null}>
+          <EmployeeImportModal open onClose={() => setImportOpen(false)} />
+        </Suspense>
+      )}
 
       {pinFor && (
         <SecretModal

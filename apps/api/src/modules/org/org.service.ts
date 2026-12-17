@@ -61,12 +61,13 @@ export class OrgService {
   }
 
   /**
-   * @returns Active gates of the user's sites, for the gate selector of a guard tablet.
+   * @returns Active gates at active sites of the user's sites, for the gate selector of a guard
+   *          tablet. A deactivated gate or site disappears here (ADR-027).
    */
   async listGates(): Promise<GateOption[]> {
     const principal = requirePrincipal();
     const rows = await this.db.client.gate.findMany({
-      where: { isActive: true, siteId: { in: [...principal.siteIds] } },
+      where: { isActive: true, siteId: { in: [...principal.siteIds] }, site: { isActive: true } },
       orderBy: [{ siteId: 'asc' }, { code: 'asc' }],
       select: { id: true, name: true, siteId: true, site: { select: { name: true } } },
     });

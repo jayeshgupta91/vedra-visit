@@ -71,7 +71,8 @@ async function newCtx(browser: Browser): Promise<BrowserContext> {
 
 /** Types a number on the guard's on-screen number pad. */
 async function typeOnPad(page: Page, digits: string): Promise<void> {
-  for (const d of digits) await page.getByRole('button', { name: d, exact: true }).click();
+  // The check-in identifier is a real input (device keyboard); no on-screen number pad.
+  await page.locator('#visitor-identifier').fill(digits);
 }
 
 /** Fake-camera photo step: take a photo and accept it. */

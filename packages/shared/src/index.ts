@@ -17,3 +17,4 @@ export * from './contracts/visits.js';
 export * from './contracts/visitor-identifier.js';
 export * from './contracts/admin-users.js';
 export * from './contracts/security.js';
+export * from './contracts/org-admin.js';

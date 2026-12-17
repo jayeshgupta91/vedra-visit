@@ -16,6 +16,7 @@ import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
 import { useBranding } from '@/theme/branding';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { useIsMobile } from '@/lib/useMediaQuery';
 import '../badge.css';
 
 /** Props of {@link BadgeCard}. */
@@ -50,6 +51,7 @@ function useQrDataUrl(token: string | null): string | null {
 export function BadgeCard({ visit, orgName }: BadgeCardProps) {
   const t = useLabels();
   const qr = useQrDataUrl(visit.qrToken);
+  const mobile = useIsMobile();
   const { appName } = useBranding();
   return (
     <article
@@ -111,7 +113,14 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
       >
         <div>
           <div style={{ fontSize: 13, color: '#555' }}>{t('badge.no')}</div>
-          <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: 1 }}>
+          <div
+            style={{
+              fontSize: mobile ? 26 : 34,
+              fontWeight: 800,
+              letterSpacing: 1,
+              overflowWrap: 'anywhere',
+            }}
+          >
             {visit.badgeNo ?? '—'}
           </div>
           <div style={{ fontSize: 13, color: '#555', marginTop: 6 }}>{t('badge.validUntil')}</div>

@@ -115,7 +115,7 @@ function PendingScreen({ visit }: { visit: VisitDetail }) {
         role="timer"
         aria-live="off"
         style={{
-          fontSize: 88,
+          fontSize: 'clamp(48px, 18vw, 88px)',
           fontWeight: 800,
           fontVariantNumeric: 'tabular-nums',
           color: remaining > 0 ? undefined : '#cf1322',
@@ -182,7 +182,7 @@ function RejectedScreen({ visit }: { visit: VisitDetail }) {
         background: '#fff1f0',
         border: '3px solid #cf1322',
         borderRadius: 20,
-        padding: 32,
+        padding: 'clamp(16px, 5vw, 32px)',
         textAlign: 'center',
         color: '#111',
       }}

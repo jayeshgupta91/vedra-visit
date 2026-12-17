@@ -74,6 +74,23 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'INVALID_EXPECTED_OUT':
     case 'EXPORT_TOO_LARGE':
       return `error.${error.code}` as LabelKey;
+    // Organisation set-up errors (ADR-027).
+    case 'SITE_HAS_ACTIVE_VISITS':
+    case 'LAST_ACTIVE_SITE':
+    case 'LAST_ACTIVE_GATE':
+    case 'SITE_CODE_TAKEN':
+    case 'GATE_CODE_TAKEN':
+    case 'INVALID_TIMEZONE':
+    case 'GATE_INACTIVE':
+    case 'ROLE_IN_USE':
+    case 'ROLE_IS_SYSTEM':
+    case 'ROLE_LOCKED':
+    case 'ROLE_CODE_TAKEN':
+    case 'CANNOT_GRANT_PERMISSION':
+    case 'UNKNOWN_PERMISSION':
+    case 'IMPORT_TOO_LARGE':
+    case 'IMPORT_TOO_MANY_PINS':
+      return `error.${error.code}` as LabelKey;
     case 'FORM_OUTDATED':
       return 'error.FORM_OUTDATED';
     case 'GATE_NOT_ALLOWED':
@@ -83,6 +100,8 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'INVALID_STATE':
       return 'error.INVALID_STATE';
     case 'VISIT_NOT_FOUND':
+    case 'GATE_NOT_FOUND':
+    case 'ROLE_NOT_FOUND':
     case 'NOT_FOUND':
       return 'error.NOT_FOUND';
     case 'NETWORK_ERROR':

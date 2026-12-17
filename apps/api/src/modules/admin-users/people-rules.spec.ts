@@ -15,6 +15,7 @@ import {
   distinct,
   employeeAuditSnapshot,
   isAssignableRoleCode,
+  linkedUserSiteIds,
   loginMethods,
   planLoginMethods,
   staffAuditSnapshot,
@@ -186,5 +187,16 @@ describe('wouldCreateManagerCycle', () => {
 describe('distinct', () => {
   it('keeps first-seen order', () => {
     expect(distinct(['b', 'a', 'b'])).toEqual(['b', 'a']);
+  });
+});
+
+describe('linkedUserSiteIds', () => {
+  it('gives a HOST login exactly the new employee site', () => {
+    expect(linkedUserSiteIds(RoleCode.HOST, ['a', 'b'], 'a', 'c')).toEqual(['c']);
+  });
+
+  it('replaces only the old employee site of another role', () => {
+    expect(linkedUserSiteIds(RoleCode.SECURITY_ADMIN, ['a', 'b'], 'a', 'c')).toEqual(['b', 'c']);
+    expect(linkedUserSiteIds(RoleCode.ADMIN, ['a', 'b'], 'a', 'b')).toEqual(['b']);
   });
 });

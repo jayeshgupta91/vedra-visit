@@ -4,15 +4,18 @@
  *
  * Today's log: a table of every visit of today with a status filter and a search box (name,
  * mobile or badge number), newest first, max 200 rows (server side). Tapping a row opens the
- * visit details (and the audit timeline for users with audit.view).
+ * visit details (and the audit timeline for users with audit.view). On a phone the table becomes
+ * one card per visit (25 at a time) and the status filter a Select.
  * Governing permission: visit.view (route).
  */
 import { useEffect, useState } from 'react';
-import { Alert, Flex, Input, Segmented, Table, Typography } from 'antd';
+import { Alert, Flex, Input, Typography } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { VISIT_STATUSES, type VisitSummary } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { useVisitList } from '@/api/visits';
+import { ChoiceFilter } from '@/components/ChoiceFilter';
+import { ResponsiveList } from '@/components/ResponsiveList';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
@@ -48,11 +51,11 @@ export default function TodayLogPage() {
       <Typography.Title level={2} style={{ marginTop: 0 }}>
         {t('log.title')}
       </Typography.Title>
-      <Flex gap={12} wrap style={{ marginBottom: 16 }} align="center">
-        <Segmented
-          size="large"
+      <Flex gap={12} wrap style={{ marginBottom: 16 }} align="center" className="eg-filters">
+        <ChoiceFilter
+          label={t('log.col.status')}
           value={status}
-          onChange={(v) => setStatus(String(v))}
+          onChange={setStatus}
           options={shownStatuses.map((s) => ({
             value: s,
             label: s === 'ALL' ? t('log.status.all') : t(`status.${s}` as 'status.CHECKED_IN'),
@@ -77,14 +80,14 @@ export default function TodayLogPage() {
           style={{ marginBottom: 12 }}
         />
       )}
-      <Table<VisitSummary>
-        rowKey="id"
+      <ResponsiveList<VisitSummary>
+        rows={query.isLoading ? undefined : (query.data ?? [])}
         loading={query.isLoading}
-        dataSource={query.data ?? []}
-        pagination={{ pageSize: 25, hideOnSinglePage: true }}
-        scroll={{ x: 760 }}
-        locale={{ emptyText: t('log.empty') }}
-        onRow={(v) => ({ onClick: () => setOpenId(v.id), style: { cursor: 'pointer' } })}
+        emptyText={t('log.empty')}
+        pageSize={25}
+        scrollX={760}
+        onRowClick={(v) => setOpenId(v.id)}
+        rowLabel={(v) => v.visitor.fullName}
         columns={[
           {
             title: t('inside.col.visitor'),
@@ -108,6 +111,26 @@ export default function TodayLogPage() {
             render: (_, v) => <StatusTag status={v.status} overstay={v.overstay} />,
           },
         ]}
+        renderCard={(v) => (
+          <Flex gap={12} align="center">
+            <VisitorAvatar fileId={v.visitor.photoFileId} name={v.visitor.fullName} size={48} />
+            <Flex vertical gap={2} flex={1} style={{ minWidth: 0 }}>
+              <Flex justify="space-between" align="start" gap={8}>
+                <strong>{v.visitor.fullName}</strong>
+                <StatusTag status={v.status} overstay={v.overstay} />
+              </Flex>
+              <Flex gap={8} wrap align="center">
+                <TypeTag type={v.visitorType} />
+                <Typography.Text type="secondary">{v.host.name}</Typography.Text>
+              </Flex>
+              <Typography.Text type="secondary">
+                {t('log.col.in')} {formatTime(v.checkInAt)}
+                {v.checkOutAt ? ` · ${t('log.col.out')} ${formatTime(v.checkOutAt)}` : ''}
+                {v.badgeNo ? ` · ${v.badgeNo}` : ''}
+              </Typography.Text>
+            </Flex>
+          </Flex>
+        )}
       />
       <VisitDetailDrawer visitId={openId} onClose={() => setOpenId(null)} />
     </div>

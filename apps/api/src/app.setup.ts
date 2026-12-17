@@ -14,6 +14,9 @@ import type { AppEnv } from './common/config/env.js';
 /** Global route prefix of every endpoint (CONVENTIONS §3). */
 export const API_PREFIX = 'api/v1';
 
+/** Largest accepted JSON request body (employee CSV import, ADR-027). */
+export const JSON_BODY_LIMIT = '3mb';
+
 /**
  * Applies the global HTTP configuration to a created (not yet listening) Nest app.
  *
@@ -33,6 +36,12 @@ export function configureApp(app: NestExpressApplication, env: AppEnv): NestExpr
   // Default helmet headers (HSTS, nosniff, frame-ancestors…). The API serves JSON only; the
   // web app's CSP is set where its HTML is served (Vite in dev, nginx in production).
   app.use(helmet());
+  // JSON bodies up to 3 MB (express default: 100 KB). The employee CSV import sends up to 2000
+  // rows as JSON in one request (~0.5 MB typical; the web accepts CSV files up to 2 MB, and JSON
+  // repeats the column names per cell), because the contract applies all rows in one
+  // transaction. Registering the parser here makes Nest skip its default 100 KB one (same
+  // middleware name). Photos are multipart uploads with their own limit (files module).
+  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   // Needed to read the httpOnly `eg_refresh` cookie on /auth/refresh (ROADMAP §3.1).
   app.use(cookieParser());
   // Exactly one allowed origin, with credentials, because the refresh cookie must be sent.

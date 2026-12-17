@@ -28,6 +28,7 @@ import {
 } from '@entrygate/shared';
 import { API_BASE } from '../client';
 import { handleAdminUsersApi } from './mockAdminUsers';
+import { handleOrgAdminApi } from './mockOrgAdmin';
 import { handleSecurityApi } from './mockSecurity';
 import { handleVisitsApi } from './mockVisits';
 import { MOCK_ACCOUNTS, MOCK_SITES, MOCK_TENANT, SHARED_EMAIL, type MockAccount } from './mockData';
@@ -210,9 +211,13 @@ export function createMockFetch(options: MockFetchOptions = {}) {
     const account = accountForToken(headers.get('Authorization'));
     if (account) {
       const request = { method, path, query, headers, body, account };
-      // People admin first: it also answers the host picker from the same employee state.
+      // Org set-up first (sites, roles, import, the gate list), then people admin (it also answers
+      // the host picker from the same employee state).
       const response =
-        handleAdminUsersApi(request) ?? handleSecurityApi(request) ?? handleVisitsApi(request);
+        handleOrgAdminApi(request) ??
+        handleAdminUsersApi(request) ??
+        handleSecurityApi(request) ??
+        handleVisitsApi(request);
       if (response) return response;
     } else if (path !== '/me' && !path.startsWith('/auth/')) {
       return error(401, ErrorCode.UNAUTHENTICATED, 'Not logged in');

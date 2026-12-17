@@ -12,7 +12,10 @@
  * What this does NOT prove: that the route really writes the row. The behavioural proof lives in
  * auth.int-spec.ts / audit.int-spec.ts (login, pin-login, logout, integrity/verify) and
  * visits.int-spec.ts (visitor types, files, visits, approvals), admin-users.int-spec.ts (people
- * administration), security-features.int-spec.ts (watchlist, visit edit, audit export); this file is the safety net that stops a new route from slipping through.
+ * administration), security-features.int-spec.ts (watchlist, visit edit, audit export),
+ * org-admin.int-spec.ts (sites, gates, roles, employee import); this file is the safety net
+ * that stops a new route from slipping through. A dry-run import writes nothing and records
+ * nothing; only an applied import records ADMIN.EMPLOYEES_IMPORTED.
  */
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { RequestMethod } from '@nestjs/common';
@@ -84,6 +87,23 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
     actions: ['WATCHLIST.ENTRY_DEACTIVATED', 'WATCHLIST.ENTRY_REACTIVATED'],
   },
   'PATCH /visits/:id': { actions: ['VISIT.EDITED'] },
+  // Organisation set-up (ADR-027); behaviour proven in org-admin.int-spec.ts.
+  'POST /admin/sites': { actions: ['ADMIN.SITE_CREATED'] },
+  'PUT /admin/sites/:id': { actions: ['ADMIN.SITE_UPDATED'] },
+  'POST /admin/sites/:id/status': {
+    actions: ['ADMIN.SITE_DEACTIVATED', 'ADMIN.SITE_REACTIVATED'],
+  },
+  'POST /admin/sites/:siteId/gates': { actions: ['ADMIN.GATE_CREATED'] },
+  'PUT /admin/gates/:id': { actions: ['ADMIN.GATE_UPDATED'] },
+  'POST /admin/gates/:id/status': {
+    actions: ['ADMIN.GATE_DEACTIVATED', 'ADMIN.GATE_REACTIVATED'],
+  },
+  'POST /admin/roles': { actions: ['ADMIN.ROLE_CREATED', 'SECURITY.PERMISSION_DENIED'] },
+  'PUT /admin/roles/:id': { actions: ['ADMIN.ROLE_UPDATED', 'SECURITY.PERMISSION_DENIED'] },
+  'DELETE /admin/roles/:id': { actions: ['ADMIN.ROLE_DELETED'] },
+  'POST /admin/employees/import': {
+    actions: ['ADMIN.EMPLOYEES_IMPORTED'],
+  },
 };
 
 /** A discovered route. */

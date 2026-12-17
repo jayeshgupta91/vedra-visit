@@ -16,6 +16,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { FilesModule } from './modules/files/files.module.js';
 import { OrgModule } from './modules/org/org.module.js';
+import { OrgAdminModule } from './modules/org-admin/org-admin.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { SettingsModule } from './modules/settings/settings.module.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -41,6 +42,7 @@ import { WatchlistModule } from './modules/watchlist/watchlist.module.js';
     SettingsModule,
     AdminUsersModule,
     WatchlistModule,
+    OrgAdminModule,
   ],
 })
 export class AppModule {}

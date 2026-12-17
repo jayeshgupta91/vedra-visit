@@ -26,7 +26,6 @@ import {
   type CreateEmployee,
   type EmployeeAdmin,
   type EmployeeAdminQuery,
-  RoleCode,
   type UpdateEmployee,
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
@@ -51,8 +50,8 @@ import {
 import {
   EMPLOYEE_REDACTED_FIELDS,
   STAFF_REDACTED_FIELDS,
-  distinct,
   employeeAuditSnapshot,
+  linkedUserSiteIds,
   staffAuditSnapshot,
   wouldCreateManagerCycle,
 } from './people-rules.js';
@@ -433,10 +432,7 @@ export class EmployeesAdminService {
     user: LinkedUser,
     next: { name: string; siteId: string },
   ): Promise<void> {
-    const siteIds =
-      user.role.code === RoleCode.HOST
-        ? [next.siteId]
-        : distinct([...user.siteIds.filter((s) => s !== employee.siteId), next.siteId]);
+    const siteIds = linkedUserSiteIds(user.role.code, user.siteIds, employee.siteId, next.siteId);
     const after = { ...user, name: next.name, siteIds };
     const changes = diff(linkedUserSnapshot(user), linkedUserSnapshot(after), {
       redact: STAFF_REDACTED_FIELDS,

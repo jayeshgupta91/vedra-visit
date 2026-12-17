@@ -7,7 +7,7 @@
 # Creates:
 #   - Linux user `entrygate` (own PM2 daemon + systemd unit pm2-entrygate)
 #   - Postgres roles `entrygate_owner` (schema owner, migrations) and `entrygate_app` (runtime, DML only),
-#     database `entrygate` (UTC; CONNECT revoked from everyone else, so cozy roles can't reach it and
+#     database `vedravisit` (UTC; CONNECT revoked from everyone else, so cozy roles can't reach it and
 #     entrygate roles can't reach cozy's databases)
 #   - /srv/entrygate/{releases,shared}, /var/lib/entrygate/uploads (private, not web-served),
 #     /var/backups/entrygate
@@ -22,7 +22,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP_USER=entrygate
 BASE=/srv/entrygate
 UPLOADS=/var/lib/entrygate/uploads
-DB=entrygate
+# Database name on the server is `vedravisit` (user's choice, 2026-12-17). The roles keep their
+# `entrygate_*` names because the migrations reference `entrygate_app` (append-only audit grants).
+DB=vedravisit
 OWNER=entrygate_owner
 APP=entrygate_app
 ENV_FILE=$BASE/shared/api.env

@@ -21,6 +21,7 @@ import {
   ScanOutlined,
   SettingOutlined,
   TeamOutlined,
+  SafetyCertificateOutlined,
   UnorderedListOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
@@ -125,6 +126,13 @@ export const ADMIN_NAV: readonly NavItem[] = [
     path: '/admin/users',
     labelKey: 'nav.admin.users',
     icon: <UserSwitchOutlined />,
+    permission: 'user.manage',
+  },
+  {
+    key: 'roles',
+    path: '/admin/roles',
+    labelKey: 'nav.admin.roles',
+    icon: <SafetyCertificateOutlined />,
     permission: 'user.manage',
   },
   {

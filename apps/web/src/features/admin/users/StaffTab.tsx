@@ -205,8 +205,8 @@ export function StaffTab() {
   return (
     <Flex vertical gap={16}>
       {holder}
-      <Flex gap={12} wrap align="center" justify="space-between">
-        <Flex gap={12} wrap align="center">
+      <Flex gap={12} wrap align="center" justify="space-between" className="eg-toolbar">
+        <Flex gap={12} wrap align="center" className="eg-filters">
           <Input.Search
             allowClear
             size="large"
@@ -240,7 +240,7 @@ export function StaffTab() {
             onChange={setActive}
           />
         </Flex>
-        <Flex gap={8}>
+        <Flex gap={8} className="eg-toolbar-actions">
           <Button
             size="large"
             icon={<ReloadOutlined />}
