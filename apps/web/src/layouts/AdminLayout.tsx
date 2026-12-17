@@ -12,7 +12,7 @@
  * Governing permission: any admin-area permission (route guard); entries individually gated.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Drawer, Flex, Layout, Menu, theme, Typography } from 'antd';
+import { Button, Drawer, Flex, Layout, Menu, theme } from 'antd';
 import { MenuOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router';
 import { AccountButton } from '@/components/AccountButton';
@@ -21,14 +21,16 @@ import { PreferencesButton } from '@/components/PreferencesPanel';
 import { hasPermission, useAuth } from '@/auth/authContext';
 import { useLabel, useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
-import { useBranding } from '@/theme/branding';
+import { BrandMark } from '@/components/BrandMark';
+import { useIsCompact } from '@/lib/useMediaQuery';
 import { ADMIN_NAV } from './navConfig';
 
 /** Admin layout (route element of `/admin`). */
 export default function AdminLayout() {
   const { token } = theme.useToken();
   const { user } = useAuth();
-  const { appName } = useBranding();
+  // Below `lg` the side menu collapses to icons (72 px), so it shows the logo without the name.
+  const compact = useIsCompact();
   const t = useLabels();
   const { pathname } = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -99,9 +101,7 @@ export default function AdminLayout() {
           aria-label={mainNavLabel}
         >
           <div style={{ padding: '20px 16px 12px' }}>
-            <Typography.Text strong style={{ fontSize: 18 }}>
-              {appName}
-            </Typography.Text>
+            <BrandMark size={18} logoOnly={compact} />
           </div>
           {menu}
         </Layout.Sider>
@@ -127,9 +127,7 @@ export default function AdminLayout() {
                 aria-label={t('admin.nav.menu')}
                 onClick={() => setNavOpenFor(pathname)}
               />
-              <Typography.Text strong ellipsis style={{ fontSize: 17 }}>
-                {appName}
-              </Typography.Text>
+              <BrandMark size={17} />
             </Flex>
           )}
           <Flex align="center" gap={mobile ? 4 : 8}>
@@ -157,7 +155,7 @@ export default function AdminLayout() {
           placement="left"
           rootClassName="eg-nav-drawer"
           size={300}
-          title={appName}
+          title={<BrandMark size={17} />}
           aria-label={mainNavLabel}
           styles={{ body: { padding: 0 } }}
           footer={

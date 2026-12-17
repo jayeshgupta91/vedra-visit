@@ -27,6 +27,8 @@ export const DEFAULT_BRANDING: Branding = {
   appName: 'Vedra Visit',
   companyName: 'Vedra Tech',
   primaryColor: '#1d4ed8',
+  // The Vedra Tech mark (brand kit), served from public/brand/ and precached for offline use.
+  logoUrl: '/brand/vedra-mark.svg',
 };
 
 const BrandingContext = createContext<Branding>(DEFAULT_BRANDING);

@@ -55,6 +55,10 @@ export const en = {
   // Login
   'login.title': 'Welcome',
   'login.subtitle': 'Log in to continue',
+  'login.feature.fast': 'Check visitors in at the gate in under a minute',
+  'login.feature.approve': 'Hosts approve visits from their phone',
+  'login.feature.audit': 'Every action recorded in a tamper-evident log',
+  'login.productOf': 'A product of',
   'login.tab.staff': 'Staff login',
   'login.tab.pin': 'Employee PIN',
   'login.email': 'Email',

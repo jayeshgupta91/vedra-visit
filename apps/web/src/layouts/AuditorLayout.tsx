@@ -7,21 +7,20 @@
  * Governing permission: `audit.view` (route guard).
  */
 import { useMemo } from 'react';
-import { Flex, Layout, Menu, theme, Typography } from 'antd';
+import { Flex, Layout, Menu, theme } from 'antd';
 import { Link, Outlet, useLocation } from 'react-router';
 import { AccountButton } from '@/components/AccountButton';
 import { PreferencesButton } from '@/components/PreferencesPanel';
 import { hasPermission, useAuth } from '@/auth/authContext';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
-import { useBranding } from '@/theme/branding';
+import { BrandMark } from '@/components/BrandMark';
 import { AUDITOR_NAV } from './navConfig';
 
 /** Auditor layout (route element of `/auditor`). */
 export default function AuditorLayout() {
   const { token } = theme.useToken();
   const { user } = useAuth();
-  const { appName } = useBranding();
   const t = useLabels();
   const { pathname } = useLocation();
   const mobile = useIsMobile();
@@ -48,9 +47,7 @@ export default function AuditorLayout() {
           borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
         }}
       >
-        <Typography.Text strong style={{ fontSize: 18 }}>
-          {appName}
-        </Typography.Text>
+        <BrandMark size={18} />
         <Menu
           mode="horizontal"
           style={{

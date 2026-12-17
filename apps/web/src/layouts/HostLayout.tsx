@@ -7,12 +7,12 @@
  * works (SYSTEM_DESIGN §9). Honours the iOS/Android safe-area insets in the installed PWA.
  * Governing permission: `approval.decide` (route guard). Nav entries gated per permission.
  */
-import { Flex, theme, Typography } from 'antd';
+import { Flex, theme } from 'antd';
 import { NavLink, Outlet } from 'react-router';
 import { useCan } from '@/auth/authContext';
 import { useLabel, useLabels } from '@/i18n/labels';
 import { ApprovalRinger } from '@/features/ring/ApprovalRinger';
-import { useBranding } from '@/theme/branding';
+import { BrandMark } from '@/components/BrandMark';
 import { HOST_NAV, type NavItem } from './navConfig';
 
 function HostNavLink({ item }: { item: NavItem }) {
@@ -49,7 +49,6 @@ function HostNavLink({ item }: { item: NavItem }) {
 /** Host layout (route element of `/host`). */
 export default function HostLayout() {
   const { token } = theme.useToken();
-  const { appName } = useBranding();
   return (
     <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
       <header
@@ -59,9 +58,7 @@ export default function HostLayout() {
           borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
         }}
       >
-        <Typography.Text strong style={{ fontSize: 18 }}>
-          {appName}
-        </Typography.Text>
+        <BrandMark size={18} />
       </header>
       <main
         id="main"

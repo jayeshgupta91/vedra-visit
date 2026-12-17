@@ -23,14 +23,13 @@ import { ADMIN_AREA_PERMISSIONS } from '@/auth/roles';
 import { useLabel } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { useWakeLock } from '@/pwa/useWakeLock';
-import { useBranding } from '@/theme/branding';
+import { BrandMark } from '@/components/BrandMark';
 
 /** Guard layout (route element of `/guard`). */
 export default function GuardLayout() {
   useWakeLock();
   const { token } = theme.useToken();
   const { user } = useAuth();
-  const { appName } = useBranding();
   const { pathname } = useLocation();
   const mobile = useIsMobile();
   const homeLabel = useLabel('nav.guard.home');
@@ -72,10 +71,8 @@ export default function GuardLayout() {
               and the gate picker need the width. */}
           {(!mobile || onHome) && (
             <Flex vertical style={{ lineHeight: 1.2, minWidth: 0 }}>
-              {/* Plain elements (not antd Typography) keep the guard's first-load bundle small. */}
-              <strong style={{ fontSize: mobile ? 17 : 20, whiteSpace: 'nowrap' }}>
-                {appName}
-              </strong>
+              {/* BrandMark is plain elements (not antd Typography): keeps the guard's first load small. */}
+              <BrandMark size={mobile ? 17 : 20} />
               {site && !mobile && (
                 <span
                   style={{

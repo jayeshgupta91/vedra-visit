@@ -2,10 +2,13 @@
  * @file pages/LoginPage.tsx
  * @module web/pages
  *
- * The login screen for every role (SYSTEM_DESIGN §9): two tabs.
+ * The login screen for every role (SYSTEM_DESIGN §9), in the Vedra Tech brand: a dark navy page
+ * with the Vedra mark, product name, tagline and selling points on the left and the login card on
+ * the right (stacked on phones and small tablets, < 992 px). The logos are in public/brand/,
+ * copied from the Vedra Tech brand kit. The card has two tabs.
  *   - "Staff login": email + password (admins, auditors, security admins, guards with a password);
- *   - "Employee PIN": organisation code (remembered on this device), employee code and a large
- *     on-screen keypad (hosts and guards on shared devices).
+ *   - "Employee PIN": organisation code (remembered on this device), employee code and a PIN
+ *     field that opens the device's own number keyboard (hosts and guards on shared devices).
  * Errors come from the contract error code and are shown in plain language (INVALID_CREDENTIALS,
  * ACCOUNT_LOCKED, RATE_LIMITED, network). When the API answers 409 ACCOUNT_AMBIGUOUS (the same email
  * exists in several organisations, ADR-015) the Staff tab shows an "Organisation code" field,
@@ -15,9 +18,9 @@
  *
  * Permission: none (public). Config: `useConfig().pinMinLength/pinMaxLength` for the PIN field.
  */
-import { useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 import { Alert, Button, Card, Flex, Form, Input, Tabs, Typography } from 'antd';
-import { LockOutlined, MailOutlined, UserOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, LockOutlined, MailOutlined, UserOutlined } from '@ant-design/icons';
 import { useMutation } from '@tanstack/react-query';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import type { AuthUser } from '@entrygate/shared';
@@ -31,6 +34,7 @@ import { InstallButton } from '@/components/InstallButton';
 import { PreferencesButton } from '@/components/PreferencesPanel';
 import { useConfig } from '@/config/appConfig';
 import { useLabels } from '@/i18n/labels';
+import { useIsCompact } from '@/lib/useMediaQuery';
 import { useBranding } from '@/theme/branding';
 
 type LoginTab = 'staff' | 'pin';
@@ -43,6 +47,28 @@ interface StaffValues {
 }
 
 const TAB_KEY = 'eg.loginTab';
+
+/** Cyan from the Vedra Tech mark gradient (#22d8ff to #2563eb), used for the tagline and ticks. */
+const BRAND_CYAN = '#38bdf8';
+
+/** The three selling points listed beside the form on wide screens. */
+const FEATURE_KEYS = [
+  'login.feature.fast',
+  'login.feature.approve',
+  'login.feature.audit',
+] as const;
+
+/**
+ * Page background: the navy of the Vedra Tech app icon (#0c1322) with two soft glows in the
+ * mark's cyan and blue, so the login looks like the rest of the Vedra Tech brand.
+ */
+const PAGE_STYLE: CSSProperties = {
+  minHeight: '100dvh',
+  background:
+    'radial-gradient(ellipse 60% 50% at 10% 0%, rgba(34, 216, 255, 0.18), transparent 70%),' +
+    'radial-gradient(ellipse 50% 50% at 100% 100%, rgba(37, 99, 235, 0.25), transparent 70%),' +
+    '#0c1322',
+};
 const TENANT_KEY = 'eg.tenant';
 
 function readStored(key: string): string {
@@ -76,6 +102,7 @@ export default function LoginPage() {
   const branding = useBranding();
   const { pinMinLength, pinMaxLength } = useConfig();
   const mockHint = useMockHint();
+  const isCompact = useIsCompact();
 
   const [tab, setTab] = useState<LoginTab>(() => (readStored(TAB_KEY) === 'pin' ? 'pin' : 'staff'));
   const [tenant, setTenant] = useState(() => readStored(TENANT_KEY));
@@ -302,53 +329,139 @@ export default function LoginPage() {
     </Flex>
   );
 
-  return (
-    <Flex
-      vertical
-      align="center"
-      justify="center"
-      gap={16}
-      style={{ minHeight: '100dvh', padding: 16 }}
+  const brandTitle = (
+    <Flex align="center" gap={isCompact ? 12 : 16}>
+      <img
+        src="/brand/vedra-mark.svg"
+        alt=""
+        width={isCompact ? 44 : 64}
+        height={isCompact ? 33 : 48}
+        style={{ flex: 'none' }}
+      />
+      <div>
+        <Typography.Title
+          level={1}
+          style={{
+            color: '#f1f5f9',
+            margin: 0,
+            fontSize: isCompact ? 26 : 40,
+            lineHeight: 1.1,
+            fontWeight: 800,
+            letterSpacing: '-0.02em',
+          }}
+        >
+          {branding.appName}
+        </Typography.Title>
+        <Typography.Text style={{ color: BRAND_CYAN, fontSize: isCompact ? 14 : 18 }}>
+          {t('app.tagline')}
+        </Typography.Text>
+      </div>
+    </Flex>
+  );
+
+  const madeBy = (
+    <Flex align="center" gap={10} style={{ color: '#94a3b8', fontSize: 13 }}>
+      <span>{t('login.productOf')}</span>
+      <img
+        src="/brand/vedra-logo-horizontal-on-dark.svg"
+        alt={branding.companyName}
+        height={22}
+        width={99}
+      />
+    </Flex>
+  );
+
+  const card = (
+    <Card
+      style={{ width: '100%', maxWidth: 440, boxShadow: '0 24px 60px rgba(2, 8, 23, 0.45)' }}
+      styles={{ body: { padding: isCompact ? 20 : 32 } }}
     >
-      <Card style={{ width: '100%', maxWidth: 480 }} styles={{ body: { padding: 24 } }}>
-        <Flex justify="space-between" align="flex-start">
-          <div>
-            <Typography.Title level={2} style={{ marginTop: 0, marginBottom: 4 }}>
-              {branding.appName}
-            </Typography.Title>
-            <Typography.Text type="secondary">{t('app.tagline')}</Typography.Text>
-            <br />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {t('app.by', { company: branding.companyName })}
-            </Typography.Text>
-            <br />
-            <Typography.Text>{t('login.subtitle')}</Typography.Text>
-          </div>
-          <PreferencesButton />
+      <Flex justify="space-between" align="center">
+        <div>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            {t('login.title')}
+          </Typography.Title>
+          <Typography.Text type="secondary">{t('login.subtitle')}</Typography.Text>
+        </div>
+        <PreferencesButton />
+      </Flex>
+
+      <Tabs
+        centered
+        size="large"
+        activeKey={tab}
+        onChange={(key) => {
+          setTab(key as LoginTab);
+          store(TAB_KEY, key);
+          setFormError(null);
+        }}
+        items={[
+          { key: 'staff', label: t('login.tab.staff'), children: staffTab },
+          { key: 'pin', label: t('login.tab.pin'), children: pinTab },
+        ]}
+      />
+
+      {formError && (
+        <Alert type="error" showIcon role="alert" title={formError} style={{ marginTop: 16 }} />
+      )}
+    </Card>
+  );
+
+  return (
+    <div style={PAGE_STYLE}>
+      <Flex
+        vertical={isCompact}
+        align="center"
+        justify="center"
+        gap={isCompact ? 20 : 64}
+        style={{
+          minHeight: '100dvh',
+          maxWidth: 1080,
+          margin: '0 auto',
+          padding: isCompact ? '24px 16px' : '48px 32px',
+        }}
+      >
+        {/* Brand side: always on the dark navy of the Vedra Tech logo, in light and dark theme. */}
+        <Flex
+          vertical
+          gap={isCompact ? 0 : 32}
+          style={{ flex: isCompact ? 'none' : 1, width: '100%' }}
+        >
+          {brandTitle}
+          {!isCompact && (
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 14 }}>
+              {FEATURE_KEYS.map((key) => (
+                <li
+                  key={key}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    color: '#cbd5e1',
+                    fontSize: 16,
+                  }}
+                >
+                  <CheckCircleFilled style={{ color: BRAND_CYAN, fontSize: 18 }} />
+                  {t(key)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {!isCompact && madeBy}
         </Flex>
 
-        <Tabs
-          centered
-          size="large"
-          activeKey={tab}
-          onChange={(key) => {
-            setTab(key as LoginTab);
-            store(TAB_KEY, key);
-            setFormError(null);
-          }}
-          items={[
-            { key: 'staff', label: t('login.tab.staff'), children: staffTab },
-            { key: 'pin', label: t('login.tab.pin'), children: pinTab },
-          ]}
-        />
-
-        {formError && (
-          <Alert type="error" showIcon role="alert" title={formError} style={{ marginTop: 16 }} />
-        )}
-      </Card>
-
-      {mockHint && <Alert type="info" showIcon style={{ maxWidth: 480 }} title={mockHint} />}
-      <InstallButton />
-    </Flex>
+        <Flex
+          vertical
+          align="center"
+          gap={16}
+          style={{ flex: isCompact ? 'none' : '0 0 440px', width: '100%' }}
+        >
+          {card}
+          {mockHint && <Alert type="info" showIcon style={{ maxWidth: 440 }} title={mockHint} />}
+          <InstallButton />
+          {isCompact && madeBy}
+        </Flex>
+      </Flex>
+    </div>
   );
 }
