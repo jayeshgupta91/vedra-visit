@@ -28,13 +28,24 @@ function mockCamera(cameras: number) {
 
 beforeEach(() => {
   localStorage.clear();
+  // jsdom pages are not a secure context; the camera needs one (https or localhost).
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
   // jsdom: <video>.play() is not implemented.
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  // Remove the Permissions API mock so other tests see a browser without it.
+  Reflect.deleteProperty(navigator, 'permissions');
 });
+
+function mockPermission(state: PermissionState) {
+  Object.defineProperty(navigator, 'permissions', {
+    configurable: true,
+    value: { query: vi.fn(() => Promise.resolve({ state, onchange: null })) },
+  });
+}
 
 describe('PhotoCapture camera switch', () => {
   it('switches between front and back camera and remembers the choice', async () => {
@@ -61,5 +72,31 @@ describe('PhotoCapture camera switch', () => {
     // Give enumerateDevices a tick to resolve.
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole('button', { name: /Switch camera/ })).not.toBeInTheDocument();
+  });
+
+  it('asks for permission with an "Allow camera" tap when it was never asked', async () => {
+    mockPermission('prompt');
+    const getUserMedia = mockCamera(1);
+    render(<PhotoCapture onAccept={() => undefined} />);
+    const allow = await screen.findByRole('button', { name: /Allow camera/ });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await userEvent.click(allow);
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+  });
+
+  it('explains how to unblock when the camera is blocked, and keeps the camera-app fallback', async () => {
+    mockPermission('denied');
+    mockCamera(1);
+    render(<PhotoCapture onAccept={() => undefined} />);
+    expect(await screen.findByText('The camera is blocked for this site')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Use camera app/ })).toBeInTheDocument();
+  });
+
+  it('shows the blocked help when the browser refuses access', async () => {
+    const getUserMedia = mockCamera(1);
+    getUserMedia.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+    render(<PhotoCapture onAccept={() => undefined} />);
+    expect(await screen.findByText('The camera is blocked for this site')).toBeInTheDocument();
   });
 });

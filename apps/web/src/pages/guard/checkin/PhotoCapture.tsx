@@ -46,11 +46,31 @@ function initialFacing(): Facing {
   return window.matchMedia?.('(max-width: 767px)').matches ? 'environment' : 'user';
 }
 
-/** Camera capture with front/back switch, retake and a file fallback. */
+/**
+ * Why the live camera isn't showing:
+ * - `needs-tap`: permission not asked yet; a tap on "Allow camera" asks (browsers prompt more
+ *   reliably from a user gesture, and Chrome never re-prompts on its own once dismissed).
+ * - `denied`: blocked for this site; only the user can unblock it in the browser, so we show how.
+ * - `notfound` / `busy` / `insecure` / `other`: no camera, used by another app, not HTTPS, unknown.
+ * In every case "Use camera app" (file input with `capture`) still works: it needs no permission.
+ */
+type CamProblem = 'needs-tap' | 'denied' | 'notfound' | 'busy' | 'insecure' | 'other';
+
+/** Maps a getUserMedia error to a {@link CamProblem}. */
+function problemOf(err: unknown): CamProblem {
+  const name = err instanceof DOMException || err instanceof Error ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'denied';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'notfound';
+  if (name === 'NotReadableError' || name === 'AbortError') return 'busy';
+  return 'other';
+}
+
+/** Camera capture with permission help, front/back switch, retake and a file fallback. */
 export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const [cameraError, setCameraError] = useState(false);
+  const [problem, setProblem] = useState<CamProblem | null>(null);
+  const cameraError = problem !== null;
   const [ready, setReady] = useState(false);
   const [shot, setShot] = useState<{ blob: Blob; url: string } | null>(null);
   const [facing, setFacing] = useState<Facing>(initialFacing);
@@ -63,6 +83,14 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
   const fromFile = useLabel('photo.fromFile');
   const hint = useLabel('photo.hint');
   const switchCamera = useLabel('photo.switchCamera');
+  const allowCamera = useLabel('photo.allow');
+  const allowHint = useLabel('photo.allow.hint');
+  const tryAgain = useLabel('photo.tryAgain');
+  const deniedTitle = useLabel('photo.denied.title');
+  const deniedSteps = useLabel('photo.denied.steps');
+  const notFound = useLabel('photo.notFound');
+  const busy = useLabel('photo.busy');
+  const insecure = useLabel('photo.insecure');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const stop = useCallback(() => {
@@ -71,6 +99,11 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
   }, []);
 
   const start = useCallback(async () => {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setProblem('insecure');
+      return;
+    }
+    setProblem(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         // `ideal`, not `exact`: a device with one camera still opens it instead of failing.
@@ -89,8 +122,8 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
         await video.play();
         setReady(true);
       }
-    } catch {
-      setCameraError(true);
+    } catch (err) {
+      setProblem(problemOf(err));
     }
   }, [facing]);
 
@@ -108,11 +141,35 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
 
   // Start the camera when the step opens and always release it when leaving (the camera light
   // must go off and the next screen must not hold the device).
+  // If permission was already granted, open the camera straight away; if it has never been asked,
+  // wait for a tap on "Allow camera"; if it is blocked, show how to unblock. Browsers without the
+  // Permissions API for the camera (older Safari) just try, and the error tells us the rest.
+  // A permission change made in the browser's site settings (e.g. unblocking) reopens the camera.
   useEffect(() => {
-    // Starting the camera syncs with an external device; state is only set after awaits.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (!shot) void start();
-    return stop;
+    if (shot) return stop;
+    let cancelled = false;
+    let status: PermissionStatus | null = null;
+    const decide = (state: PermissionState | 'unknown') => {
+      if (cancelled) return;
+      if (state === 'granted' || state === 'unknown') void start();
+      else setProblem(state === 'denied' ? 'denied' : 'needs-tap');
+    };
+    // `in` check: older browsers have no Permissions API at all (the DOM types say it always exists).
+    if ('permissions' in navigator) {
+      navigator.permissions
+        .query({ name: 'camera' })
+        .then((st) => {
+          status = st;
+          st.onchange = () => decide(st.state);
+          decide(st.state);
+        })
+        .catch(() => decide('unknown'));
+    } else decide('unknown');
+    return () => {
+      cancelled = true;
+      if (status) status.onchange = null;
+      stop();
+    };
   }, [shot, start, stop]);
 
   useEffect(() => {
@@ -172,7 +229,59 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
         )}
       </div>
 
-      {cameraError && !shot && <Alert type="warning" showIcon title={noCamera} />}
+      {problem === 'needs-tap' && !shot && (
+        <Flex vertical align="center" gap={8}>
+          <Button
+            type="primary"
+            size="large"
+            icon={<CameraOutlined />}
+            style={{ minHeight: 64, minWidth: 240, fontSize: 20 }}
+            onClick={() => void start()}
+          >
+            {allowCamera}
+          </Button>
+          <Typography.Text type="secondary">{allowHint}</Typography.Text>
+        </Flex>
+      )}
+      {problem === 'denied' && !shot && (
+        <Alert
+          type="warning"
+          showIcon
+          title={deniedTitle}
+          description={<span style={{ whiteSpace: 'pre-line' }}>{deniedSteps}</span>}
+          action={
+            <Button size="large" onClick={() => void start()}>
+              {tryAgain}
+            </Button>
+          }
+        />
+      )}
+      {(problem === 'notfound' ||
+        problem === 'busy' ||
+        problem === 'insecure' ||
+        problem === 'other') &&
+        !shot && (
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              problem === 'notfound'
+                ? notFound
+                : problem === 'busy'
+                  ? busy
+                  : problem === 'insecure'
+                    ? insecure
+                    : noCamera
+            }
+            action={
+              problem === 'insecure' ? undefined : (
+                <Button size="large" onClick={() => void start()}>
+                  {tryAgain}
+                </Button>
+              )
+            }
+          />
+        )}
       {error && <Alert type="error" showIcon title={error} />}
       {!shot && !cameraError && <Typography.Text type="secondary">{hint}</Typography.Text>}
 
@@ -184,7 +293,7 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
             style={{ minHeight: 64, minWidth: 160 }}
             onClick={() => {
               setReady(false);
-              setCameraError(false);
+              setProblem(null);
               setShot(null);
             }}
           >
