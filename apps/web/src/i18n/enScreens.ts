@@ -121,6 +121,7 @@ export const enScreens = {
   'purpose.maintenance': 'Maintenance',
   'purpose.other': 'Other',
   'photo.capture': 'Take photo',
+  'photo.switchCamera': 'Switch camera',
   'photo.retake': 'Retake',
   'photo.use': 'Use this photo',
   'photo.keep': 'Use this photo',

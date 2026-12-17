@@ -2,7 +2,8 @@
  * @file pages/guard/checkin/PhotoCapture.tsx
  * @module web/pages/guard/checkin
  *
- * The photo step: live camera (`getUserMedia`, front camera on a tablet), a big Capture button,
+ * The photo step: live camera (`getUserMedia`), a Switch camera button (front/back; phones start on
+ * the back camera, tablets on the front one; the choice is remembered per device), a big Capture button,
  * then Retake / Use photo. The captured frame is compressed to a ~640 px JPEG in the browser
  * (lib/imageCompress.ts). If the camera is blocked or missing, a file-input fallback opens the
  * device camera app instead. The component only produces a Blob; the check-in page uploads it.
@@ -11,7 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Flex, Typography } from 'antd';
-import { CameraOutlined, RedoOutlined, UploadOutlined } from '@ant-design/icons';
+import { CameraOutlined, RedoOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
 import { useLabel } from '@/i18n/labels';
 import { compressFile, compressToJpeg } from '@/lib/imageCompress';
 
@@ -25,19 +26,43 @@ export interface PhotoCaptureProps {
   error?: string;
 }
 
-/** Camera capture with retake and a file fallback. */
+/** Which camera to use: `user` = front (selfie), `environment` = back. */
+type Facing = 'user' | 'environment';
+
+const FACING_KEY = 'eg.camera.facing';
+
+/**
+ * The camera to open first: the device's last choice, else the back camera on a phone (the guard
+ * points it at the visitor) and the front camera on a tablet/desktop (fixed at the gate, facing the
+ * visitor).
+ */
+function initialFacing(): Facing {
+  try {
+    const stored = localStorage.getItem(FACING_KEY);
+    if (stored === 'user' || stored === 'environment') return stored;
+  } catch {
+    // Storage blocked (private mode): fall through to the default.
+  }
+  return window.matchMedia?.('(max-width: 767px)').matches ? 'environment' : 'user';
+}
+
+/** Camera capture with front/back switch, retake and a file fallback. */
 export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState(false);
   const [ready, setReady] = useState(false);
   const [shot, setShot] = useState<{ blob: Blob; url: string } | null>(null);
+  const [facing, setFacing] = useState<Facing>(initialFacing);
+  // Only offer the switch when the device really has more than one camera (known after permission).
+  const [cameraCount, setCameraCount] = useState(0);
   const capture = useLabel('photo.capture');
   const retake = useLabel('photo.retake');
   const use = useLabel('photo.use');
   const noCamera = useLabel('photo.noCamera');
   const fromFile = useLabel('photo.fromFile');
   const hint = useLabel('photo.hint');
+  const switchCamera = useLabel('photo.switchCamera');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const stop = useCallback(() => {
@@ -48,10 +73,16 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
   const start = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } },
+        // `ideal`, not `exact`: a device with one camera still opens it instead of failing.
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } },
         audio: false,
       });
       streamRef.current = stream;
+      // Device labels/count are only reliable once permission is granted, i.e. now.
+      void navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => setCameraCount(devices.filter((d) => d.kind === 'videoinput').length))
+        .catch(() => undefined);
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
@@ -61,7 +92,19 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
     } catch {
       setCameraError(true);
     }
-  }, []);
+  }, [facing]);
+
+  const flip = () => {
+    const next: Facing = facing === 'user' ? 'environment' : 'user';
+    try {
+      localStorage.setItem(FACING_KEY, next);
+    } catch {
+      // Not remembered; the switch still works for this session.
+    }
+    stop();
+    setReady(false);
+    setFacing(next); // `start` changes, so the effect below reopens the camera.
+  };
 
   // Start the camera when the step opens and always release it when leaving (the camera light
   // must go off and the next screen must not hold the device).
@@ -118,7 +161,13 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
             playsInline
             muted
             aria-label={capture}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              // Mirror only the front camera, like a selfie; the back camera shows the scene as is.
+              transform: facing === 'user' ? 'scaleX(-1)' : undefined,
+            }}
           />
         )}
       </div>
@@ -163,6 +212,11 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
           >
             {capture}
           </Button>
+          {cameraCount > 1 && !cameraError && (
+            <Button size="large" icon={<SwapOutlined />} style={{ minHeight: 64 }} onClick={flip}>
+              {switchCamera}
+            </Button>
+          )}
           <Button
             size="large"
             icon={<UploadOutlined />}
@@ -175,7 +229,7 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
             ref={fileRef}
             type="file"
             accept="image/*"
-            capture="user"
+            capture={facing}
             hidden
             onChange={(e) => void onFile(e.target.files?.[0])}
           />
