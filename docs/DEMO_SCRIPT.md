@@ -87,7 +87,7 @@ Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 3. Approve in window B.
 
 ### Scene 6: Who is inside (Guard, 1 min)
-1. **Inside now**: everyone inside with host and time. **Imran Shaikh is in red: overstaying** (stayed longer than his visitor type allows).
+1. **Inside now**: everyone inside with host and time. **Arun Nair is in red: overstaying** (stayed longer than his visitor type allows).
 2. **Emergency list** → print view.
    - Say: *"In an evacuation, you know exactly who is in the building and who their host is."*
 

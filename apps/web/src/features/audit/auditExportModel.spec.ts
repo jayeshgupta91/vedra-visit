@@ -55,11 +55,11 @@ describe('buildExportRequest', () => {
   it('carries the range, format and the non-empty filters', () => {
     const r = buildExportRequest(
       { from: '2026-12-01', to: '2026-12-17', format: 'csv' },
-      { category: 'VISIT', q: 'Imran', action: '' },
+      { category: 'VISIT', q: 'Arun', action: '' },
     );
     expect(r).toEqual({
       ok: true,
-      data: { from: '2026-12-01', to: '2026-12-17', format: 'csv', category: 'VISIT', q: 'Imran' },
+      data: { from: '2026-12-01', to: '2026-12-17', format: 'csv', category: 'VISIT', q: 'Arun' },
     });
   });
 

@@ -239,7 +239,7 @@ function seed(): MockState {
     v(1, 'Sanjay Verma', '9820011122', 0, 1, 45, null, 'Project discussion'),
     v(2, 'Kavita Joshi', '9930022233', 3, 0, 25, null, 'Interview, 2nd round'),
     // Overstaying: a Vendor allowed 240 minutes who came 5 hours ago.
-    v(3, 'Imran Shaikh', '9890033344', 1, 3, 300, null, 'Stationery delivery'),
+    v(3, 'Arun Nair', '9890033344', 1, 3, 300, null, 'Stationery delivery'),
     v(4, 'Rahul Sharma', '9876543210', 1, 3, 200, 150, 'Invoice follow-up'),
     v(5, 'Deepa Iyer', '9845012345', 0, 2, 120, 60, 'Meeting'),
     v(6, 'Arjun Reddy', '9700123456', 2, 4, 90, 30, 'AC maintenance'),

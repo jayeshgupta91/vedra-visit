@@ -56,7 +56,7 @@ describe('AuditExportModal', () => {
   });
 
   it('uses the current filter range and shows the current filters', async () => {
-    renderModal({ from: '2026-12-01', to: '2026-12-10', category: 'VISIT', q: 'Imran' });
+    renderModal({ from: '2026-12-01', to: '2026-12-10', category: 'VISIT', q: 'Arun' });
     expect(await screen.findByLabelText('From date')).toHaveValue('2026-12-01');
     expect(screen.getByLabelText('To date')).toHaveValue('2026-12-10');
     expect(screen.getByText('Category: VISIT')).toBeInTheDocument();

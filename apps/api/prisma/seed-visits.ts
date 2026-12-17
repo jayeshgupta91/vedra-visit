@@ -225,7 +225,7 @@ const VISITOR_NAMES = [
   'Preeti Sinha',
   'Sandeep Kaur',
   'Arvind Naidu',
-  'Farah Khan',
+  'Neelam Arora',
   'Tarun Mishra',
   'Bhavna Shah',
   'Prakash Goud',
@@ -233,7 +233,7 @@ const VISITOR_NAMES = [
   'Mahesh Pawar',
   'Ishita Roy',
   'Venkatesh Murthy',
-  'Zoya Siddiqui',
+  'Tanvi Bhosale',
   'Abhishek Dubey',
   'Rekha Thakur',
   'Siddharth Bose',
@@ -274,7 +274,7 @@ const REPEAT_VISITOR = { mobile: '9876543210', fullName: 'Rahul Sharma', company
 const INSIDE_NOW = [
   { mobile: '9123456701', fullName: 'Sanjay Verma', type: 'GUEST', minutesAgo: 50 },
   { mobile: '9123456702', fullName: 'Kavita Joshi', type: 'CONTRACTOR', minutesAgo: 95 },
-  { mobile: '9123456703', fullName: 'Imran Shaikh', type: 'INTERVIEW', minutesAgo: 210 },
+  { mobile: '9123456703', fullName: 'Arun Nair', type: 'INTERVIEW', minutesAgo: 210 },
 ] as const;
 
 /** Past visits per day, index 0 = yesterday … 13 = 14 days ago (sums to 60). */

@@ -24,7 +24,7 @@ import WatchlistPage from '@/pages/admin/WatchlistPage';
 
 const SECURITY_ID = '00000000-0000-4000-8000-000000000102';
 const GUARD_ID = '00000000-0000-4000-8000-000000000103';
-const IMRAN = '00000000-0000-4000-8000-000000000703';
+const ARUN = '00000000-0000-4000-8000-000000000703';
 const SANJAY = '00000000-0000-4000-8000-000000000701';
 
 function userOf(roleCode: RoleCode, id: string, name: string): AuthUser {
@@ -214,7 +214,7 @@ describe('Edit visit', () => {
   beforeEach(() => tokenStore.set(`mock.${SECURITY_ID}.${Date.now()}`));
 
   it('extends an overstayer by one hour so the visit is back to normal', async () => {
-    renderWith(<VisitDetailDrawer visitId={IMRAN} onClose={() => undefined} />, security());
+    renderWith(<VisitDetailDrawer visitId={ARUN} onClose={() => undefined} />, security());
     expect(await screen.findByText('Overstaying')).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', { name: /Edit visit/ }));
     await userEvent.click(await screen.findByRole('button', { name: /\+1 h/ }));
@@ -225,7 +225,7 @@ describe('Edit visit', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('The visit was updated.')).toBeInTheDocument();
     const after = await apiRequest<{ overstay: boolean; expectedOutAt: string }>(
-      `/visits/${IMRAN}`,
+      `/visits/${ARUN}`,
     );
     expect(after.overstay).toBe(false);
     expect(new Date(after.expectedOutAt).getTime()).toBeGreaterThan(Date.now());
@@ -235,10 +235,10 @@ describe('Edit visit', () => {
   it('is not offered to a guard (no visit.edit)', async () => {
     tokenStore.set(`mock.${GUARD_ID}.${Date.now()}`);
     renderWith(
-      <VisitDetailDrawer visitId={IMRAN} onClose={() => undefined} />,
+      <VisitDetailDrawer visitId={ARUN} onClose={() => undefined} />,
       userOf('GUARD', GUARD_ID, 'Gopal Guard'),
     );
-    expect(await screen.findByText('Imran Shaikh')).toBeInTheDocument();
+    expect(await screen.findByText('Arun Nair')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit visit/ })).toBeNull();
   });
 

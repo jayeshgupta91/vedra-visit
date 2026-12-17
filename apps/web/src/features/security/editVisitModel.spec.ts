@@ -30,7 +30,7 @@ function visit(over: Partial<VisitDetail> = {}): VisitDetail {
     status: 'CHECKED_IN',
     badgeNo: 'B-103',
     qrToken: 'abc',
-    visitor: { id: id(2), fullName: 'Imran Shaikh', mobileMasked: '98xxxxxx44', photoFileId: null },
+    visitor: { id: id(2), fullName: 'Arun Nair', mobileMasked: '98xxxxxx44', photoFileId: null },
     visitorType: { id: id(3), code: 'VENDOR', name: 'Vendor', color: '#fa8c16' },
     host: { id: id(4), name: 'Vikram Singh', department: 'Engineering' },
     purpose: 'Stationery delivery',
