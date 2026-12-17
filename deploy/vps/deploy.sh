@@ -60,7 +60,10 @@ trap 'rm -rf "$STAGE"; [ -n "${TUNNEL_PID:-}" ] && kill "$TUNNEL_PID" 2>/dev/nul
 mkdir -p "$STAGE/packages/shared" "$STAGE/apps/api" "$STAGE/apps/web" "$STAGE/deploy"
 cp package.json package-lock.json .npmrc "$STAGE/"
 cp -r packages/shared/package.json packages/shared/dist "$STAGE/packages/shared/"
-cp -r apps/api/package.json apps/api/dist "$STAGE/apps/api/"
+cp -r apps/api/package.json apps/api/dist apps/api/prisma.config.ts "$STAGE/apps/api/"
+# apps/api's postinstall runs `prisma generate` during `npm ci` on the server: it needs the schema
+# (no database). The API itself runs the client already compiled into dist/generated.
+mkdir -p "$STAGE/apps/api/prisma" && cp apps/api/prisma/schema.prisma "$STAGE/apps/api/prisma/"
 cp apps/web/package.json "$STAGE/apps/web/"          # needed so the lockfile's workspaces resolve
 cp -r apps/web/dist "$STAGE/web"                     # static PWA served by Nginx
 cp -r deploy/vps "$STAGE/deploy/"
@@ -99,7 +102,18 @@ done
 
 if [ "$SEED" = 1 ]; then
   echo "==> Demo data (SEED=1)"
-  ( cd apps/api && MIGRATION_DATABASE_URL="$TUNNEL_URL" npx prisma db seed )
+  # The seed runs here but must match the server: hash seeded ID numbers with the SERVER's
+  # ID_HASH_KEY (else watchlist/ID matching differs from the live API), and write the generated
+  # avatar photos to a temp folder that is then copied into the server's upload folder
+  # (files rows store paths relative to UPLOAD_DIR).
+  SERVER_ID_HASH_KEY=$(ssh "$HOST" "grep '^ID_HASH_KEY=' $BASE/shared/api.env | cut -d= -f2-")
+  [ -n "$SERVER_ID_HASH_KEY" ] || { echo "!!> ID_HASH_KEY missing in the server's api.env"; exit 1; }
+  SEED_UPLOADS=$(mktemp -d)
+  ( cd apps/api && MIGRATION_DATABASE_URL="$TUNNEL_URL" ID_HASH_KEY="$SERVER_ID_HASH_KEY" \
+      UPLOAD_DIR="$SEED_UPLOADS" npx prisma db seed )
+  tar -C "$SEED_UPLOADS" -czf - . \
+    | ssh "$HOST" "runuser -u entrygate -- tar --no-same-owner -xzf - -C /var/lib/entrygate/uploads"
+  rm -rf "$SEED_UPLOADS"; unset SERVER_ID_HASH_KEY
   MIGRATION_DATABASE_URL="$TUNNEL_URL" DEMO_PASSWORD="$DEMO_PASSWORD" DEMO_PIN="${DEMO_PIN:-}" \
     node deploy/vps/set-demo-passwords.mjs
 fi

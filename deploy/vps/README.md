@@ -41,7 +41,7 @@ Restarting Postgres or Nginx affects both products. Entry Gate is capped at ~300
    HTTPS is **required**: the camera (visitor photo, QR scan), PWA install and push only work on HTTPS.
 2. **Server setup** (laptop, Git Bash, repo root):
    ```bash
-   tar -c deploy/vps | ssh cozy-staging "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar -x -C /root/entrygate-setup"
+   tar -c deploy/vps | ssh cozy-staging "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar --no-same-owner -x -C /root/entrygate-setup"
    ssh cozy-staging "DOMAIN=visit.vedratech.com bash /root/entrygate-setup/deploy/vps/setup-server.sh"
    ```
 3. **First deploy, with demo data and private demo credentials:**
