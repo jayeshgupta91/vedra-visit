@@ -96,7 +96,10 @@ for _ in $(seq 1 20); do
 done
 # Real environment variables win over the root .env (process.loadEnvFile never overwrites), so this
 # targets the SERVER database, never the local one.
-( cd apps/api && MIGRATION_DATABASE_URL="$TUNNEL_URL" npx prisma migrate deploy ) || {
+# Retried: right after the tunnel opens, the first Postgres connection can fail (P1001) even though
+# the local port already accepts; a second try a few seconds later succeeds. Migrations are idempotent.
+migrate() { ( cd apps/api && MIGRATION_DATABASE_URL="$TUNNEL_URL" npx prisma migrate deploy ); }
+migrate || { echo "    retrying in 5 s"; sleep 5; migrate; } || {
   echo "!!> Migration failed: release not switched. The pre-deploy backup is in /var/backups/entrygate"
   ssh "$HOST" "rm -rf $REL"; exit 1; }
 
