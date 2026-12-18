@@ -2,7 +2,8 @@
  * @file pages/guard/CheckOutPage.tsx
  * @module web/pages/guard
  *
- * Check-out (DEMO_PLAN scene 7): scan the QR on the badge with the tablet camera (html5-qrcode,
+ * Check-out (DEMO_PLAN scene 7). Both options are shown first; the camera only starts when the
+ * guard taps "Scan badge with camera". Scan the QR on the badge with the tablet camera (html5-qrcode,
  * imported lazily so the library only downloads here) or with a USB/Bluetooth scanner (it types
  * the token into the focused box and presses Enter), or find the visitor by name / mobile / badge
  * number and tap "Check out". Success plays a tone, vibrates and shows the visitor card.
@@ -20,7 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Empty, Flex, Input, Typography, theme } from 'antd';
-import { CheckCircleFilled, ScanOutlined, SearchOutlined } from '@ant-design/icons';
+import { CameraOutlined, CheckCircleFilled, ScanOutlined, SearchOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { PageHeader } from '@/components/PageHeader';
@@ -62,6 +63,9 @@ export default function CheckOutPage() {
   // Set when the last check-out was saved on this device instead of being sent.
   const [queuedText, setQueuedText] = useState<string | null>(null);
   const [cameraFailed, setCameraFailed] = useState(false);
+  // The camera starts only when the guard taps "Scan badge with camera": opening check-out shows
+  // both options (scan or find the visitor) and never switches the camera on by itself.
+  const [cameraOn, setCameraOn] = useState(false);
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [typed, setTyped] = useState('');
@@ -130,8 +134,10 @@ export default function CheckOutPage() {
     [checkout, t],
   );
 
-  // Camera scanner. Started once; stopped when leaving the page so the camera light goes off.
+  // Camera scanner. Started when the guard turns it on; stopped when turned off or when leaving
+  // the page, so the camera light goes off.
   useEffect(() => {
+    if (!cameraOn) return;
     let scanner: import('html5-qrcode').Html5Qrcode | null = null;
     let cancelled = false;
     void (async () => {
@@ -168,7 +174,7 @@ export default function CheckOutPage() {
     // `run` is stable enough for the scanner callback (it reads refs); restarting the camera on
     // every render would flicker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [cameraOn]);
 
   // Clear the result card after a few seconds so the guard sees the scanner ready again; while an
   // undo window is open it stays, so the Undo button does not vanish under the guard's finger.
@@ -208,16 +214,37 @@ export default function CheckOutPage() {
           styles={{ body: { padding: 16 } }}
         >
           <Flex vertical gap={12}>
-            <div
-              id={READER_ID}
-              style={{
-                width: '100%',
-                minHeight: 260,
-                background: '#000',
-                borderRadius: 16,
-                overflow: 'hidden',
-              }}
-            />
+            {cameraOn ? (
+              <>
+                <div
+                  id={READER_ID}
+                  style={{
+                    width: '100%',
+                    minHeight: 260,
+                    background: '#000',
+                    borderRadius: 16,
+                    overflow: 'hidden',
+                  }}
+                />
+                <Button size="large" block onClick={() => setCameraOn(false)}>
+                  {t('checkout.stopCamera')}
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="primary"
+                size="large"
+                block
+                icon={<CameraOutlined />}
+                style={{ minHeight: 64 }}
+                onClick={() => {
+                  setCameraFailed(false);
+                  setCameraOn(true);
+                }}
+              >
+                {t('checkout.startCamera')}
+              </Button>
+            )}
             {cameraFailed && <Alert type="warning" showIcon title={t('checkout.noCamera')} />}
             <Input
               size="large"

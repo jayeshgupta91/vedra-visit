@@ -199,6 +199,8 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'checkout.title': 'चेक-आउट',
   'checkout.scan': 'बैज का QR कोड स्कैन करें',
   'checkout.scanner': 'या स्कैनर से कोड स्कैन करें, या यहाँ पेस्ट करें',
+  'checkout.startCamera': 'कैमरे से बैज स्कैन करें',
+  'checkout.stopCamera': 'कैमरा बंद करें',
   'checkout.noCamera': 'कैमरा उपलब्ध नहीं है। नीचे खोज या स्कैनर इस्तेमाल करें।',
   'checkout.manual': 'विज़िटर को खोजें',
   'checkout.search': 'नाम, मोबाइल या बैज नंबर',

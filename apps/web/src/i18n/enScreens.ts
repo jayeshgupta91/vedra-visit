@@ -202,6 +202,8 @@ export const enScreens = {
   'checkout.title': 'Check-out',
   'checkout.scan': 'Scan the badge QR code',
   'checkout.scanner': 'Or use a scanner: scan or paste the code here',
+  'checkout.startCamera': 'Scan badge with camera',
+  'checkout.stopCamera': 'Stop camera',
   'checkout.noCamera': 'The camera is not available. Use the search below or a scanner.',
   'checkout.manual': 'Find the visitor',
   'checkout.search': 'Name, mobile or badge number',
