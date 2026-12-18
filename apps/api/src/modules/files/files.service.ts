@@ -23,7 +23,7 @@ import { RequestContext } from '../../common/context/request-context.js';
 import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
-import { AuditService } from '../audit/audit.service.js';
+import { ACCESS_DEDUPE_MS, AuditService } from '../audit/audit.service.js';
 import { NotAnImageError, normalisePhoto } from './image.js';
 
 /** File kinds accepted by `POST /files` in the demo track. */
@@ -151,12 +151,17 @@ export class FilesService {
     // Paths are server-built, but refuse anything escaping the upload root all the same.
     const absolute = path.resolve(this.root, file.path);
     if (!absolute.startsWith(this.root + path.sep)) throw fileNotFound();
-    this.audit.recordAccess({
-      action: 'DATA_ACCESS.PHOTO_VIEWED',
-      entity: 'File',
-      entityId: id,
-      entityLabel: `File ${file.kind}`,
-    });
+    // Once per person and photo per 10 minutes: lists (Inside now, Today's log, approvals)
+    // reload the same thumbnails on every refresh, which wrote hundreds of identical rows.
+    this.audit.recordAccess(
+      {
+        action: 'DATA_ACCESS.PHOTO_VIEWED',
+        entity: 'File',
+        entityId: id,
+        entityLabel: `File ${file.kind}`,
+      },
+      { dedupeMs: ACCESS_DEDUPE_MS },
+    );
     return { stream: createReadStream(absolute), mime: file.mime, size: file.sizeBytes };
   }
 }

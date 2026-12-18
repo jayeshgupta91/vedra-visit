@@ -74,6 +74,12 @@ function storedText(value: string | null | undefined): string | null {
   return value === null || value === undefined ? null : toStoredText(value);
 }
 
+/**
+ * How long repeat views of the same thing by the same person count as one access record
+ * (`recordAccess` `dedupeMs`): visit detail, photos and audit-trail views use it.
+ */
+export const ACCESS_DEDUPE_MS = 10 * 60_000;
+
 /** Writes and verifies the tamper-evident audit trail. */
 @Injectable()
 export class AuditService implements OnModuleInit, OnModuleDestroy {
@@ -182,11 +188,13 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
    *
    * @param event - What was viewed.
    * @param options - `dedupeMs`: skip the record when the same person already viewed the same
-   *                  entity (same action) within this many ms. For screens that re-fetch while
-   *                  open (the guard's visit status page polls every few seconds): the trail
-   *                  keeps "who looked at what, when" without one identical row per poll.
+   *                  thing (same action) within this many ms. For screens that re-fetch while
+   *                  open (the guard's visit status page polls every few seconds, lists reload
+   *                  photos): the trail keeps "who looked at what, when" without one identical
+   *                  row per reload. "The same thing" is `dedupeKey` when given (e.g. the audit
+   *                  log's filters), else the entity id; with neither, nothing is skipped.
    */
-  recordAccess(event: AuditEvent, options: { dedupeMs?: number } = {}): void {
+  recordAccess(event: AuditEvent, options: { dedupeMs?: number; dedupeKey?: string } = {}): void {
     const accessedAt = new Date().toISOString();
     let draft: Draft;
     try {
@@ -195,8 +203,9 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`Access audit event dropped: ${(err as Error).message}`);
       return;
     }
-    if (options.dedupeMs && draft.entityId) {
-      const key = `${draft.tenantId}|${draft.actorUserId ?? draft.actorType}|${draft.action}|${draft.entityId}`;
+    const what = options.dedupeKey ?? draft.entityId;
+    if (options.dedupeMs && what) {
+      const key = `${draft.tenantId}|${draft.actorUserId ?? draft.actorType}|${draft.action}|${what}`;
       const now = Date.now();
       const last = this.lastAccess.get(key);
       if (last !== undefined && now - last < options.dedupeMs) return;

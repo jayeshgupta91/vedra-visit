@@ -419,3 +419,10 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
 - **Decision:** `pwa/idleUpdate.ts` now applies a waiting update on every route when no form is in progress and either the app is in the background (`visibilitychange` to hidden) or there was no input for `pwa.guardAutoUpdateIdleMinutes` (default 2; 0 = off, manual Reload only). The key name is kept to avoid a config migration; its label and description now say "the app".
 - **Alternatives:** `skipWaiting` + reload as soon as a new worker installs (rejected: could reload mid check-in and lose input).
 - **Consequences / limits:** an open screen with an unsaved form keeps the old version until the form is saved or discarded; new versions are detected on app open and every 30 minutes.
+
+### ADR-043 · 2026-12-19 · Sensitive-read audit records are de-duplicated (10 minutes)
+
+- **Context:** the local trail had 767 `PHOTO_VIEWED` rows for 5 photos and 126 `VISIT_VIEWED` for 2 visits: lists reload thumbnails and the guard's status page polls `GET /visits/:id` every few seconds, each writing an identical row.
+- **Decision:** `AuditService.recordAccess(event, { dedupeMs, dedupeKey })` skips a record when the same actor already had the same action on the same thing (entity id, or `dedupeKey`) within the window. `ACCESS_DEDUPE_MS` = 10 min, used by visit detail, photo view, entity timeline (key entity:id) and the audit-log list (key = its filters). Real actions (logins, changes, denials, notifications) are untouched.
+- **Alternatives:** stop auditing reads (rejected: sensitive reads must be audited); cache photos in the browser (rejected: `no-store` keeps photos off shared tablets).
+- **Consequences / limits:** the window lives in memory per API process; a restart may write one extra record. Viewing the same visit or photo again after 10 minutes is recorded again.

@@ -40,7 +40,7 @@ import {
   rangeDays,
   toAuditExportRecord,
 } from './audit-export.js';
-import { AuditService } from './audit.service.js';
+import { ACCESS_DEDUPE_MS, AuditService } from './audit.service.js';
 
 /** Max records of one entity timeline. */
 const TIMELINE_LIMIT = 500;
@@ -101,19 +101,25 @@ export class AuditLogService {
       take: f.limit,
     });
     if (cursor === null) {
-      this.audit.recordAccess({
-        action: 'DATA_ACCESS.AUDIT_TRAIL_VIEWED',
-        entity: 'AuditLog',
-        entityLabel: 'Audit log',
-        meta: {
-          from: f.from ?? null,
-          to: f.to ?? null,
-          category: f.category ?? null,
-          action: f.action ?? null,
-          actorId: f.actorId ?? null,
-          hasQuery: !!q,
+      const meta = {
+        from: f.from ?? null,
+        to: f.to ?? null,
+        category: f.category ?? null,
+        action: f.action ?? null,
+        actorId: f.actorId ?? null,
+        hasQuery: !!q,
+      };
+      // Same filters again within 10 minutes (a refresh, coming back to the page) is one record;
+      // a different filter is a different look at the trail and is recorded.
+      this.audit.recordAccess(
+        {
+          action: 'DATA_ACCESS.AUDIT_TRAIL_VIEWED',
+          entity: 'AuditLog',
+          entityLabel: 'Audit log',
+          meta,
         },
-      });
+        { dedupeMs: ACCESS_DEDUPE_MS, dedupeKey: `list:${JSON.stringify(meta)}` },
+      );
     }
     const items = await this.toItems(rows);
     const last = rows.at(-1);
@@ -134,13 +140,17 @@ export class AuditLogService {
       orderBy: { seq: 'asc' },
       take: TIMELINE_LIMIT,
     });
-    this.audit.recordAccess({
-      action: 'DATA_ACCESS.AUDIT_TRAIL_VIEWED',
-      entity,
-      entityId: id,
-      entityLabel: rows.at(-1)?.entityLabel ?? `${entity} timeline`,
-      meta: { timeline: true, rowCount: rows.length },
-    });
+    // Once per person and entity per 10 minutes (re-opening the same history).
+    this.audit.recordAccess(
+      {
+        action: 'DATA_ACCESS.AUDIT_TRAIL_VIEWED',
+        entity,
+        entityId: id,
+        entityLabel: rows.at(-1)?.entityLabel ?? `${entity} timeline`,
+        meta: { timeline: true, rowCount: rows.length },
+      },
+      { dedupeMs: ACCESS_DEDUPE_MS, dedupeKey: `${entity}:${id}` },
+    );
     return { items: await this.toItems(rows), nextCursor: null };
   }
 

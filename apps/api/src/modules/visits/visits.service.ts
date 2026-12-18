@@ -72,7 +72,7 @@ import type { TenantScopedClient } from '../../common/prisma/tenant-scope.js';
 import { hashIdNumber, maskIdNumber, maskMobile, newQrToken } from '../../common/privacy/pii.js';
 import { DEFAULT_TIMEZONE, addDays, localDate, startOfLocalDay } from '../../common/time/zoned.js';
 import { toValidationIssues } from '../../common/validation/zod-validation.pipe.js';
-import { AuditService } from '../audit/audit.service.js';
+import { ACCESS_DEDUPE_MS, AuditService } from '../audit/audit.service.js';
 import type { AuditEvent } from '../audit/audit.types.js';
 import { CheckinFlowsService } from '../config-studio/checkin-flows.service.js';
 import { ConfigService } from '../config/config.service.js';
@@ -121,8 +121,6 @@ const SEARCH_LIMIT = 200;
 /** Max rows of the inside/pending lists (a large site's evacuation list still fits). */
 const LIST_LIMIT = 1000;
 
-/** A user re-opening (or a screen polling) the same visit within this time is audited once. */
-const VISIT_VIEW_DEDUPE_MS = 10 * 60_000;
 /**
  * Statuses of invited people who never reached the gate (ADR-038). The gate log, search and the
  * host's "my visitors" leave them out unless a status filter asks for them; their own lists are
@@ -1814,7 +1812,7 @@ export class VisitsService implements OnModuleInit {
         entityId: detail.id,
         entityLabel: visitAuditLabel(detail.badgeNo),
       },
-      { dedupeMs: VISIT_VIEW_DEDUPE_MS },
+      { dedupeMs: ACCESS_DEDUPE_MS },
     );
     return detail;
   }
