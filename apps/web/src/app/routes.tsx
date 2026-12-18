@@ -20,6 +20,7 @@ import { ADMIN_AREA_PERMISSIONS, GUARD_AREA_PERMISSIONS } from '@/auth/roles';
 import { LazyErrorPage, LazyNotFoundPage } from '@/components/LazyStatusPages';
 import { PageSkeleton } from '@/components/PageSkeleton';
 import { HomeRedirect } from './HomeRedirect';
+import { NotificationLinkRedirect } from './NotificationLinkRedirect';
 import { RootLayout } from './RootLayout';
 
 type Loader = () => Promise<{ default: ComponentType }>;
@@ -92,6 +93,9 @@ export const routes: RouteObject[] = [
     hydrateFallbackElement: <PageSkeleton />,
     children: [
       { index: true, element: <HomeRedirect /> },
+      // Links in notifications are area-neutral; these send them to the reader's screen.
+      { path: 'visits/:visitId', element: <NotificationLinkRedirect /> },
+      { path: 'notifications', element: <NotificationLinkRedirect /> },
       // Login is its own chunk: a guard with a restored session never downloads it.
       { path: 'login', ...layout(() => import('@/pages/LoginPage')) },
       {
