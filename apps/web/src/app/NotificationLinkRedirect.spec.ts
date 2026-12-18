@@ -33,6 +33,19 @@ describe('notificationTarget', () => {
       notificationTarget(user('HOST', ['approval.decide', 'invite.create'], 'e1'), VISIT),
     ).toBe('/host');
   });
+  it('opens "My visitors" for a director (admin who receives visitors), not the guard result', () => {
+    const director = user(
+      'ADMIN',
+      ['user.manage', 'approval.decide', 'invite.create', 'visit.checkin', 'visit.view'],
+      'e9',
+    );
+    expect(notificationTarget(director, VISIT)).toBe('/host');
+  });
+  it("opens Today's log for an admin who does not receive visitors", () => {
+    expect(
+      notificationTarget(user('ADMIN', ['user.manage', 'visit.checkin', 'visit.view']), VISIT),
+    ).toBe('/guard/log');
+  });
   it("opens Today's log for someone who can only view visits", () => {
     expect(notificationTarget(user('AUDITOR', ['visit.view']), VISIT)).toBe('/guard/log');
   });
