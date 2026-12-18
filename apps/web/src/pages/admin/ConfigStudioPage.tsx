@@ -20,9 +20,10 @@
  * the guard route's first download. Governing permission: config.manage (route).
  */
 import { lazy, Suspense } from 'react';
-import { Skeleton, Tabs, Typography } from 'antd';
+import { Skeleton, Tabs } from 'antd';
 import { useSearchParams } from 'react-router';
 import { VisitorIdentifierSettings } from '@/features/admin/VisitorIdentifierSettings';
+import { PageHeader } from '@/components/PageHeader';
 import { useLabels } from '@/i18n/labels';
 
 const SettingsTab = lazy(() => import('@/features/studio/SettingsTab'));
@@ -67,11 +68,8 @@ export default function ConfigStudioPage() {
     : 'types';
 
   return (
-    <div style={{ maxWidth: 1300 }}>
-      <Typography.Title level={2} style={{ marginTop: 0 }}>
-        {t('admin.config.title')}
-      </Typography.Title>
-      <Typography.Paragraph type="secondary">{t('config.intro')}</Typography.Paragraph>
+    <div>
+      <PageHeader title={t('admin.config.title')} description={t('config.intro')} />
       <Tabs
         size="large"
         activeKey={active}

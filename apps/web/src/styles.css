@@ -228,6 +228,22 @@ body {
     flex: 1 1 auto;
   }
 
+  /* 44 px touch targets for every button, including the small ones in tables / cards and the
+   * drawer and dialog close icons (Ant Design draws those at 22-26 px). */
+  .ant-btn {
+    min-height: 44px;
+  }
+
+  .ant-drawer .ant-drawer-close,
+  .ant-modal .ant-modal-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .ant-btn-icon-only {
+    min-width: 44px;
+  }
+
   /* Tappable list cards: a visible pressed state, no text selection on tap. */
   .eg-list-card[role='button'] {
     cursor: pointer;
@@ -243,6 +259,23 @@ body {
 @media print {
   body {
     overflow: visible;
+  }
+}
+
+/* Drawer form footer (components/PageHeader StickyActions): pinned to the bottom of the drawer
+   body, stretched over the body padding (24 px; 16 px inline on a phone, see below). */
+.eg-sticky-actions {
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  margin: 16px -24px -24px;
+  padding: 12px 24px;
+}
+
+@media (max-width: 767.98px) {
+  .eg-sticky-actions {
+    margin-inline: -16px;
+    padding-inline: 16px;
   }
 }
 

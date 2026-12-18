@@ -10,7 +10,8 @@
  *     (never colour only);
  *   - `ToggleActiveButton`: Deactivate / Reactivate behind a Popconfirm, optionally disabled with
  *     an explanatory tooltip (your own row);
- *   - `ActionButton`: a small button that can carry a tooltip even when disabled.
+ *   - `ActionButton`: a small button that can carry a tooltip even when disabled. Both buttons
+ *     take `link` to render as quiet text links (table rows) instead of outlined buttons (cards).
  */
 import type { ReactNode } from 'react';
 import { Button, Popconfirm, Tag, Tooltip } from 'antd';
@@ -74,6 +75,8 @@ export interface ActionButtonProps {
   danger?: boolean;
   loading?: boolean;
   icon?: ReactNode;
+  /** Text-link look for table rows (cards keep outlined buttons, easier to tap). */
+  link?: boolean;
 }
 
 /** A small row action. A disabled one shows `disabledReason` as a tooltip. */
@@ -84,11 +87,13 @@ export function ActionButton({
   danger,
   loading,
   icon,
+  link,
 }: ActionButtonProps) {
   const mobile = useIsMobile();
   const button = (
     <Button
       size={mobile ? 'middle' : 'small'}
+      type={link ? 'link' : 'default'}
       danger={danger}
       loading={loading}
       icon={icon}
@@ -117,6 +122,8 @@ export interface ToggleActiveButtonProps {
   /** Why the action is not allowed (own row); the button is then disabled with this tooltip. */
   disabledReason?: string;
   loading?: boolean;
+  /** Text-link look for table rows. */
+  link?: boolean;
 }
 
 /** Deactivate (confirm first) or Reactivate (confirm, lighter wording) a person. */
@@ -125,12 +132,13 @@ export function ToggleActiveButton({
   onConfirm,
   disabledReason,
   loading,
+  link,
 }: ToggleActiveButtonProps) {
   const t = useLabels();
   const mobile = useIsMobile();
   const label = t(isActive ? 'users.deactivate' : 'users.reactivate');
   if (disabledReason !== undefined) {
-    return <ActionButton label={label} danger disabledReason={disabledReason} />;
+    return <ActionButton label={label} danger link={link} disabledReason={disabledReason} />;
   }
   return (
     <Popconfirm
@@ -141,7 +149,12 @@ export function ToggleActiveButton({
       cancelText={t('common.cancel')}
       onConfirm={onConfirm}
     >
-      <Button size={mobile ? 'middle' : 'small'} danger={isActive} loading={loading}>
+      <Button
+        size={mobile ? 'middle' : 'small'}
+        type={link ? 'link' : 'default'}
+        danger={isActive}
+        loading={loading}
+      >
         {label}
       </Button>
     </Popconfirm>

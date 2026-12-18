@@ -189,6 +189,8 @@ export const enInvites = {
 
   // Admin page
   'inv.admin.title': 'Invites',
+  'inv.admin.intro':
+    "Expected visitors of every host. Open an invite to change it, or invite someone on a host's behalf.",
   'inv.admin.new': 'New invite',
   'inv.admin.from': 'From date',
   'inv.admin.to': 'To date',

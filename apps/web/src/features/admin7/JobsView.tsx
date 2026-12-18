@@ -35,6 +35,7 @@ import {
 import { useJobs, useRunJob } from '@/api/admin7';
 import { errorLabelKey } from '@/api/errors';
 import { ResponsiveList } from '@/components/ResponsiveList';
+import { PageHeader } from '@/components/PageHeader';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { formatDateTime } from '@/lib/format';
@@ -86,12 +87,9 @@ export function JobsView() {
   );
 
   return (
-    <div style={{ maxWidth: 1300 }}>
+    <div>
       {holder}
-      <Typography.Title level={2} style={{ marginTop: 0 }}>
-        {t('a7.jobs.title')}
-      </Typography.Title>
-      <Typography.Paragraph type="secondary">{t('a7.jobs.intro')}</Typography.Paragraph>
+      <PageHeader title={t('a7.jobs.title')} description={t('a7.jobs.intro')} />
 
       {scheduler && (
         <Alert

@@ -10,7 +10,7 @@
  * back; the page performs the mutations. Governing permission: org.manage (the page).
  */
 import type { ReactNode } from 'react';
-import { Button, Card, Divider, Flex, Popconfirm, Tag, Typography } from 'antd';
+import { Button, Card, Divider, Flex, Popconfirm, Tag, Typography, theme } from 'antd';
 import {
   ClockCircleOutlined,
   EnvironmentOutlined,
@@ -65,12 +65,7 @@ function ConfirmToggle({
       cancelText={t('common.cancel')}
       onConfirm={onConfirm}
     >
-      <Button
-        danger={isActive}
-        loading={loading}
-        style={{ minHeight: 40 }}
-        aria-label={`${label} ${name}`}
-      >
+      <Button danger={isActive} loading={loading} aria-label={`${label} ${name}`}>
         {label}
       </Button>
     </Popconfirm>
@@ -102,6 +97,7 @@ export function SiteCard({
   busyId,
 }: SiteCardProps) {
   const t = useLabels();
+  const { token } = theme.useToken();
   const toggleLabel = t(site.isActive ? 'users.deactivate' : 'users.reactivate');
   const gateKey = (isActive: boolean, base: string): LabelKey =>
     `${base}.${isActive ? 'deactivate' : 'reactivate'}` as LabelKey;
@@ -115,7 +111,7 @@ export function SiteCard({
     >
       <Flex justify="space-between" align="start" gap={8}>
         <Flex vertical gap={4} style={{ minWidth: 0 }}>
-          <Typography.Title level={4} style={{ margin: 0, overflowWrap: 'anywhere' }}>
+          <Typography.Title level={4} style={{ margin: 0, fontSize: 18, overflowWrap: 'anywhere' }}>
             {site.name}
           </Typography.Title>
           <div>
@@ -161,8 +157,8 @@ export function SiteCard({
               gap={8}
               style={{
                 padding: '8px 10px',
-                border: '1px solid rgba(128,128,128,0.25)',
-                borderRadius: 8,
+                border: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
+                borderRadius: token.borderRadius,
               }}
             >
               <Flex justify="space-between" align="center" gap={8}>
@@ -174,7 +170,6 @@ export function SiteCard({
               </Flex>
               <Flex gap={8} wrap>
                 <Button
-                  style={{ minHeight: 40 }}
                   aria-label={`${t('users.edit')} ${gate.name}`}
                   onClick={() => onEditGate(site, gate)}
                 >
@@ -196,15 +191,10 @@ export function SiteCard({
       )}
 
       <Flex gap={8} wrap>
-        <Button
-          icon={<PlusOutlined aria-hidden />}
-          style={{ minHeight: 40 }}
-          onClick={() => onAddGate(site)}
-        >
+        <Button icon={<PlusOutlined aria-hidden />} onClick={() => onAddGate(site)}>
           {t('sites.gate.add')}
         </Button>
         <Button
-          style={{ minHeight: 40 }}
           aria-label={`${t('sites.site.editShort')} ${site.name}`}
           onClick={() => onEdit(site)}
         >

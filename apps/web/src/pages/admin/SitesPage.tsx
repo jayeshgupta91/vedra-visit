@@ -12,11 +12,12 @@
  * Governing permission: org.manage (route in app/routes.tsx); data: `GET /admin/sites/tree`.
  */
 import { useState } from 'react';
-import { Button, Flex, Skeleton, Typography, message } from 'antd';
+import { Button, Skeleton, message } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { GateAdmin, SiteAdmin } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { EmptyState } from '@/components/EmptyState';
+import { PageHeader } from '@/components/PageHeader';
 import { ErrorState } from '@/components/ErrorState';
 import { useSetGateActive, useSetSiteActive, useSiteTree } from '@/api/orgAdmin';
 import { GateDrawer, SiteDrawer } from '@/features/admin/org/SiteDrawers';
@@ -83,33 +84,31 @@ export default function SitesPage() {
     (setGateActive.isPending ? setGateActive.variables?.id : undefined);
 
   return (
-    <div style={{ maxWidth: 1400 }}>
+    <div>
       {holder}
-      <Flex justify="space-between" align="start" gap={12} wrap>
-        <div style={{ minWidth: 0, flex: '1 1 280px' }}>
-          <Typography.Title level={2} style={{ marginTop: 0 }}>
-            {t('admin.sites.title')}
-          </Typography.Title>
-          <Typography.Paragraph type="secondary">{t('sites.intro')}</Typography.Paragraph>
-        </div>
-        <Flex gap={8}>
-          <Button
-            size="large"
-            icon={<ReloadOutlined aria-hidden />}
-            aria-label={t('common.retry')}
-            loading={tree.isFetching && !tree.isLoading}
-            onClick={() => void tree.refetch()}
-          />
-          <Button
-            type="primary"
-            size="large"
-            icon={<PlusOutlined aria-hidden />}
-            onClick={() => setSiteDrawer({})}
-          >
-            {t('sites.site.add')}
-          </Button>
-        </Flex>
-      </Flex>
+      <PageHeader
+        title={t('admin.sites.title')}
+        description={t('sites.intro')}
+        actions={
+          <>
+            <Button
+              size="large"
+              icon={<ReloadOutlined aria-hidden />}
+              aria-label={t('common.retry')}
+              loading={tree.isFetching && !tree.isLoading}
+              onClick={() => void tree.refetch()}
+            />
+            <Button
+              type="primary"
+              size="large"
+              icon={<PlusOutlined aria-hidden />}
+              onClick={() => setSiteDrawer({})}
+            >
+              {t('sites.site.add')}
+            </Button>
+          </>
+        }
+      />
 
       {tree.isError && !tree.data ? (
         <ErrorState

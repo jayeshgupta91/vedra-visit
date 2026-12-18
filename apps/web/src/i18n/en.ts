@@ -131,6 +131,8 @@ export const en = {
   'admin.palette.empty': 'Nothing matches that',
   'admin.palette.hint': 'Press Ctrl+K to open this at any time',
   'admin.palette.open': 'Quick search (Ctrl+K)',
+  'admin.search.placeholder': 'Search visits, people or screens',
+  'account.menu': 'Account menu',
   'admin.nav.menu': 'Menu',
 
   // Auditor

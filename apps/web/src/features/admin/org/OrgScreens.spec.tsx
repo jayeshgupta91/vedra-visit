@@ -71,7 +71,7 @@ describe('Sites & gates', () => {
     const card = await screen.findByRole('group', { name: /Head Office \(HQ\)/ });
     expect(within(card).getByText('Main Gate')).toBeInTheDocument();
     expect(within(card).getByText('Gate 2 (Goods)')).toBeInTheDocument();
-    expect(within(card).getByText(/Employees: 6/)).toBeInTheDocument();
+    expect(within(card).getByText(/Hosts \(receive visitors\): 6/)).toBeInTheDocument();
     expect(within(card).getByText(/Gates \(2 of 2 active\)/)).toBeInTheDocument();
     expect(within(card).getByText('Asia/Kolkata')).toBeInTheDocument();
   });

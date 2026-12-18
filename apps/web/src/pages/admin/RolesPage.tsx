@@ -22,6 +22,7 @@ import { useAuth } from '@/auth/authContext';
 import { RoleDrawer } from '@/features/admin/roles/RoleDrawer';
 import { deleteBlockedReason } from '@/features/admin/roles/roleModel';
 import { ActionButton, ResponsiveList } from '@/features/admin/users/listParts';
+import { PageHeader } from '@/components/PageHeader';
 import { useLabels } from '@/i18n/labels';
 
 /** Roles & permissions page. */
@@ -119,36 +120,35 @@ export default function RolesPage() {
   ];
 
   return (
-    <div style={{ maxWidth: 1400 }}>
+    <div>
       {holder}
-      <Flex justify="space-between" align="start" gap={12} wrap>
-        <div style={{ minWidth: 0, flex: '1 1 280px' }}>
-          <Typography.Title level={2} style={{ marginTop: 0 }}>
-            {t('admin.roles.title')}
-          </Typography.Title>
-          <Typography.Paragraph type="secondary">{t('roles.intro')}</Typography.Paragraph>
-        </div>
-        <Flex gap={8}>
-          <Button
-            size="large"
-            icon={<ReloadOutlined aria-hidden />}
-            aria-label={t('common.retry')}
-            loading={list.isFetching && !list.isLoading}
-            onClick={() => void list.refetch()}
-          />
-          <Button
-            type="primary"
-            size="large"
-            icon={<PlusOutlined aria-hidden />}
-            onClick={() => setDrawer({})}
-          >
-            {t('roles.add')}
-          </Button>
-        </Flex>
-      </Flex>
+      <PageHeader
+        title={t('admin.roles.title')}
+        description={t('roles.intro')}
+        actions={
+          <>
+            <Button
+              size="large"
+              icon={<ReloadOutlined aria-hidden />}
+              aria-label={t('common.retry')}
+              loading={list.isFetching && !list.isLoading}
+              onClick={() => void list.refetch()}
+            />
+            <Button
+              type="primary"
+              size="large"
+              icon={<PlusOutlined aria-hidden />}
+              onClick={() => setDrawer({})}
+            >
+              {t('roles.add')}
+            </Button>
+          </>
+        }
+      />
       <Alert type="info" showIcon title={t('roles.note.delay')} style={{ marginBottom: 16 }} />
 
       <ResponsiveList<RoleAdmin>
+        framed
         rows={list.data}
         columns={columns}
         loading={list.isLoading}

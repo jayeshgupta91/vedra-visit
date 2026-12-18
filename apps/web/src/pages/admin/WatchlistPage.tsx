@@ -20,6 +20,7 @@ import { ActionButton, ActiveTag, ResponsiveList } from '@/features/admin/users/
 import { WatchlistActionTag } from '@/features/security/WatchlistActionTag';
 import { WatchlistDrawer } from '@/features/security/WatchlistDrawer';
 import { WatchlistStatusModal } from '@/features/security/WatchlistStatusModal';
+import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { useLabels } from '@/i18n/labels';
 import { formatDate } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -99,19 +100,32 @@ export default function WatchlistPage() {
   const hasFilters = debounced !== '' || action !== 'all' || active !== 'true';
 
   return (
-    <div style={{ maxWidth: 1400 }}>
+    <div>
       {holder}
-      <Typography.Title level={2} style={{ marginTop: 0 }}>
-        {t('watchlist.title')}
-      </Typography.Title>
-      <Typography.Paragraph type="secondary">{t('watchlist.intro')}</Typography.Paragraph>
+      <PageHeader
+        title={t('watchlist.title')}
+        description={t('watchlist.intro')}
+        actions={
+          <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => setDrawer({})}>
+            {t('watchlist.add')}
+          </Button>
+        }
+      />
 
       <Flex vertical gap={16}>
-        <Flex gap={12} wrap align="center" justify="space-between" className="eg-toolbar">
-          <Flex gap={12} wrap align="center" className="eg-filters">
+        <FilterBar
+          actions={
+            <Button
+              icon={<ReloadOutlined />}
+              aria-label={t('common.retry')}
+              loading={list.isFetching && !list.isLoading}
+              onClick={() => void list.refetch()}
+            />
+          }
+        >
+          <>
             <Input.Search
               allowClear
-              size="large"
               style={{ flex: '1 1 240px', minWidth: 0, maxWidth: 360 }}
               placeholder={t('watchlist.search')}
               aria-label={t('watchlist.search')}
@@ -119,7 +133,6 @@ export default function WatchlistPage() {
               onChange={(e) => setSearch(e.target.value)}
             />
             <Select<ActionFilter>
-              size="large"
               style={{ width: 160 }}
               aria-label={t('watchlist.filter.action')}
               value={action}
@@ -131,7 +144,6 @@ export default function WatchlistPage() {
               ]}
             />
             <Select<ActiveFilter>
-              size="large"
               style={{ width: 160 }}
               aria-label={t('watchlist.filter.status')}
               value={active}
@@ -142,27 +154,11 @@ export default function WatchlistPage() {
                 { value: 'all', label: t('users.filter.all') },
               ]}
             />
-          </Flex>
-          <Flex gap={8} className="eg-toolbar-actions">
-            <Button
-              size="large"
-              icon={<ReloadOutlined />}
-              aria-label={t('common.retry')}
-              loading={list.isFetching && !list.isLoading}
-              onClick={() => void list.refetch()}
-            />
-            <Button
-              type="primary"
-              size="large"
-              icon={<PlusOutlined />}
-              onClick={() => setDrawer({})}
-            >
-              {t('watchlist.add')}
-            </Button>
-          </Flex>
-        </Flex>
+          </>
+        </FilterBar>
 
         <ResponsiveList<WatchlistEntry>
+          framed
           rows={list.data}
           columns={columns}
           loading={list.isLoading}

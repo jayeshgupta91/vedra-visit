@@ -2,7 +2,8 @@
  * @file components/AccountButton.tsx
  * @module web/components
  *
- * Shows who is logged in and a Log out button. Used in every role header. Logging out also
+ * Shows who is logged in and a Log out button. Used in the guard and auditor headers (admin and
+ * host use the richer `AccountMenu`, which is not part of the guard's first download). Logging out also
  * clears all cached data on this device (AuthProvider.logout). No permission required.
  * If check-outs are saved on this device but not sent yet (offline queue), logging out first asks
  * for confirmation, because it deletes them. This uses the browser's own confirm box on purpose:
@@ -20,6 +21,26 @@ import { AREA_PATH, areasFor, type RoleArea } from '@/auth/roles';
 import { useLabel, useLabels } from '@/i18n/labels';
 import { useQueuedCount } from '@/offline/offlineSync';
 
+/**
+ * Sign-out with the offline-queue warning, shared by the Log out button and the account menu.
+ *
+ * @returns `signOut` (asks first when check-outs are unsent) and `busy` while it runs.
+ */
+export function useSignOut() {
+  const { logout } = useAuth();
+  const navigate = useNavigate();
+  const t = useLabels();
+  const queued = useQueuedCount();
+  const [busy, setBusy] = useState(false);
+  const signOut = () => {
+    // Unsent check-outs would be deleted by the logout: make sure the guard knows.
+    if (queued > 0 && !window.confirm(t('offline.logout.warn', { count: queued }))) return;
+    setBusy(true);
+    void logout().finally(() => void navigate('/login', { replace: true }));
+  };
+  return { signOut, busy };
+}
+
 /** Props of {@link AccountButton}. */
 export interface AccountButtonProps {
   /** Icon-only button without the name (narrow headers). */
@@ -30,21 +51,14 @@ export interface AccountButtonProps {
 
 /** The signed-in user's name and the Log out button. */
 export function AccountButton({ compact = false, hideName = false }: AccountButtonProps) {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
+  const { signOut: doLogout, busy } = useSignOut();
   const label = useLabel('common.logout');
   const t = useLabels();
-  const queued = useQueuedCount();
   const { pathname } = useLocation();
   const areas = user ? areasFor(user) : [];
   const current = (pathname.split('/')[1] ?? '') as RoleArea;
-  const doLogout = () => {
-    // Unsent check-outs would be deleted by the logout: make sure the guard knows.
-    if (queued > 0 && !window.confirm(t('offline.logout.warn', { count: queued }))) return;
-    setBusy(true);
-    void logout().finally(() => void navigate('/login', { replace: true }));
-  };
 
   return (
     <Flex align="center" gap={8}>

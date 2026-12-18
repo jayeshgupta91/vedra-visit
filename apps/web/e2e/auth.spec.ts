@@ -34,7 +34,10 @@ for (const area of AREAS) {
     // Reload: the silent refresh restores the session, no flash back to /login.
     await page.reload();
     await expect(page).toHaveURL(area.url);
-    await expect(page.getByRole('button', { name: 'Log out' }).first()).toBeVisible();
+    // Guard and auditor headers show a Log out button; admin and host have the account menu.
+    await expect(
+      page.getByRole('button', { name: /^(Log out|Account menu)/ }).first(),
+    ).toBeVisible();
 
     await logout(page);
     await expect(page).toHaveURL(/\/login$/);

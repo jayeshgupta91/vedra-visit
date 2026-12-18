@@ -250,6 +250,9 @@ export const enScreens = {
   'dash.pending': 'Waiting for host',
   'dash.overstay': 'Overstaying',
   'dash.last7': 'Visits in the last 7 days',
+  'dash.intro': 'Live counts for today at your sites. They refresh every 15 seconds.',
+  'audit.intro': 'Every action in the system, newest first. Records cannot be changed or deleted.',
+  'reports.intro': 'Visit numbers for any period: who came, when, and whom they met.',
   'reports.export': 'Export Excel',
   'reports.range.7': 'Last 7 days',
   'reports.range.30': 'Last 30 days',
@@ -389,7 +392,7 @@ export const enScreens = {
 
   // Users & hosts (ADR-025)
   'users.intro':
-    'Add the people who log in to Vedra Visit: guards, hosts, admins and auditors. They log in with an email or a mobile number and a password. Turn on "Receives visitors" for anyone visitors come to see. Passwords are never shown again after you save them.',
+    'People who log in to Vedra Visit: guards, hosts, admins and auditors. Turn on "Receives visitors" for anyone visitors come to see.',
   'users.you': 'You',
   'users.never': 'Never',
   'users.done': 'Done',
@@ -663,7 +666,7 @@ export const enScreens = {
   'sites.site.created': 'Site {name} was added.',
   'sites.site.updated': 'Site {name} was updated.',
   'sites.noAddress': 'No address',
-  'sites.employees': 'Employees: {n}',
+  'sites.employees': 'Hosts (receive visitors): {n}',
   'sites.inside': 'Inside now: {n}',
   'sites.gates.title': 'Gates ({active} of {total} active)',
   'sites.gates.empty': 'This site has no gates yet. Add one so guards can check visitors in.',

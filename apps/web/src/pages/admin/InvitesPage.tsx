@@ -6,16 +6,17 @@
  * date range, site, status and text filters (`GET /invites`), as a table on a desktop and cards on
  * a phone. A row opens a drawer with the people and the edit / cancel actions; "New invite" opens a
  * drawer with the shared `InviteForm` in admin mode, where the admin picks the host
- * (`hostEmployeeId`, "invite on behalf of"). Refreshed by the live stream and by polling.
+ * (`hostEmployeeId`, "invite on behalf of"; its action row is pinned to the drawer's bottom edge). Refreshed by the live stream and by polling.
  * Governing permission: invite.manage (route). Config: `invite.enabled` (the form says so when off).
  */
 import { useEffect, useState } from 'react';
-import { Button, Drawer, Flex, Input, Select, Tag, Typography, message } from 'antd';
+import { Button, Drawer, Flex, Input, Select, Tag, Tooltip, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { INVITE_STATUSES, type Invite, type InviteStatus } from '@entrygate/shared';
 import { useAllInvites } from '@/api/invites';
 import { useAuth } from '@/auth/authContext';
+import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { ResponsiveList } from '@/components/ResponsiveList';
 import { InviteCard } from '@/features/invites/InviteCard';
 import { InviteForm } from '@/features/invites/InviteForm';
@@ -60,50 +61,76 @@ export default function InvitesPage() {
       invited: i.counts.invited,
     });
 
+  /** One line with an ellipsis; the full text is in the tooltip. */
+  const clipped = (text: string) => (
+    <Tooltip title={text}>
+      <Typography.Text ellipsis style={{ display: 'block' }}>
+        {text}
+      </Typography.Text>
+    </Tooltip>
+  );
+
   const columns: ColumnsType<Invite> = [
     {
       title: t('inv.col.when'),
       key: 'when',
+      width: 240,
       render: (_, i) => fmtWindow(i.expectedFrom, i.expectedTo),
     },
-    { title: t('inv.col.host'), key: 'host', render: (_, i) => i.host.name },
-    { title: t('inv.col.people'), key: 'people', render: (_, i) => peopleText(i) },
-    { title: t('inv.col.site'), key: 'site', render: (_, i) => i.site.name },
-    { title: t('inv.col.purpose'), key: 'purpose', ellipsis: true, render: (_, i) => i.purpose },
-    { title: t('inv.col.status'), key: 'status', render: (_, i) => statusTag(i.status) },
+    {
+      title: t('inv.col.host'),
+      key: 'host',
+      width: 170,
+      render: (_, i) => clipped(i.host.name),
+    },
+    {
+      title: t('inv.col.people'),
+      key: 'people',
+      width: 230,
+      render: (_, i) => peopleText(i),
+    },
+    { title: t('inv.col.site'), key: 'site', width: 140, render: (_, i) => clipped(i.site.name) },
+    { title: t('inv.col.purpose'), key: 'purpose', render: (_, i) => clipped(i.purpose) },
+    {
+      title: t('inv.col.status'),
+      key: 'status',
+      width: 120,
+      render: (_, i) => statusTag(i.status),
+    },
   ];
 
   return (
-    <Flex vertical gap={16} style={{ maxWidth: 1240, width: '100%' }}>
+    <Flex vertical>
       {holder}
-      <Flex justify="space-between" align="center" gap={12} wrap>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          {t('inv.admin.title')}
-        </Typography.Title>
-        <Button
-          type="primary"
-          size="large"
-          icon={<PlusOutlined />}
-          onClick={() => setCreating(true)}
-        >
-          {t('inv.admin.new')}
-        </Button>
-      </Flex>
+      <PageHeader
+        title={t('inv.admin.title')}
+        description={t('inv.admin.intro')}
+        actions={
+          <Button
+            type="primary"
+            size="large"
+            icon={<PlusOutlined />}
+            onClick={() => setCreating(true)}
+          >
+            {t('inv.admin.new')}
+          </Button>
+        }
+      />
 
-      <Flex gap={12} wrap align="center">
+      <FilterBar>
         <Input
-          size="large"
           type="date"
-          style={{ width: 170 }}
+          className="eg-half"
+          style={{ width: 160 }}
           aria-label={t('inv.admin.from')}
           value={from}
           max={to}
           onChange={(e) => e.target.value && setFrom(e.target.value)}
         />
         <Input
-          size="large"
           type="date"
-          style={{ width: 170 }}
+          className="eg-half"
+          style={{ width: 160 }}
           aria-label={t('inv.admin.to')}
           value={to}
           min={from}
@@ -111,9 +138,8 @@ export default function InvitesPage() {
         />
         {(user?.sites.length ?? 0) > 1 && (
           <Select
-            size="large"
             allowClear
-            style={{ minWidth: 180 }}
+            style={{ width: 190 }}
             aria-label={t('inv.admin.site')}
             placeholder={t('inv.admin.site')}
             value={siteId}
@@ -122,9 +148,8 @@ export default function InvitesPage() {
           />
         )}
         <Select
-          size="large"
           allowClear
-          style={{ minWidth: 160 }}
+          style={{ width: 170 }}
           aria-label={t('inv.admin.status')}
           placeholder={t('inv.admin.status')}
           value={status}
@@ -132,18 +157,19 @@ export default function InvitesPage() {
           onChange={(v) => setStatus(v)}
         />
         <Input
-          size="large"
           allowClear
           prefix={<SearchOutlined />}
-          style={{ flex: '1 1 240px', maxWidth: 420 }}
+          style={{ width: 300 }}
           placeholder={t('inv.admin.search')}
           aria-label={t('inv.admin.search')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-      </Flex>
+      </FilterBar>
 
       <ResponsiveList<Invite>
+        framed
+        scrollX={1000}
         rows={invites.data}
         columns={columns}
         loading={invites.isLoading}

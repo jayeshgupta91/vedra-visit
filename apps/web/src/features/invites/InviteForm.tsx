@@ -17,6 +17,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Alert, Button, Card, Flex, Input, Select, Tag, Typography } from 'antd';
+import { StickyActions } from '@/components/PageHeader';
 import {
   ArrowLeftOutlined,
   CheckCircleFilled,
@@ -693,15 +694,24 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
       {showErrors && errors.count > 0 && (
         <Alert type="error" showIcon title={t('inv.form.fixErrors')} role="alert" />
       )}
-      <Button
-        type="primary"
-        size="large"
-        style={{ minHeight: 64, fontSize: 20 }}
-        block
-        onClick={review}
-      >
-        {t('inv.form.review')}
-      </Button>
+      {/* In the admin drawer the primary action stays pinned to the drawer's bottom edge. */}
+      {admin ? (
+        <StickyActions>
+          <Button type="primary" size="large" block onClick={review}>
+            {t('inv.form.review')}
+          </Button>
+        </StickyActions>
+      ) : (
+        <Button
+          type="primary"
+          size="large"
+          style={{ minHeight: 64, fontSize: 20 }}
+          block
+          onClick={review}
+        >
+          {t('inv.form.review')}
+        </Button>
+      )}
     </Flex>
   );
 }

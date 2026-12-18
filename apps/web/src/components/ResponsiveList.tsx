@@ -43,6 +43,8 @@ export interface ResponsiveListProps<T extends { id: string }> {
   pageSize?: number;
   /** Minimum table width in px before it scrolls sideways (default 960). */
   scrollX?: number;
+  /** Draws the wide-screen table inside a bordered card (admin screens; guard screens stay bare). */
+  framed?: boolean;
 }
 
 /** Table on wide screens, cards on phones; one place for loading, error and empty states. */
@@ -60,6 +62,7 @@ export function ResponsiveList<T extends { id: string }>({
   rowLabel,
   scrollX = 960,
   pageSize,
+  framed = false,
 }: ResponsiveListProps<T>) {
   const t = useLabels();
   const mobile = useIsMobile();
@@ -71,14 +74,24 @@ export function ResponsiveList<T extends { id: string }>({
   }
   if (loading && !rows) return <Skeleton active paragraph={{ rows: 6 }} />;
   if (!mobile) {
-    return (
+    const table = (
       <Table<T>
         rowKey="id"
         size="middle"
         loading={loading}
         dataSource={rows ? [...rows] : []}
         columns={columns}
-        pagination={pageSize ? { pageSize, hideOnSinglePage: true, showSizeChanger: false } : false}
+        pagination={
+          pageSize
+            ? {
+                pageSize,
+                hideOnSinglePage: true,
+                showSizeChanger: false,
+                // Inside a frame the pager needs side padding to line up with the cells.
+                style: framed ? { margin: '12px 16px' } : undefined,
+              }
+            : false
+        }
         scroll={{ x: scrollX }}
         locale={{ emptyText: empty }}
         onRow={
@@ -87,6 +100,13 @@ export function ResponsiveList<T extends { id: string }>({
             : undefined
         }
       />
+    );
+    return framed ? (
+      <Card styles={{ body: { padding: 0 } }} style={{ overflow: 'hidden' }}>
+        {table}
+      </Card>
+    ) : (
+      table
     );
   }
   if (!rows || rows.length === 0) return empty;

@@ -22,6 +22,7 @@ import type { AuditIntegrity } from '@entrygate/shared';
 import { errorLabelKey, retryAfterSeconds } from '@/api/errors';
 import { useIntegrityStatus, useVerifyIntegrity } from '@/api/visits';
 import { EmptyState } from '@/components/EmptyState';
+import { PageHeader } from '@/components/PageHeader';
 import { ErrorState } from '@/components/ErrorState';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime } from '@/lib/format';
@@ -98,10 +99,7 @@ export function IntegrityView() {
 
   return (
     <div style={{ maxWidth: 900 }}>
-      <Typography.Title level={2} style={{ marginTop: 0 }}>
-        {t('integrity.title')}
-      </Typography.Title>
-      <Typography.Paragraph type="secondary">{t('integrity.intro')}</Typography.Paragraph>
+      <PageHeader title={t('integrity.title')} description={t('integrity.intro')} />
 
       {rateLimited && (
         <Alert

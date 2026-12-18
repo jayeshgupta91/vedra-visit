@@ -5,11 +5,12 @@
  * Layout of the host area: mobile-first (360 px). A slim top bar, the page, and a fixed bottom
  * navigation with up to four large targets (My visitors, Approvals, Invites, Settings), the way a phone app
  * works (SYSTEM_DESIGN §9). Honours the iOS/Android safe-area insets in the installed PWA.
- * The header carries the notification bell (inbox with unread count, ADR-036).
+ * The header carries the notification bell (inbox with unread count, ADR-036) and the account
+ * menu (switch screen, display and language, log out).
  * Governing permission: `approval.decide` or `invite.create` (route guard). Nav entries gated per permission
  * and, for Invites, by `invite.enabled`.
  */
-import { Flex, theme } from 'antd';
+import { ConfigProvider, Flex, theme } from 'antd';
 import { NavLink, Outlet } from 'react-router';
 import { useCan } from '@/auth/authContext';
 import { useConfig } from '@/config/appConfig';
@@ -17,6 +18,7 @@ import { useLabel, useLabels } from '@/i18n/labels';
 import { ApprovalRinger } from '@/features/ring/ApprovalRinger';
 import { BrandMark } from '@/components/BrandMark';
 import { FirstRunTour } from '@/features/tour/FirstRunTour';
+import { AccountMenu } from '@/components/AccountMenu';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { HOST_NAV, type NavItem } from './navConfig';
 
@@ -69,7 +71,13 @@ export default function HostLayout() {
         }}
       >
         <BrandMark size={18} />
-        <NotificationBell />
+        {/* Bell and account menu at the 44 px touch size of the host screens. */}
+        <ConfigProvider theme={{ token: { controlHeightLG: 44 } }}>
+          <Flex align="center" gap={8}>
+            <NotificationBell />
+            <AccountMenu compact />
+          </Flex>
+        </ConfigProvider>
       </header>
       <main
         id="main"

@@ -128,6 +128,8 @@ export const hi: Readonly<Record<keyof typeof en, string>> = {
   'admin.palette.empty': 'कुछ नहीं मिला',
   'admin.palette.hint': 'इसे कभी भी खोलने के लिए Ctrl+K दबाएँ',
   'admin.palette.open': 'तेज़ खोज (Ctrl+K)',
+  'admin.search.placeholder': 'विज़िट, लोग या स्क्रीन खोजें',
+  'account.menu': 'अकाउंट मेन्यू',
   'admin.nav.menu': 'मेन्यू',
 
   // Auditor

@@ -18,6 +18,7 @@
  * when it closes. Governing permission: user.manage (the calling page).
  */
 import { useState } from 'react';
+import { StickyActions } from '@/components/PageHeader';
 import { Alert, Button, Drawer, Flex, Form, Input, Select, Switch, Tooltip } from 'antd';
 import { HistoryOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
@@ -377,14 +378,14 @@ function UserForm({
         </>
       )}
 
-      <Flex gap={8} justify="flex-end" style={{ marginTop: 8 }}>
+      <StickyActions>
         <Button size="large" onClick={onClose}>
           {t('common.cancel')}
         </Button>
         <Button type="primary" size="large" htmlType="submit" loading={busy}>
           {t(user ? 'users.save' : 'users.create')}
         </Button>
-      </Flex>
+      </StickyActions>
     </Form>
   );
 }

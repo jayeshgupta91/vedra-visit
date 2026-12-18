@@ -188,6 +188,7 @@ export const hiInvites: Readonly<Record<keyof typeof enInvites, string>> = {
 
   // Admin page
   'inv.admin.title': 'इनवाइट',
+  'inv.admin.intro': 'हर होस्ट के अपेक्षित विज़िटर। इनवाइट खोलकर बदलें, या होस्ट की ओर से किसी को बुलाएँ।',
   'inv.admin.new': 'नया इनवाइट',
   'inv.admin.from': 'शुरू की तारीख़',
   'inv.admin.to': 'अंत की तारीख़',

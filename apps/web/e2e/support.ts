@@ -82,9 +82,18 @@ export async function staffLogin(page: Page, login: string, password: string): P
   await page.getByRole('button', { name: 'Log in' }).click();
 }
 
-/** Clicks the visible Log out button. */
+/**
+ * Logs out: clicks the Log out button (guard and auditor headers), or, in the admin and host
+ * headers, opens the account menu first and chooses "Log out" there.
+ */
 export async function logout(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Log out' }).first().click();
+  const button = page.getByRole('button', { name: 'Log out' }).first();
+  if (await button.isVisible()) {
+    await button.click();
+    return;
+  }
+  await page.getByRole('button', { name: /^Account menu/ }).click();
+  await page.getByRole('menuitem', { name: 'Log out' }).click();
 }
 
 /** A read-only-in-practice connection to the dev database as the app role (from the root .env). */

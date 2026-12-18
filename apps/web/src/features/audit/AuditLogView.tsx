@@ -28,6 +28,7 @@ import { errorLabelKey } from '@/api/errors';
 import { useCan } from '@/auth/authContext';
 import { Can } from '@/auth/Can';
 import { useAuditLogs, useVerifyIntegrity } from '@/api/visits';
+import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { ResponsiveList } from '@/components/ResponsiveList';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime } from '@/lib/format';
@@ -45,36 +46,52 @@ export interface AuditLogViewProps {
   title: string;
 }
 
-/** Integrity check button + result. */
-function IntegrityCheck() {
+/** The mutation behind the "Integrity check" button (kept in the view so the result can sit below the header). */
+type VerifyMutation = ReturnType<typeof useVerifyIntegrity>;
+
+/** "Integrity check" button (a header action). */
+function IntegrityButton({ verify }: { verify: VerifyMutation }) {
   const t = useLabels();
-  const verify = useVerifyIntegrity();
-  const r = verify.data;
   return (
-    <Flex vertical gap={8} className="eg-integrity">
-      <Button
-        size="large"
-        icon={<SafetyOutlined />}
-        loading={verify.isPending}
-        onClick={() => verify.mutate()}
-      >
-        {t('audit.integrity.check')}
-      </Button>
-      {verify.isError && <Alert type="error" showIcon title={t(errorLabelKey(verify.error))} />}
-      {r && (
-        <Alert
-          type={r.status === 'OK' ? 'success' : 'error'}
-          showIcon
-          icon={r.status === 'OK' ? <CheckCircleFilled /> : <CloseCircleFilled />}
-          title={
-            r.status === 'OK'
-              ? t('audit.integrity.ok', { seq: r.uptoSeq })
-              : t('audit.integrity.broken', { seq: r.brokenAtSeq ?? '?' })
-          }
-          description={r.hash ? `${t('audit.integrity.hash')}: ${r.hash.slice(0, 24)}…` : undefined}
-        />
-      )}
-    </Flex>
+    <Button
+      size="large"
+      icon={<SafetyOutlined />}
+      loading={verify.isPending}
+      onClick={() => verify.mutate()}
+    >
+      {t('audit.integrity.check')}
+    </Button>
+  );
+}
+
+/** Result (OK / BROKEN / error) of the integrity check, shown under the header. */
+function IntegrityResult({ verify }: { verify: VerifyMutation }) {
+  const t = useLabels();
+  const r = verify.data;
+  if (verify.isError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={t(errorLabelKey(verify.error))}
+        style={{ marginBottom: 16 }}
+      />
+    );
+  }
+  if (!r) return null;
+  return (
+    <Alert
+      style={{ marginBottom: 16 }}
+      type={r.status === 'OK' ? 'success' : 'error'}
+      showIcon
+      icon={r.status === 'OK' ? <CheckCircleFilled /> : <CloseCircleFilled />}
+      title={
+        r.status === 'OK'
+          ? t('audit.integrity.ok', { seq: r.uptoSeq })
+          : t('audit.integrity.broken', { seq: r.brokenAtSeq ?? '?' })
+      }
+      description={r.hash ? `${t('audit.integrity.hash')}: ${r.hash.slice(0, 24)}…` : undefined}
+    />
   );
 }
 
@@ -92,6 +109,7 @@ export function AuditLogView({ fixedCategory, actorId, title }: AuditLogViewProp
   const [submittedQ, setSubmittedQ] = useState('');
   const [open, setOpen] = useState<AuditLogItem | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const verify = useVerifyIntegrity();
 
   const filters = useMemo(
     () => ({
@@ -107,28 +125,23 @@ export function AuditLogView({ fixedCategory, actorId, title }: AuditLogViewProp
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
 
   return (
-    <div style={{ maxWidth: 1300 }}>
-      <Flex
-        justify="space-between"
-        align="flex-start"
-        wrap
-        gap={12}
-        className="eg-toolbar"
-        style={{ marginBottom: 16 }}
-      >
-        <Typography.Title level={2} style={{ margin: 0 }}>
-          {title}
-        </Typography.Title>
-        <Flex gap={8} align="flex-start" wrap className="eg-toolbar-actions">
-          <Can permission="audit.export">
-            <Button size="large" icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>
-              {t('auditExport.button')}
-            </Button>
-          </Can>
-          <IntegrityCheck />
-        </Flex>
-      </Flex>
-      <Flex gap={12} wrap className="eg-filters" style={{ marginBottom: 16 }}>
+    <div>
+      <PageHeader
+        title={title}
+        description={t('audit.intro')}
+        actions={
+          <>
+            <Can permission="audit.export">
+              <Button size="large" icon={<DownloadOutlined />} onClick={() => setExportOpen(true)}>
+                {t('auditExport.button')}
+              </Button>
+            </Can>
+            <IntegrityButton verify={verify} />
+          </>
+        }
+      />
+      <IntegrityResult verify={verify} />
+      <FilterBar>
         {!fixedCategory && (
           <Select
             allowClear
@@ -180,8 +193,9 @@ export function AuditLogView({ fixedCategory, actorId, title }: AuditLogViewProp
           onChange={(e) => setQ(e.target.value)}
           onSearch={(v) => setSubmittedQ(v.trim())}
         />
-      </Flex>
+      </FilterBar>
       <ResponsiveList<AuditLogItem>
+        framed
         rows={query.isLoading ? undefined : items}
         loading={query.isLoading}
         error={query.isError ? query.error : undefined}

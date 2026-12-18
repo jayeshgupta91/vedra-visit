@@ -9,23 +9,11 @@
  * (`SavedReportsBar`, ADR-037). Governing permission: report.view (route), report.export (button).
  */
 import { useState } from 'react';
-import {
-  Alert,
-  Button,
-  Card,
-  Col,
-  Flex,
-  Input,
-  Row,
-  Segmented,
-  Select,
-  Skeleton,
-  Statistic,
-  Typography,
-} from 'antd';
+import { Alert, Button, Card, Col, Input, Row, Segmented, Select, Skeleton, Statistic } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Can } from '@/auth/Can';
 import { errorLabelKey } from '@/api/errors';
+import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { ErrorState } from '@/components/ErrorState';
 import { downloadReportExport, useReportSummary } from '@/api/visits';
 import { BarChart, HBarList } from '@/components/charts';
@@ -77,25 +65,26 @@ export default function ReportsPage() {
   };
 
   return (
-    <div style={{ maxWidth: 1200 }}>
-      <Flex justify="space-between" align="center" wrap gap={12} style={{ marginBottom: 16 }}>
-        <Typography.Title level={2} style={{ margin: 0 }}>
-          {t('admin.reports.title')}
-        </Typography.Title>
-        <Can permission="report.export">
-          <Button
-            type="primary"
-            size="large"
-            icon={<DownloadOutlined />}
-            loading={exporting}
-            disabled={!valid}
-            onClick={() => void exportExcel()}
-          >
-            {t('reports.export')}
-          </Button>
-        </Can>
-      </Flex>
-      <Flex gap={12} wrap align="center" className="eg-filters" style={{ marginBottom: 16 }}>
+    <div>
+      <PageHeader
+        title={t('admin.reports.title')}
+        description={t('reports.intro')}
+        actions={
+          <Can permission="report.export">
+            <Button
+              type="primary"
+              size="large"
+              icon={<DownloadOutlined />}
+              loading={exporting}
+              disabled={!valid}
+              onClick={() => void exportExcel()}
+            >
+              {t('reports.export')}
+            </Button>
+          </Can>
+        }
+      />
+      <FilterBar>
         {/* Four labelled segments do not fit a phone: a Select with the same options does. */}
         {mobile ? (
           <Select
@@ -133,7 +122,7 @@ export default function ReportsPage() {
             setTo(e.target.value);
           }}
         />
-      </Flex>
+      </FilterBar>
       <SavedReportsBar
         view={{ range, from, to }}
         valid={valid}
@@ -158,12 +147,12 @@ export default function ReportsPage() {
       {r && (
         <>
           <Row gutter={[16, 16]}>
-            <Col xs={24} md={8}>
+            <Col xs={12} md={8}>
               <Card>
                 <Statistic title={t('reports.total')} value={r.totalVisits} />
               </Card>
             </Col>
-            <Col xs={24} md={8}>
+            <Col xs={12} md={8}>
               <Card>
                 <Statistic title={t('reports.unique')} value={r.uniqueVisitors} />
               </Card>

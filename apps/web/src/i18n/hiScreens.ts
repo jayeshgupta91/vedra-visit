@@ -247,6 +247,9 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'dash.pending': 'होस्ट का इंतज़ार',
   'dash.overstay': 'समय से ज़्यादा रुके',
   'dash.last7': 'पिछले 7 दिनों की विज़िट',
+  'dash.intro': 'आपकी साइटों के आज के लाइव आँकड़े। ये हर 15 सेकंड में अपने आप अपडेट होते हैं।',
+  'audit.intro': 'सिस्टम की हर कार्रवाई, सबसे नई पहले। रिकॉर्ड बदले या मिटाए नहीं जा सकते।',
+  'reports.intro': 'किसी भी अवधि की विज़िट के आँकड़े: कौन आया, कब आया और किससे मिला।',
   'reports.export': 'Excel निकालें',
   'reports.range.7': 'पिछले 7 दिन',
   'reports.range.30': 'पिछले 30 दिन',
@@ -385,7 +388,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
 
   // Users & hosts (ADR-025)
   'users.intro':
-    'उन लोगों को जोड़ें जो Vedra Visit में लॉग इन करते हैं: गार्ड, होस्ट, एडमिन और ऑडिटर। वे ईमेल या मोबाइल नंबर और पासवर्ड से लॉग इन करते हैं। जिनसे विज़िटर मिलने आते हैं उनके लिए "विज़िटर मिलते हैं" चालू करें। पासवर्ड सेव करने के बाद दोबारा नहीं दिखाए जाते।',
+    'वे लोग जो Vedra Visit में लॉग इन करते हैं: गार्ड, होस्ट, एडमिन और ऑडिटर। जिनसे विज़िटर मिलने आते हैं उनके लिए "विज़िटर मिलते हैं" चालू करें।',
   'users.you': 'आप',
   'users.never': 'कभी नहीं',
   'users.done': 'हो गया',
@@ -651,7 +654,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'sites.site.created': 'साइट {name} जोड़ी गई।',
   'sites.site.updated': 'साइट {name} अपडेट हुई।',
   'sites.noAddress': 'पता नहीं है',
-  'sites.employees': 'कर्मचारी: {n}',
+  'sites.employees': 'होस्ट (विज़िटर से मिलने वाले): {n}',
   'sites.inside': 'अभी अंदर: {n}',
   'sites.gates.title': 'गेट ({total} में से {active} सक्रिय)',
   'sites.gates.empty': 'इस साइट पर अभी कोई गेट नहीं है। एक जोड़ें ताकि गार्ड विज़िटर का चेक-इन कर सकें।',
