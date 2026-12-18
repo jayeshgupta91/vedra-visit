@@ -135,12 +135,27 @@ export const CreateVisitSchema = z.object({
   photoFileId: Uuid.optional(),
   hostEmployeeId: Uuid,
   purpose: z.string().trim().min(1).max(200),
+  /**
+   * Optional: the PURPOSE lookup item the purpose was picked from (contracts/lookups.ts). Must be
+   * an active item of the PURPOSE list (400 PURPOSE_NOT_FOUND); stored as `visits.purpose_item_id`.
+   * `purpose` stays the text shown and searched.
+   */
+  purposeItemId: Uuid.optional(),
   /** Answers to the visitor type's published form; validated with `buildCustomDataSchema`. */
   customData: z.record(z.string(), z.unknown()),
   /** The form version shown to the guard; the API rejects a stale version (409 FORM_OUTDATED). */
   formVersionId: Uuid,
   /** Visitor accepted the consent text of that form version. */
   consent: z.literal(true),
+  /**
+   * Phase 2 (Step 8, ADR-038): the arrival of an invited person (`ExpectedVisit.visitId`). The
+   * INVITED visit itself becomes the check-in (same validation, photo, watchlist and badge);
+   * `visitorTypeId` and `hostEmployeeId` must equal the invite's (409 INVITE_MISMATCH), the
+   * device must be at the invite's site, and now must be inside the arrival window (409
+   * INVITE_NOT_ARRIVABLE). With `invite.autoApprove` the host's approval is skipped (not when the
+   * watchlist raises an ALERT). 404 INVITE_VISITOR_NOT_FOUND, 409 INVITE_NOT_ACTIVE.
+   */
+  inviteVisitId: Uuid.optional(),
 });
 /** Check-in request body. */
 export type CreateVisit = z.infer<typeof CreateVisitSchema>;
@@ -171,6 +186,8 @@ export const VisitSummarySchema = z.object({
   overstay: z.boolean(),
   /** Pending approval: when the host was asked, for the guard's countdown. */
   approvalRequestedAt: IsoDateTime.nullable(),
+  /** Phase 2 (Step 8): the invite this visit came from, null for a walk-in. */
+  inviteId: Uuid.nullable().optional(),
 });
 /** A visit as shown in lists, on the badge and in the host's approval list. */
 export type VisitSummary = z.infer<typeof VisitSummarySchema>;
@@ -181,12 +198,28 @@ export const VisitDetailSchema = VisitSummarySchema.extend({
   formDefinition: FormDefinitionSchema,
   approvals: z.array(
     z.object({
-      decision: z.enum(['PENDING', 'APPROVED', 'REJECTED']),
+      /**
+       * Step outcome. Since Step 5 also SKIPPED (another approver of an any-of step answered, or
+       * no approver could be resolved), TIMED_OUT (escalated to the next step) and CANCELLED
+       * (guard override).
+       */
+      decision: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'SKIPPED', 'TIMED_OUT', 'CANCELLED']),
       approverName: z.string().nullable(),
       decidedAt: IsoDateTime.nullable(),
       remarks: z.string().nullable(),
+      /** Chain step (0-based); several rows share a step in an any-of step. Step 5+. */
+      stepIndex: z.number().int().optional(),
+      /** HOST | HOST_MANAGER | ROLE | USER. Step 5+. */
+      approverType: z.string().optional(),
+      /** When this step times out (null = no timer). Step 5+. */
+      dueAt: IsoDateTime.nullable().optional(),
     }),
   ),
+  /**
+   * Check-out undo window (Step 6): until when `POST /visits/:id/checkout/undo` is accepted.
+   * Null when the visit is not CHECKED_OUT or the window has passed / is switched off.
+   */
+  checkoutUndoUntil: IsoDateTime.nullable().optional(),
   overrideReason: z.string().nullable(),
   /**
    * The host's full, dialable phone for the guard's "Call host" button. Only filled for users
@@ -203,11 +236,25 @@ export type VisitDetail = z.infer<typeof VisitDetailSchema>;
  * the visit isn't checked in.
  */
 export const CheckoutSchema = z.union([
-  z.object({ qrToken: z.string().min(16).max(64) }),
-  z.object({ visitId: Uuid }),
+  z.object({ qrToken: z.string().min(16).max(64), clientCheckedOutAt: IsoDateTime.optional() }),
+  z.object({ visitId: Uuid, clientCheckedOutAt: IsoDateTime.optional() }),
 ]);
-/** Check-out request body. */
+/**
+ * Check-out request body. `clientCheckedOutAt` (Step 6, offline queue): when the guard really
+ * checked the visitor out. The server uses it only if it is not before check-in, not more than
+ * 2 minutes ahead of server time and not older than `visit.offlineCheckoutMaxHours`; otherwise it
+ * uses its own clock. Both times are recorded in the audit meta.
+ */
 export type Checkout = z.infer<typeof CheckoutSchema>;
+
+/**
+ * `POST /visits/:id/checkout/undo` (visit.checkout): reverse a check-out made by mistake, within
+ * `visit.checkoutUndoSeconds` of it (409 UNDO_WINDOW_PASSED after). The visit is CHECKED_IN again
+ * with its old badge/QR; audited `VISIT.CHECKOUT_UNDONE` with the reason. Returns `VisitSummary`.
+ */
+export const UndoCheckoutSchema = z.object({ reason: z.string().trim().min(5).max(300) });
+/** Undo check-out body. */
+export type UndoCheckout = z.infer<typeof UndoCheckoutSchema>;
 
 /**
  * `POST /visits/:id/override` (visit.override): admit a PENDING_APPROVAL visit without the
@@ -219,7 +266,9 @@ export const OverrideSchema = z.object({ reason: z.string().trim().min(5).max(30
  * List endpoints, all returning `{ items: VisitSummary[] }`:
  * - `GET /visits/inside` (visit.view): currently CHECKED_IN at the user's sites (the evacuation list).
  * - `GET /visits?from=&to=&status=&q=` (visit.view): today's log / search; `q` matches name,
- *   mobile or badge number. Max 200 items, newest first.
+ *   mobile or badge number. Max 200 items, newest first. Visits of invited people that never
+ *   reached the gate (INVITED, CANCELLED, NO_SHOW) are only listed when `status` asks for them
+ *   (the guard's list for those is `GET /visits/expected`, contracts/invites.ts).
  * - `GET /visits/pending` (visit.view): PENDING_APPROVAL at the gate (guard countdown + "Call host").
  * - `GET /visits/mine` (approval.decide): the signed-in host's visits created today and in the
  *   previous 7 days (site timezone), newest first.
@@ -337,6 +386,8 @@ export const AuditLogQuerySchema = z.object({
   category: z.string().max(40).optional(),
   action: z.string().max(80).optional(),
   q: z.string().trim().max(100).optional(),
+  /** Only records made by this user (user-activity view, Step 7). */
+  actorId: Uuid.optional(),
   cursor: z.string().max(40).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });

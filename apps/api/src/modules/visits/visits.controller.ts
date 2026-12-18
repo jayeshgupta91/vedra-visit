@@ -3,9 +3,12 @@
  * @module visits
  *
  * Visit routes (DEMO_PLAN §3, contracts/visits.ts):
- *   POST /visits                 check-in (`x-gate-id`)               visit.checkin
+ *   POST /visits                 check-in (`x-gate-id`); with `inviteVisitId` the arrival of an
+ *                                invited visitor (ADR-038)            visit.checkin
+ *   GET  /visits/expected        invited people expected today        visit.checkin (ADR-038)
  *   POST /visits/checkout        { qrToken } | { visitId }            visit.checkout
- *   POST /visits/:id/override    admit without approval (reason)      visit.override
+ *   POST /visits/:id/override    admit without approval (reason)      visit.override | visit.checkin*
+ *   POST /visits/:id/checkout/undo  reopen a just-closed visit (reason) visit.checkout (ADR-034)
  *   GET  /visits/inside          on the premises now                  visit.view
  *   GET  /visits/pending         waiting for approval                 visit.view
  *   GET  /visits/mine            the host's visits, last 7 days        approval.decide
@@ -13,8 +16,12 @@
  *   GET  /visits/:id             detail (audited view)                visit.view
  *   PATCH /visits/:id            supervisor edit / extend stay (reason) visit.edit   (ADR-026)
  *
- *   GET  /approvals/mine         the host's pending visits            approval.decide
+ *   GET  /approvals/mine         the approver's pending visits        approval.decide
+ *   GET  /approvals/visit/:visitId  approval chain of a visit         approval.decide | visit.view
  *   POST /approvals/:visitId/decision  APPROVE / REJECT               approval.decide
+ *
+ * * A gate user without visit.override may override only after the approval chain timed out with
+ *   `onFinalTimeout = GUARD_OVERRIDE`; the service enforces that (ADR-034).
  */
 import {
   Body,
@@ -29,21 +36,28 @@ import {
 } from '@nestjs/common';
 import {
   ApprovalDecisionSchema,
+  type ApprovalChain,
   type Checkout,
   CheckoutSchema,
   CreateVisitSchema,
   EditVisitSchema,
+  type ExpectedVisitList,
+  ExpectedVisitQuerySchema,
   OverrideSchema,
+  UndoCheckoutSchema,
   type VisitDetail,
   type VisitListResponse,
   VisitSearchQuerySchema,
   type VisitSummary,
 } from '@entrygate/shared';
-import { RequirePermission } from '../../common/auth/auth.decorators.js';
+import { RequireAnyPermission, RequirePermission } from '../../common/auth/auth.decorators.js';
 import { UuidParam } from '../../common/validation/uuid-param.js';
 import { ZodValidationPipe, createZodDto } from '../../common/validation/zod-validation.pipe.js';
+import { InvitesService } from '../invites/invites.service.js';
 import { VisitsService } from './visits.service.js';
 
+/** Expected-list query (Step 8). */
+class ExpectedVisitQueryDto extends createZodDto(ExpectedVisitQuerySchema) {}
 /** Check-in body. */
 class CreateVisitDto extends createZodDto(CreateVisitSchema) {}
 /** Override body. */
@@ -52,17 +66,25 @@ class OverrideDto extends createZodDto(OverrideSchema) {}
 class VisitSearchDto extends createZodDto(VisitSearchQuerySchema) {}
 /** Supervisor edit body. */
 class EditVisitDto extends createZodDto(EditVisitSchema) {}
+/** Undo-checkout body (`{ reason }`). */
+class UndoCheckoutDto extends createZodDto(UndoCheckoutSchema) {}
 /** Host decision body. */
 class ApprovalDecisionDto extends createZodDto(ApprovalDecisionSchema) {}
 
 /** Gate-side visit routes. */
 @Controller('visits')
 export class VisitsController {
-  /** @param visits - Service. */
-  constructor(private readonly visits: VisitsService) {}
+  /**
+   * @param visits  - Service.
+   * @param invites - Expected list of invited visitors (ADR-038).
+   */
+  constructor(
+    private readonly visits: VisitsService,
+    private readonly invites: InvitesService,
+  ) {}
 
   /**
-   * @param body - Check-in request.
+   * @param body - Check-in request (with `inviteVisitId` for an invited visitor's arrival).
    * @returns CHECKED_IN (badge + QR) or PENDING_APPROVAL. Audited.
    */
   @Post()
@@ -89,9 +111,27 @@ export class VisitsController {
    */
   @Post(':id/override')
   @HttpCode(HttpStatus.OK)
-  @RequirePermission('visit.override')
+  // visit.checkin is let through so a guard can admit after a GUARD_OVERRIDE timeout; the service
+  // refuses (403) a gate user without visit.override in every other case.
+  @RequireAnyPermission('visit.override', 'visit.checkin')
   override(@Param('id', UuidParam) id: string, @Body() body: OverrideDto): Promise<VisitSummary> {
     return this.visits.override(id, body.reason);
+  }
+
+  /**
+   * Reopens a visit checked out by mistake, inside `visit.checkoutUndoSeconds`.
+   * @param id   - Visit id.
+   * @param body - `{ reason }`.
+   * @returns The visit, CHECKED_IN again. Audited `VISIT.CHECKOUT_UNDONE`.
+   */
+  @Post(':id/checkout/undo')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('visit.checkout')
+  undoCheckout(
+    @Param('id', UuidParam) id: string,
+    @Body() body: UndoCheckoutDto,
+  ): Promise<VisitSummary> {
+    return this.visits.undoCheckout(id, body.reason);
   }
 
   /** @returns `{ items }`: visitors inside now. */
@@ -106,6 +146,19 @@ export class VisitsController {
   @RequirePermission('approval.decide')
   async mine(): Promise<VisitListResponse> {
     return { items: await this.visits.mineAsHost() };
+  }
+
+  /**
+   * The guard's "Expected today" list (Phase 2 Step 8, ADR-038). Declared before `:id` so the
+   * literal path is matched first.
+   *
+   * @param query - siteId / date / q.
+   * @returns People expected at the site on the day, with their arrival-window state.
+   */
+  @Get('expected')
+  @RequirePermission('visit.checkin')
+  expected(@Query() query: ExpectedVisitQueryDto): Promise<ExpectedVisitList> {
+    return this.invites.expected(query);
   }
 
   /** @returns `{ items }`: visits waiting for approval. */
@@ -147,17 +200,31 @@ export class VisitsController {
   }
 }
 
-/** Host approval routes. */
+/**
+ * Approver routes. Permissions sit on each method, not the class: the guard merges handler and
+ * class metadata per key, so a class-level approval.decide would also bind the chain view, which
+ * gate users (visit.view) must be able to read.
+ */
 @Controller('approvals')
-@RequirePermission('approval.decide')
 export class ApprovalsController {
   /** @param visits - Service (approvals are part of the visit lifecycle). */
   constructor(private readonly visits: VisitsService) {}
 
   /** @returns `{ items }`: visits waiting for the logged-in host (polled by the ring screen). */
   @Get('mine')
+  @RequirePermission('approval.decide')
   async mine(): Promise<VisitListResponse> {
     return { items: await this.visits.pendingForMe() };
+  }
+
+  /**
+   * @param visitId - Visit id.
+   * @returns The visit's approval chain (steps, approvers, due times). Site-scoped.
+   */
+  @Get('visit/:visitId')
+  @RequireAnyPermission('approval.decide', 'visit.view')
+  chain(@Param('visitId', UuidParam) visitId: string): Promise<ApprovalChain> {
+    return this.visits.chainView(visitId);
   }
 
   /**
@@ -167,6 +234,7 @@ export class ApprovalsController {
    */
   @Post(':visitId/decision')
   @HttpCode(HttpStatus.OK)
+  @RequirePermission('approval.decide')
   decide(
     @Param('visitId', UuidParam) visitId: string,
     @Body() body: ApprovalDecisionDto,

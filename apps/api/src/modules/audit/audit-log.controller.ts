@@ -2,9 +2,9 @@
  * @file audit-log.controller.ts
  * @module audit
  *
- *   GET /audit/logs?from&to&category&action&q&cursor&limit   filtered log, newest first   audit.view
+ *   GET /audit/logs?from&to&category&action&actorId&q&cursor&limit  filtered log, newest first  audit.view
  *   GET /audit/entity/:entity/:id                           one entity's timeline        audit.view
- *   GET /audit/export?from&to&category&action&q&format      csv/xlsx download            audit.export
+ *   GET /audit/export?from&to&category&action&actorId&q&format     csv/xlsx download           audit.export
  * Both views are audited (`DATA_ACCESS.AUDIT_TRAIL_VIEWED`); the export writes
  * `DATA_ACCESS.AUDIT_EXPORTED` before the file is sent (ADR-026).
  */

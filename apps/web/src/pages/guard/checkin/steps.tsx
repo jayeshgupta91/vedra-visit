@@ -2,13 +2,18 @@
  * @file pages/guard/checkin/steps.tsx
  * @module web/pages/guard/checkin
  *
- * The screens (steps) of the guard check-in stepper: mobile + lookup, visitor type, photo,
- * details (name + the type's DynamicForm), host + purpose, review + consent. Each step is a pure
- * view over `CheckInState` plus callbacks; the orchestration (what happens on Next, upload,
- * submit) is in CheckInPage.tsx and the rules in checkinFlow.ts.
- * Governing permission: visit.checkin. Config: visitor types and their forms (`/visitor-types`).
+ * The screens (steps) of the guard check-in: mobile + lookup, visitor type, details (name + the
+ * type's DynamicForm), host + purpose (PURPOSE lookup list), an optional consent screen, review +
+ * consent. (The photo screen is in FlowRunner.tsx.) Each step is a pure view over `CheckInState`
+ * plus callbacks; the orchestration (which screens run, Next, upload, submit) is in
+ * FlowRunner.tsx and the rules in checkinFlow.ts / flowPlan.ts.
+ * Layout: every step keeps its single column on a phone and uses the extra width from 768 px
+ * (`useCheckinLayout`): identifier + repeat-visitor card side by side, two-column details form,
+ * host list beside the purpose, review as details | purpose + consent.
+ * Governing permission: visit.checkin. Config: visitor types and their forms (`/visitor-types`),
+ * the PURPOSE lookup list and the visit flags of the config snapshot.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import {
   Alert,
   Button,
@@ -31,6 +36,7 @@ import {
   maskVisitorIdentifier,
   normalizeVisitorIdentifier,
   VISITOR_IDENTIFIER_MAX_LENGTH,
+  type FormRuleContext,
   type VisitorIdentifierConfig,
   type VisitorLookupResponse,
   type VisitorType,
@@ -38,9 +44,13 @@ import {
 import { errorLabelKey } from '@/api/errors';
 import { useEmployees, useVisitorLookup } from '@/api/visits';
 import { DynamicForm } from '@/components/DynamicForm';
+import { useConfig } from '@/config/appConfig';
+import { effectiveVisitFlags } from '@/config/visitFlags';
+import { useLookup, type SnapshotLookupItem } from '@/config/useLookup';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
-import { useLabels } from '@/i18n/labels';
+import type { LabelKey } from '@/i18n/en';
+import { resolveLabel, useLabels, useLanguage } from '@/i18n/labels';
 import { validateCustomData } from '@/lib/customData';
 import { formatDate } from '@/lib/format';
 import {
@@ -51,6 +61,7 @@ import {
   type CheckInState,
   type HostChoice,
 } from './checkinFlow';
+import { useCheckinLayout } from './useCheckinLayout';
 
 /** Common props of all steps. */
 export interface StepProps {
@@ -60,6 +71,10 @@ export interface StepProps {
   types: readonly VisitorType[];
   /** The tenant's visitor-identifier setting (what the first screen asks for). */
   cfg: VisitorIdentifierConfig;
+  /** Visit facts for `visit.*` show-if rules; the same values the API evaluates with. */
+  context?: FormRuleContext;
+  /** A pre-invited person is being checked in: the host is fixed by the invite (ADR-039). */
+  lockHost?: boolean;
 }
 
 /* ------------------------------------------------------------------------------ identifier -- */
@@ -228,9 +243,17 @@ export function MobileStep({
 
   const visitor = data?.visitor ?? null;
   const quickReady = !!data && canQuickCheckIn(prefillFromLookup(state, data, types), types);
+  // Desktop / landscape tablet: the number on the left, who it matched on the right, so the result
+  // never pushes the input down the screen. Below 992 px they stack as on a phone.
+  const { landscape } = useCheckinLayout();
 
   return (
-    <Flex vertical align="center" gap={20}>
+    <Flex
+      vertical={!landscape}
+      align={landscape ? 'flex-start' : 'center'}
+      justify={landscape ? 'center' : undefined}
+      gap={landscape ? 40 : 20}
+    >
       {/* One real input for every identifier type, using the device keyboard (tel pad for mobile). */}
       <IdentifierInput
         cfg={cfg}
@@ -295,6 +318,7 @@ export function TypeStep({
   onPick,
 }: StepProps & { onPick: (type: VisitorType) => void }) {
   const t = useLabels();
+  const config = useConfig();
   return (
     <Flex vertical gap={16}>
       <Typography.Title level={3} style={{ margin: 0, textAlign: 'center' }}>
@@ -309,6 +333,8 @@ export function TypeStep({
       >
         {types.map((type) => {
           const selected = state.typeId === type.id;
+          // What will really happen here: the type's flags with the site/gate overrides applied.
+          const flags = effectiveVisitFlags(type, config);
           return (
             <button
               key={type.id}
@@ -334,8 +360,10 @@ export function TypeStep({
                 {selected && <CheckCircleFilled aria-hidden="true" />} {type.name}
               </span>
               <span style={{ fontSize: 15, opacity: 0.95 }}>
-                {type.requiresApproval ? t('checkin.type.needsApproval') : t('checkin.type.direct')}
-                {type.photoRequired ? ` · ${t('checkin.type.photo')}` : ''}
+                {flags.requiresApproval
+                  ? t('checkin.type.needsApproval')
+                  : t('checkin.type.direct')}
+                {flags.photoRequired ? ` · ${t('checkin.type.photo')}` : ''}
               </span>
             </button>
           );
@@ -347,80 +375,94 @@ export function TypeStep({
 
 /* --------------------------------------------------------------------------------- details -- */
 
+/** Two equal columns for short fields (tablet / desktop). `minmax(0, 1fr)` stops long values widening a column. */
+const TWO_COLUMNS: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  columnGap: 20,
+};
+
 /** Step 4: visitor's name + the dynamic form of the chosen type. Errors show after a failed Next. */
 export function DetailsStep({
   state,
   patch,
   type,
   cfg,
+  context,
   showErrors,
 }: StepProps & { showErrors: boolean }) {
   const t = useLabels();
+  const { wide } = useCheckinLayout();
   if (!type) return null;
-  const result = validateCustomData(type.form.definition, state.customData);
+  const result = validateCustomData(type.form.definition, state.customData, context);
   const nameBad = showErrors && state.fullName.trim().length < 2;
   const mobileBad = showErrors && cfg.type !== 'MOBILE' && !isValidMobile(state.mobile);
   return (
-    <Flex vertical style={{ maxWidth: 640, margin: '0 auto', width: '100%' }}>
+    <Flex vertical style={{ maxWidth: wide ? undefined : 640, margin: '0 auto', width: '100%' }}>
       <Typography.Title level={3} style={{ marginTop: 0 }}>
         {t('checkin.details.title')} <TypeTag type={type} />
       </Typography.Title>
-      <div style={{ marginBottom: 20 }}>
-        <label
-          htmlFor="visitor-name"
-          style={{ display: 'block', fontWeight: 600, fontSize: 16, marginBottom: 6 }}
-        >
-          {t('checkin.name')}
-          <span aria-hidden="true" style={{ color: '#cf1322' }}>
-            {' *'}
-          </span>
-        </label>
-        <Input
-          id="visitor-name"
-          size="large"
-          autoComplete="off"
-          value={state.fullName}
-          status={nameBad ? 'error' : undefined}
-          placeholder={t('checkin.name.placeholder')}
-          onChange={(e) => patch({ fullName: e.target.value })}
-        />
-        {nameBad && (
-          <Typography.Text type="danger" role="alert">
-            {t('checkin.name.error')}
-          </Typography.Text>
-        )}
-      </div>
-      {cfg.type !== 'MOBILE' && (
+      {/* Name and contact number are short: side by side from 768 px (name alone stays full width). */}
+      <div style={wide && cfg.type !== 'MOBILE' ? TWO_COLUMNS : undefined}>
         <div style={{ marginBottom: 20 }}>
           <label
-            htmlFor="visitor-mobile"
+            htmlFor="visitor-name"
             style={{ display: 'block', fontWeight: 600, fontSize: 16, marginBottom: 6 }}
           >
-            {t('checkin.mobile.contact')}
+            {t('checkin.name')}
             <span aria-hidden="true" style={{ color: '#cf1322' }}>
               {' *'}
             </span>
           </label>
           <Input
-            id="visitor-mobile"
+            id="visitor-name"
             size="large"
-            inputMode="numeric"
             autoComplete="off"
-            maxLength={10}
-            value={state.mobile}
-            status={mobileBad ? 'error' : undefined}
-            onChange={(e) => patch({ mobile: e.target.value.replace(/\D/g, '') })}
+            value={state.fullName}
+            status={nameBad ? 'error' : undefined}
+            placeholder={t('checkin.name.placeholder')}
+            onChange={(e) => patch({ fullName: e.target.value })}
           />
-          {mobileBad && (
+          {nameBad && (
             <Typography.Text type="danger" role="alert">
-              {t('checkin.mobile.contact.error')}
+              {t('checkin.name.error')}
             </Typography.Text>
           )}
         </div>
-      )}
+        {cfg.type !== 'MOBILE' && (
+          <div style={{ marginBottom: 20 }}>
+            <label
+              htmlFor="visitor-mobile"
+              style={{ display: 'block', fontWeight: 600, fontSize: 16, marginBottom: 6 }}
+            >
+              {t('checkin.mobile.contact')}
+              <span aria-hidden="true" style={{ color: '#cf1322' }}>
+                {' *'}
+              </span>
+            </label>
+            <Input
+              id="visitor-mobile"
+              size="large"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={10}
+              value={state.mobile}
+              status={mobileBad ? 'error' : undefined}
+              onChange={(e) => patch({ mobile: e.target.value.replace(/\D/g, '') })}
+            />
+            {mobileBad && (
+              <Typography.Text type="danger" role="alert">
+                {t('checkin.mobile.contact.error')}
+              </Typography.Text>
+            )}
+          </div>
+        )}
+      </div>
       <DynamicForm
+        columns={wide ? 2 : 1}
         definition={type.form.definition}
         value={state.customData}
+        context={context}
         onChange={(customData) => patch({ customData })}
         errors={showErrors && !result.ok ? result.errors : undefined}
       />
@@ -430,39 +472,72 @@ export function DetailsStep({
 
 /* ----------------------------------------------------------------------------------- host -- */
 
-const PURPOSES = [
-  ['purpose.meeting', 'Meeting'],
-  ['purpose.delivery', 'Delivery'],
-  ['purpose.interview', 'Interview'],
-  ['purpose.maintenance', 'Maintenance'],
-  ['purpose.other', 'Other'],
-] as const;
+/** Built-in purposes, used when the tenant's snapshot has no PURPOSE list (offline, older API). */
+const BUILTIN_PURPOSES: readonly { code: string; key: LabelKey }[] = [
+  { code: 'MEETING', key: 'purpose.meeting' },
+  { code: 'DELIVERY', key: 'purpose.delivery' },
+  { code: 'INTERVIEW', key: 'purpose.interview' },
+  { code: 'MAINTENANCE', key: 'purpose.maintenance' },
+  { code: 'OTHER', key: 'purpose.other' },
+];
 
-/** Quick purpose chips + free text, used on the host step and the review step. */
+/** A purpose choice: the text shown and sent, and the lookup item it came from (if any). */
+export interface PurposeChoice {
+  id: string | null;
+  code: string;
+  text: string;
+}
+
+/**
+ * The purposes to offer, in the selected language. They come from the PURPOSE lookup list of the
+ * config snapshot (admin-managed, ADR-032); the text is, in order: the tenant's label override
+ * `lookup.PURPOSE.<CODE>` for this language, the built-in translation when the admin has not
+ * renamed the item, else the item's own label. Without a list the built-in five are offered.
+ */
+export function usePurposeChoices(): PurposeChoice[] {
+  const items = useLookup('PURPOSE');
+  const t = useLabels();
+  const { language, overrides } = useLanguage();
+  const asRecord = overrides as Readonly<Record<string, string | undefined>>;
+  if (!items) {
+    return BUILTIN_PURPOSES.map((p) => ({ id: null, code: p.code, text: t(p.key) }));
+  }
+  return items.map((item: SnapshotLookupItem) => {
+    const builtin = BUILTIN_PURPOSES.find((p) => p.code === item.code);
+    // The built-in Hindi text applies only while the admin has not renamed the English item.
+    const renamed = builtin ? item.label !== resolveLabel('en', builtin.key) : true;
+    const translated = builtin && language !== 'en' && !renamed ? t(builtin.key) : null;
+    return {
+      id: item.id,
+      code: item.code,
+      text: asRecord[`lookup.PURPOSE.${item.code}`] ?? translated ?? item.label,
+    };
+  });
+}
+
+/** Quick purpose chips (the PURPOSE lookup list) + free text, on the host step and the review step. */
 export function PurposePicker({
   value,
   onChange,
 }: {
   value: string;
-  onChange: (purpose: string) => void;
+  onChange: (purpose: string, purposeItemId: string | null) => void;
 }) {
   const t = useLabels();
+  const choices = usePurposeChoices();
   return (
     <Flex vertical gap={8}>
       <Flex gap={8} wrap>
-        {PURPOSES.map(([key]) => {
-          const text = t(key);
-          return (
-            <Tag.CheckableTag
-              key={key}
-              checked={value === text}
-              onChange={() => onChange(text)}
-              style={{ fontSize: 16, padding: '8px 16px', borderRadius: 20 }}
-            >
-              {text}
-            </Tag.CheckableTag>
-          );
-        })}
+        {choices.map((choice) => (
+          <Tag.CheckableTag
+            key={choice.code}
+            checked={value === choice.text}
+            onChange={() => onChange(choice.text, choice.id)}
+            style={{ fontSize: 16, padding: '8px 16px', borderRadius: 20 }}
+          >
+            {choice.text}
+          </Tag.CheckableTag>
+        ))}
       </Flex>
       <Input
         size="large"
@@ -470,14 +545,15 @@ export function PurposePicker({
         maxLength={200}
         placeholder={t('checkin.purpose.placeholder')}
         aria-label={t('checkin.purpose')}
-        onChange={(e) => onChange(e.target.value)}
+        // Free text is a purpose of its own: it no longer belongs to a lookup item.
+        onChange={(e) => onChange(e.target.value, null)}
       />
     </Flex>
   );
 }
 
 /** Step 5: host typeahead (recent hosts first when empty) and the purpose of the visit. */
-export function HostStep({ state, patch }: StepProps) {
+export function HostStep({ state, patch, lockHost }: StepProps) {
   const t = useLabels();
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -485,70 +561,99 @@ export function HostStep({ state, patch }: StepProps) {
     const id = setTimeout(() => setDebounced(search.trim()), 250);
     return () => clearTimeout(id);
   }, [search]);
-  const employees = useEmployees(debounced);
+  const employees = useEmployees(debounced, !lockHost);
+  const { wide } = useCheckinLayout();
 
   return (
-    <Flex vertical gap={16} style={{ maxWidth: 640, margin: '0 auto', width: '100%' }}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        {t('checkin.host.title')}
-      </Typography.Title>
-      <Input
-        size="large"
-        allowClear
-        prefix={<SearchOutlined />}
-        placeholder={t('checkin.host.search')}
-        aria-label={t('checkin.host.search')}
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-      <Flex vertical gap={8} aria-live="polite">
-        {employees.isLoading && <Skeleton active paragraph={{ rows: 3 }} />}
-        {employees.data?.length === 0 && <Alert type="info" title={t('checkin.host.none')} />}
-        {employees.data?.map((e) => {
-          const selected = state.host?.id === e.id;
-          return (
-            <button
-              key={e.id}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => patch({ host: e satisfies HostChoice })}
-              style={{
-                minHeight: 64,
-                textAlign: 'left',
-                padding: '8px 16px',
-                borderRadius: 12,
-                cursor: 'pointer',
-                border: selected ? '3px solid #1d4ed8' : '2px solid #d9d9d9',
-                background: selected ? 'rgba(29,78,216,0.08)' : 'transparent',
-                color: 'inherit',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-              }}
-            >
-              <VisitorAvatar fileId={null} name={e.name} size={44} />
-              <span style={{ flex: 1 }}>
-                <strong style={{ fontSize: 18 }}>{e.name}</strong>
-                <br />
-                <span style={{ opacity: 0.7 }}>{e.department ?? e.code}</span>
-              </span>
-              {selected && <CheckCircleFilled style={{ color: '#1d4ed8', fontSize: 24 }} />}
-            </button>
-          );
-        })}
-      </Flex>
-      {state.host && !employees.data?.some((e) => e.id === state.host?.id) && (
+    <div
+      style={{
+        // From 768 px: host search + list on the left, purpose on the right (no scrolling past the
+        // host list to reach the purpose). A phone keeps the original single column.
+        display: 'grid',
+        gridTemplateColumns: wide && !lockHost ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+        columnGap: 32,
+        rowGap: 16,
+        alignItems: 'start',
+        maxWidth: wide && !lockHost ? undefined : 640,
+        margin: '0 auto',
+        width: '100%',
+      }}
+    >
+      {lockHost && state.host ? (
         <Alert
           type="success"
           showIcon
-          title={t('checkin.host.selected', { name: state.host.name })}
+          title={t('inv.arrive.hostFixed', { name: state.host.name })}
         />
+      ) : (
+        <Flex vertical gap={16}>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            {t('checkin.host.title')}
+          </Typography.Title>
+          <Input
+            size="large"
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder={t('checkin.host.search')}
+            aria-label={t('checkin.host.search')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <Flex vertical gap={8} aria-live="polite">
+            {employees.isLoading && <Skeleton active paragraph={{ rows: 3 }} />}
+            {employees.data?.length === 0 && <Alert type="info" title={t('checkin.host.none')} />}
+            {employees.data?.map((e) => {
+              const selected = state.host?.id === e.id;
+              return (
+                <button
+                  key={e.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => patch({ host: e satisfies HostChoice })}
+                  style={{
+                    minHeight: 64,
+                    textAlign: 'left',
+                    padding: '8px 16px',
+                    borderRadius: 12,
+                    cursor: 'pointer',
+                    border: selected ? '3px solid #1d4ed8' : '2px solid #d9d9d9',
+                    background: selected ? 'rgba(29,78,216,0.08)' : 'transparent',
+                    color: 'inherit',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}
+                >
+                  <VisitorAvatar fileId={null} name={e.name} size={44} />
+                  <span style={{ flex: 1 }}>
+                    <strong style={{ fontSize: 18 }}>{e.name}</strong>
+                    <br />
+                    <span style={{ opacity: 0.7 }}>{e.department ?? e.code}</span>
+                  </span>
+                  {selected && <CheckCircleFilled style={{ color: '#1d4ed8', fontSize: 24 }} />}
+                </button>
+              );
+            })}
+          </Flex>
+          {state.host && !employees.data?.some((e) => e.id === state.host?.id) && (
+            <Alert
+              type="success"
+              showIcon
+              title={t('checkin.host.selected', { name: state.host.name })}
+            />
+          )}
+        </Flex>
       )}
-      <Typography.Title level={4} style={{ marginBottom: 0 }}>
-        {t('checkin.purpose')}
-      </Typography.Title>
-      <PurposePicker value={state.purpose} onChange={(purpose) => patch({ purpose })} />
-    </Flex>
+      <Flex vertical gap={16}>
+        <Typography.Title level={wide ? 3 : 4} style={{ margin: 0 }}>
+          {t('checkin.purpose')}
+        </Typography.Title>
+        <PurposePicker
+          value={state.purpose}
+          onChange={(purpose, purposeItemId) => patch({ purpose, purposeItemId })}
+        />
+      </Flex>
+    </div>
   );
 }
 
@@ -560,75 +665,149 @@ function reviewIdentifier(cfg: VisitorIdentifierConfig, state: CheckInState): st
   return n.ok ? maskVisitorIdentifier(cfg.type, n.value) : state.identifier;
 }
 
-/** Step 6: summary, the form version's consent text and the consent checkbox. */
-export function ReviewStep({ state, patch, type, cfg }: StepProps) {
+/** The consent card: the form version's consent text and the checkbox. */
+function ConsentCard({
+  state,
+  patch,
+  type,
+}: Pick<StepProps, 'state' | 'patch'> & { type: VisitorType }) {
   const t = useLabels();
+  return (
+    <Card styles={{ body: { padding: 16 } }} title={t('checkin.consent.title')}>
+      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 16 }}>
+        {type.form.definition.consentText}
+      </Typography.Paragraph>
+      <Checkbox
+        className="eg-big-check"
+        checked={state.consent}
+        onChange={(e) => patch({ consent: e.target.checked })}
+        style={{ fontSize: 20, alignItems: 'center' }}
+      >
+        <span style={{ fontSize: 20, fontWeight: 600 }}>{t('checkin.consent.agree')}</span>
+      </Checkbox>
+    </Card>
+  );
+}
+
+/** A flow step CONSENT placed away from the review: the consent on a screen of its own. */
+export function ConsentStep({ state, patch, type }: StepProps) {
+  const t = useLabels();
+  const { wide } = useCheckinLayout();
   if (!type) return null;
+  return (
+    <Flex vertical gap={16} style={{ maxWidth: wide ? 820 : 680, margin: '0 auto', width: '100%' }}>
+      <Typography.Title level={3} style={{ margin: 0 }}>
+        {t('checkin.consent.title')}
+      </Typography.Title>
+      <ConsentCard state={state} patch={patch} type={type} />
+    </Flex>
+  );
+}
+
+/**
+ * The last screen: summary, purpose, and (by default) the consent card. When the details no
+ * longer pass (a show-if rule on the purpose revealed a required field) it says so and offers the
+ * way back, instead of letting the server refuse the check-in.
+ */
+export function ReviewStep({
+  state,
+  patch,
+  type,
+  cfg,
+  context,
+  consentOnReview = true,
+  onFixDetails,
+}: StepProps & { consentOnReview?: boolean; onFixDetails?: () => void }) {
+  const t = useLabels();
+  const { wide } = useCheckinLayout();
+  if (!type) return null;
+  const detailsOk = validateCustomData(type.form.definition, state.customData, context).ok;
   const answers = type.form.definition.fields.filter((f) => {
     const v = state.customData[f.key];
     return v !== undefined && v !== '' && v !== null;
   });
   return (
-    <Flex vertical gap={16} style={{ maxWidth: 680, margin: '0 auto', width: '100%' }}>
+    <Flex
+      vertical
+      gap={16}
+      style={{ maxWidth: wide ? undefined : 680, margin: '0 auto', width: '100%' }}
+    >
       <Typography.Title level={3} style={{ margin: 0 }}>
         {t('checkin.review.title')}
       </Typography.Title>
-      <Card styles={{ body: { padding: 16 } }}>
-        <Flex gap={16} align="flex-start">
-          <VisitorAvatar
-            fileId={state.photoFileId}
-            name={state.fullName}
-            size={88}
-            shape="square"
-          />
-          <Descriptions
-            column={1}
-            size="small"
-            style={{ flex: 1 }}
-            styles={{ label: { width: 110 } }}
-          >
-            <Descriptions.Item label={t('checkin.name')}>
-              <strong style={{ fontSize: 18 }}>{state.fullName}</strong>
-            </Descriptions.Item>
-            {cfg.type !== 'MOBILE' && (
-              <Descriptions.Item label={cfg.label}>
-                {reviewIdentifier(cfg, state)}
+      {/* From 768 px: photo + details on the left, purpose + consent on the right. */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: wide ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+          gap: 24,
+          alignItems: 'start',
+        }}
+      >
+        <Card styles={{ body: { padding: 16 } }}>
+          <Flex gap={16} align="flex-start">
+            <VisitorAvatar
+              fileId={state.photoFileId}
+              name={state.fullName}
+              size={wide ? 140 : 88}
+              shape="square"
+            />
+            <Descriptions
+              column={1}
+              size="small"
+              style={{ flex: 1 }}
+              styles={{ label: { width: 110 } }}
+            >
+              <Descriptions.Item label={t('checkin.name')}>
+                <strong style={{ fontSize: 18 }}>{state.fullName}</strong>
               </Descriptions.Item>
-            )}
-            <Descriptions.Item label={t('checkin.mobile')}>{state.mobile}</Descriptions.Item>
-            <Descriptions.Item label={t('checkin.type')}>
-              <TypeTag type={type} />
-            </Descriptions.Item>
-            <Descriptions.Item label={t('checkin.host')}>{state.host?.name}</Descriptions.Item>
-            {answers.map((f) => (
-              <Descriptions.Item key={f.key} label={f.label}>
-                {typeof state.customData[f.key] === 'boolean'
-                  ? state.customData[f.key]
-                    ? t('common.yes')
-                    : t('common.no')
-                  : String(state.customData[f.key])}
+              {cfg.type !== 'MOBILE' && (
+                <Descriptions.Item label={cfg.label}>
+                  {reviewIdentifier(cfg, state)}
+                </Descriptions.Item>
+              )}
+              <Descriptions.Item label={t('checkin.mobile')}>{state.mobile}</Descriptions.Item>
+              <Descriptions.Item label={t('checkin.type')}>
+                <TypeTag type={type} />
               </Descriptions.Item>
-            ))}
-          </Descriptions>
+              <Descriptions.Item label={t('checkin.host')}>{state.host?.name}</Descriptions.Item>
+              {answers.map((f) => (
+                <Descriptions.Item key={f.key} label={f.label}>
+                  {typeof state.customData[f.key] === 'boolean'
+                    ? state.customData[f.key]
+                      ? t('common.yes')
+                      : t('common.no')
+                    : String(state.customData[f.key])}
+                </Descriptions.Item>
+              ))}
+            </Descriptions>
+          </Flex>
+        </Card>
+        <Flex vertical gap={16}>
+          <div>
+            <Typography.Text strong>{t('checkin.purpose')}</Typography.Text>
+            <PurposePicker
+              value={state.purpose}
+              onChange={(purpose, purposeItemId) => patch({ purpose, purposeItemId })}
+            />
+          </div>
+          {!detailsOk && (
+            <Alert
+              type="warning"
+              showIcon
+              title={t('checkin.review.detailsNeeded')}
+              action={
+                onFixDetails && (
+                  <Button size="large" onClick={onFixDetails}>
+                    {t('checkin.review.fixDetails')}
+                  </Button>
+                )
+              }
+            />
+          )}
+          {consentOnReview && <ConsentCard state={state} patch={patch} type={type} />}
         </Flex>
-      </Card>
-      <div>
-        <Typography.Text strong>{t('checkin.purpose')}</Typography.Text>
-        <PurposePicker value={state.purpose} onChange={(purpose) => patch({ purpose })} />
       </div>
-      <Card styles={{ body: { padding: 16 } }} title={t('checkin.consent.title')}>
-        <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 16 }}>
-          {type.form.definition.consentText}
-        </Typography.Paragraph>
-        <Checkbox
-          className="eg-big-check"
-          checked={state.consent}
-          onChange={(e) => patch({ consent: e.target.checked })}
-          style={{ fontSize: 20, alignItems: 'center' }}
-        >
-          <span style={{ fontSize: 20, fontWeight: 600 }}>{t('checkin.consent.agree')}</span>
-        </Checkbox>
-      </Card>
     </Flex>
   );
 }

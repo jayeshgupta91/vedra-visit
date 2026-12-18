@@ -4,17 +4,24 @@
  *
  * Mounted once in the host layout. Polls `GET /approvals/mine` every 3 s and, when a visit is
  * waiting, opens the full-screen RingOverlay, rings (looping WebAudio tone, only if the host
- * enabled alerts) and vibrates. Also puts the count in the tab title and the app badge. A visit
+ * enabled alerts) and vibrates. Also puts the count in the tab title. A visit
  * the host chose "Later" for stays quiet until a new one arrives.
  * Autoplay policy: sound needs one tap per page load; when alerts are enabled the first tap
  * anywhere re-unlocks the audio context. Governing permission: approval.decide (host area).
- * TODO(step-5): replace polling by Web Push + SSE.
+ * Since Step 5 the live stream (`approval.requested`) and Web Push make it instant; the 3 s poll
+ * (`useApprovalsMine`) stays as the safety net.
+ * Push "calls": a tap on an approval notification opens `/host/approvals?visit=<id>`, which brings
+ * that visit's overlay back even when it was snoozed; and when a visit is no longer waiting (decided
+ * here, elsewhere or timed out) its stay-until-acted-on notification is closed.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { closeStaleApprovalNotifications } from '@/pwa/closeApprovalNotifications';
 import { useApprovalsMine } from '@/api/visits';
 import { useCan } from '@/auth/authContext';
 import { createRinger, unlockAudio, type Ringer } from '@/lib/sound';
 import { useAlertsEnabled } from './alertsStore';
+import { DecisionNoticeBanner } from './DecisionNoticeBanner';
 import { RingOverlay } from './RingOverlay';
 
 /** Polls approvals and shows the ring overlay. Renders nothing when nothing is waiting. */
@@ -26,6 +33,27 @@ export function ApprovalRinger() {
   const pending = useMemo(() => query.data ?? [], [query.data]);
   const current = pending.find((v) => !snoozed.has(v.id)) ?? null;
   const ringer = useRef<Ringer | null>(null);
+  const [params] = useSearchParams();
+  const linked = params.get('visit');
+
+  // A notification tap names the visit: show its overlay again even if the host chose "Later".
+  useEffect(() => {
+    if (!linked) return;
+    // Functional update that returns the same set when nothing changes: no extra render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSnoozed((s) => {
+      if (!s.has(linked)) return s;
+      const next = new Set(s);
+      next.delete(linked);
+      return next;
+    });
+  }, [linked]);
+
+  // Close "incoming call" notifications of visits that are no longer waiting.
+  useEffect(() => {
+    if (!query.isSuccess) return;
+    void closeStaleApprovalNotifications(new Set(pending.map((v) => v.id)));
+  }, [query.isSuccess, pending]);
 
   // Re-unlock audio after a reload: the first tap anywhere counts as the user gesture.
   useEffect(() => {
@@ -47,27 +75,26 @@ export function ApprovalRinger() {
     };
   }, [currentId, alerts]);
 
-  // Tab title + app badge show how many visitors wait.
+  // The tab title shows how many visitors wait. The app icon badge is the unread notification
+  // count (features/notifications/NotificationBell.tsx), so the two never fight over it.
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\)\s*/, '');
     document.title = pending.length ? `(${pending.length}) ${base}` : base;
-    const nav = navigator as Navigator & {
-      setAppBadge?: (n?: number) => Promise<void>;
-      clearAppBadge?: () => Promise<void>;
-    };
-    if (pending.length) void nav.setAppBadge?.(pending.length).catch(() => undefined);
-    else void nav.clearAppBadge?.().catch(() => undefined);
     return () => {
       document.title = base;
     };
   }, [pending.length]);
 
-  if (!current) return null;
   return (
-    <RingOverlay
-      key={current.id}
-      visit={current}
-      onLater={() => setSnoozed((s) => new Set(s).add(current.id))}
-    />
+    <>
+      <DecisionNoticeBanner />
+      {current && (
+        <RingOverlay
+          key={current.id}
+          visit={current}
+          onLater={() => setSnoozed((s) => new Set(s).add(current.id))}
+        />
+      )}
+    </>
   );
 }

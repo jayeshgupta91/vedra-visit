@@ -21,6 +21,7 @@ import { errorLabelKey } from '@/api/errors';
 import { useCreateWatchlistEntry, useUpdateWatchlistEntry } from '@/api/security';
 import { Field } from '@/features/admin/users/fields';
 import type { LabelKey } from '@/i18n/en';
+import { WithHistory } from '@/features/audit/EntityHistory';
 import { useLabels } from '@/i18n/labels';
 import { WatchlistActionTag } from './WatchlistActionTag';
 import {
@@ -59,7 +60,9 @@ export function WatchlistDrawer({ open, entry, onClose, ...rest }: WatchlistDraw
       size={520}
       title={entry ? t('watchlist.edit.title') : t('watchlist.add')}
     >
-      <WatchlistForm key={entry?.id ?? 'new'} entry={entry} onClose={onClose} {...rest} />
+      <WithHistory entity="WatchlistEntry" id={entry?.id}>
+        <WatchlistForm key={entry?.id ?? 'new'} entry={entry} onClose={onClose} {...rest} />
+      </WithHistory>
     </Drawer>
   );
 }

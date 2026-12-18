@@ -3,11 +3,21 @@
  * @module web/components
  *
  * Shared full-page states: no access (403), not found (404) and a generic error with retry.
- * Plain language, one clear action (SYSTEM_DESIGN §9.1).
+ * Plain language, one clear action (SYSTEM_DESIGN §9.1). The connection page also offers the
+ * saved evacuation list (SYSTEM_DESIGN §9.2 "Emergency list offline") when this device has one.
  */
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Button, Result } from 'antd';
 import { Link } from 'react-router';
-import { useLabel } from '@/i18n/labels';
+import { useLabel, useLabels } from '@/i18n/labels';
+import { formatTime } from '@/lib/format';
+import type { InsideCopy } from '@/offline/insideCopy';
+import { insideCopy } from '@/offline/offlineSync';
+import { useOnlineStatus } from '@/pwa/online';
+import { PageSkeleton } from './PageSkeleton';
+
+// Only needed in an emergency with no connection: not part of this chunk's weight.
+const OfflineEvacuation = lazy(() => import('@/features/OfflineEvacuation'));
 
 /** "You do not have access": shown by `<RequirePermission>` when a permission is missing. */
 export function ForbiddenPage() {
@@ -40,6 +50,56 @@ export function NotFoundPage() {
             {useLabel('common.goHome')}
           </Button>
         </Link>
+      }
+    />
+  );
+}
+
+/**
+ * "Cannot connect": shown at startup when the session cannot be restored because the device is
+ * offline or the server cannot be reached. The title follows the live online state. The page
+ * retries by itself when the browser reports the connection is back (see AuthProvider).
+ *
+ * @param props.onRetry - Called by the "Try again" button.
+ */
+export function ConnectionProblemPage({ onRetry }: { onRetry: () => void }) {
+  const online = useOnlineStatus();
+  const t = useLabels();
+  const title = useLabel(online ? 'connection.title.server' : 'connection.title.offline');
+  const text = useLabel('connection.text');
+  const retry = useLabel('common.retry');
+  const [copy, setCopy] = useState<InsideCopy | null>(null);
+  const [showList, setShowList] = useState(false);
+  // A saved evacuation list stays reachable even though nobody can sign in right now: in an
+  // emergency the guard must not be locked out of "who is inside" by a network fault. The list
+  // is the guard's own saved copy, removed at logout (ADR-031).
+  useEffect(() => {
+    void insideCopy.loadAny().then(setCopy);
+  }, []);
+
+  if (showList && copy) {
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <OfflineEvacuation copy={copy} onBack={() => setShowList(false)} />
+      </Suspense>
+    );
+  }
+  return (
+    <Result
+      status="warning"
+      title={title}
+      subTitle={text}
+      extra={
+        <>
+          <Button type="primary" size="large" onClick={onRetry}>
+            {retry}
+          </Button>
+          {copy && (
+            <Button size="large" style={{ marginLeft: 12 }} onClick={() => setShowList(true)}>
+              {t('connection.openEvacuation', { time: formatTime(copy.savedAt) })}
+            </Button>
+          )}
+        </>
       }
     />
   );

@@ -5,7 +5,8 @@
  * Reports (DEMO_PLAN scene 8): choose a date range (quick ranges + two date inputs), see totals,
  * visits by type / day / hour and the top hosts as simple charts, and download the visitor
  * register as Excel (the export is audited by the server). The export button needs
- * `report.export`. Governing permission: report.view (route), report.export (button).
+ * `report.export`. Saved reports (own, shared, organisation-wide) apply or keep the range
+ * (`SavedReportsBar`, ADR-037). Governing permission: report.view (route), report.export (button).
  */
 import { useState } from 'react';
 import {
@@ -25,11 +26,13 @@ import {
 import { DownloadOutlined } from '@ant-design/icons';
 import { Can } from '@/auth/Can';
 import { errorLabelKey } from '@/api/errors';
+import { ErrorState } from '@/components/ErrorState';
 import { downloadReportExport, useReportSummary } from '@/api/visits';
 import { BarChart, HBarList } from '@/components/charts';
 import { useLabels } from '@/i18n/labels';
 import { daysAgoIso, todayIso } from '@/lib/format';
 import { useIsMobile } from '@/lib/useMediaQuery';
+import { SavedReportsBar } from '@/features/admin7/SavedReportsBar';
 
 const RANGES = { '7': 6, '30': 29, '90': 89 } as const;
 
@@ -131,12 +134,25 @@ export default function ReportsPage() {
           }}
         />
       </Flex>
+      <SavedReportsBar
+        view={{ range, from, to }}
+        valid={valid}
+        onApply={(v) => {
+          setRange(v.range);
+          setFrom(v.from);
+          setTo(v.to);
+        }}
+      />
       {exportError && (
         <Alert type="error" showIcon title={exportError} style={{ marginBottom: 12 }} />
       )}
       {!valid && <Alert type="warning" showIcon title={t('reports.rangeInvalid')} />}
       {valid && query.isError && (
-        <Alert type="error" showIcon title={t(errorLabelKey(query.error))} />
+        <ErrorState
+          error={query.error}
+          retrying={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
       )}
       {valid && query.isLoading && <Skeleton active paragraph={{ rows: 8 }} />}
       {r && (

@@ -60,6 +60,8 @@ describe('groupPermissions', () => {
       'visit.edit',
       'visit.view',
       'visit.view_all_sites',
+      'invite.create',
+      'invite.manage',
     ]);
     expect(groups.flatMap((g) => g.items)).toHaveLength(catalogue.length);
   });

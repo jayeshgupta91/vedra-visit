@@ -8,8 +8,9 @@
  * fetched from `GET /audit/entity/:entity/:id`).
  * Governing permission: audit.view (the data comes from audit endpoints).
  */
-import { Alert, Descriptions, Empty, Skeleton, Tag, Timeline, Typography } from 'antd';
-import { errorLabelKey } from '@/api/errors';
+import { Descriptions, Skeleton, Tag, Timeline, Typography } from 'antd';
+import { EmptyState } from '@/components/EmptyState';
+import { ErrorState } from '@/components/ErrorState';
 import { useEntityTimeline } from '@/api/visits';
 import { useLabels } from '@/i18n/labels';
 import { actionText } from './auditText';
@@ -61,9 +62,21 @@ export function AuditTimeline({ entity, id }: { entity: string; id: string }) {
   const t = useLabels();
   const query = useEntityTimeline(entity, id);
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 5 }} />;
-  if (query.isError) return <Alert type="error" showIcon title={t(errorLabelKey(query.error))} />;
+  if (query.isError) {
+    return (
+      <ErrorState
+        error={query.error}
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
+    );
+  }
   const items = query.data?.items ?? [];
-  if (items.length === 0) return <Empty description={t('audit.timeline.empty')} />;
+  if (items.length === 0) {
+    return (
+      <EmptyState title={t('audit.timeline.empty')} description={t('audit.timeline.empty.hint')} />
+    );
+  }
   return (
     <Timeline
       items={items.map((item) => ({

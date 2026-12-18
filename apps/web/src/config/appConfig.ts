@@ -2,33 +2,165 @@
  * @file config/appConfig.ts
  * @module web/config
  *
- * Static default of the tenant configuration snapshot the UI reads through `useConfig()`.
- * TODO(step-2): `ConfigProvider` replaces this with the real snapshot from `GET /config/snapshot`
- * (live-updated through SSE `config.changed`); the keys below are the ones step 1 needs and
- * will be defined in the shared config registry.
+ * What the screens read through `useConfig()`: the behaviour flags and timings of the tenant,
+ * derived from the config snapshot (`GET /config/snapshot`, kept current by `ConfigSync` and the
+ * SSE `config.changed` event). Before the first snapshot arrives, and when the API has none, the
+ * defaults below apply; they equal the registry defaults (packages/shared/src/config/registry.ts,
+ * checked by appConfig.spec.ts), so an untouched tenant behaves exactly as it always did.
+ *
+ * This file is in the guard route's first download, so it must not import the registry (Zod):
+ * the few defaults are repeated here and the spec keeps them honest.
  */
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useMemo } from 'react';
+import type { ConfigSnapshot } from '@entrygate/shared';
+import { useSnapshot } from './snapshotStore';
 
-/** The subset of tenant configuration used by the step-1 screens. */
+/** The behaviour flags and limits the screens use. */
 export interface AppConfig {
-  /** Shortest accepted employee PIN (the tenant PIN length is a setting, `auth.pinLength`). */
+  /** Shortest accepted employee PIN (a tenant setting later, `auth.pinLength`). */
   pinMinLength: number;
   /** Longest accepted employee PIN. */
   pinMaxLength: number;
+  /** `pwa.guardAutoUpdateIdleMinutes`: guard tablets apply an app update after this idle time; 0 = off. */
+  guardAutoUpdateIdleMinutes: number;
+  /** `approval.callHostAfterSeconds`: the waiting screen shows "Call host" after this many seconds. */
+  callHostAfterSeconds: number;
+  /** `approval.defaultTimeoutMinutes`: host answer time without a policy; null = no time limit. */
+  approvalDefaultTimeoutMinutes: number | null;
+  /** `visit.checkoutUndoSeconds`: how long after a check-out the guard may undo it; 0 = no undo. */
+  checkoutUndoSeconds: number;
+  /** `visit.offlineCheckoutMaxHours`: an offline check-out keeps its own time when sent within this many hours. */
+  offlineCheckoutMaxHours: number;
+  /** `live.pollSeconds`: refresh interval when instant updates are off or unavailable. */
+  pollSeconds: number;
+  /** `live.sseEnabled`: whether the screens open the live (server-sent events) stream. */
+  sseEnabled: boolean;
+  /** `i18n.defaultLocale`: language of a device that has not chosen one. */
+  defaultLocale: 'en' | 'hi';
+  /** `i18n.enabledLocales`: languages users may switch to. */
+  enabledLocales: readonly ('en' | 'hi')[];
+  /** `visit.photoRequired`: tenant/site/gate override; null = the visitor type decides. */
+  photoRequiredOverride: boolean | null;
+  /** `visit.requiresApproval`: override; null = the visitor type decides. */
+  requiresApprovalOverride: boolean | null;
+  /** `visit.maxDurationMinutes`: override; null = the visitor type decides. */
+  maxDurationOverride: number | null;
+  /** `invite.enabled`: hosts may pre-register visitors (invite entry points are hidden when off). */
+  inviteEnabled: boolean;
+  /** `invite.autoApprove`: invited visitors skip the host's approval at arrival. */
+  inviteAutoApprove: boolean;
+  /** `invite.maxDaysAhead`: how far ahead an invite can be booked. */
+  inviteMaxDaysAhead: number;
+  /** `invite.maxVisitorsPerInvite`: most people on one invite. */
+  inviteMaxVisitors: number;
+  /** `branding.appName`, or null to keep the built-in name. */
+  brandAppName: string | null;
+  /** `branding.logoUrl`, or null. */
+  brandLogoUrl: string | null;
+  /** `branding.primaryColor`, or null for the built-in blue. */
+  brandPrimaryColor: string | null;
 }
 
 /** Defaults, equal to the registry defaults the API uses. */
 export const DEFAULT_APP_CONFIG: AppConfig = {
   pinMinLength: 4,
   pinMaxLength: 8,
+  guardAutoUpdateIdleMinutes: 2,
+  callHostAfterSeconds: 60,
+  approvalDefaultTimeoutMinutes: null,
+  checkoutUndoSeconds: 120,
+  offlineCheckoutMaxHours: 24,
+  pollSeconds: 5,
+  sseEnabled: true,
+  defaultLocale: 'en',
+  enabledLocales: ['en', 'hi'],
+  photoRequiredOverride: null,
+  requiresApprovalOverride: null,
+  maxDurationOverride: null,
+  inviteEnabled: true,
+  inviteAutoApprove: true,
+  inviteMaxDaysAhead: 30,
+  inviteMaxVisitors: 20,
+  brandAppName: null,
+  brandLogoUrl: null,
+  brandPrimaryColor: null,
 };
 
-const ConfigContext = createContext<AppConfig>(DEFAULT_APP_CONFIG);
+function num(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+function bool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+function triState(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null;
+}
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+function locale(value: unknown, fallback: 'en' | 'hi'): 'en' | 'hi' {
+  return value === 'en' || value === 'hi' ? value : fallback;
+}
 
-/** Context provider for the config snapshot (used by tests and by the step-2 provider). */
-export const AppConfigProvider = ConfigContext.Provider;
+/**
+ * Builds the {@link AppConfig} from a snapshot. Defensive on purpose: a value of the wrong type
+ * (an API/web version mismatch) falls back to the default instead of breaking a guard screen.
+ *
+ * @param snapshot - The snapshot, or null before it loaded.
+ * @returns The effective config.
+ */
+export function deriveAppConfig(snapshot: ConfigSnapshot | null): AppConfig {
+  if (!snapshot) return DEFAULT_APP_CONFIG;
+  const v = snapshot.values;
+  const locales = Array.isArray(v['i18n.enabledLocales'])
+    ? (v['i18n.enabledLocales'] as unknown[]).filter(
+        (l): l is 'en' | 'hi' => l === 'en' || l === 'hi',
+      )
+    : [];
+  const D = DEFAULT_APP_CONFIG;
+  return {
+    ...D,
+    guardAutoUpdateIdleMinutes: num(
+      v['pwa.guardAutoUpdateIdleMinutes'],
+      D.guardAutoUpdateIdleMinutes,
+    ),
+    callHostAfterSeconds: num(v['approval.callHostAfterSeconds'], D.callHostAfterSeconds),
+    approvalDefaultTimeoutMinutes:
+      typeof v['approval.defaultTimeoutMinutes'] === 'number'
+        ? v['approval.defaultTimeoutMinutes']
+        : null,
+    checkoutUndoSeconds: num(v['visit.checkoutUndoSeconds'], D.checkoutUndoSeconds),
+    offlineCheckoutMaxHours: num(v['visit.offlineCheckoutMaxHours'], D.offlineCheckoutMaxHours),
+    pollSeconds: Math.max(3, num(v['live.pollSeconds'], D.pollSeconds)),
+    sseEnabled: bool(v['live.sseEnabled'], D.sseEnabled),
+    defaultLocale: locale(v['i18n.defaultLocale'], D.defaultLocale),
+    enabledLocales: locales.length > 0 ? locales : D.enabledLocales,
+    photoRequiredOverride: triState(v['visit.photoRequired']),
+    requiresApprovalOverride: triState(v['visit.requiresApproval']),
+    maxDurationOverride:
+      typeof v['visit.maxDurationMinutes'] === 'number' ? v['visit.maxDurationMinutes'] : null,
+    inviteEnabled: bool(v['invite.enabled'], D.inviteEnabled),
+    inviteAutoApprove: bool(v['invite.autoApprove'], D.inviteAutoApprove),
+    inviteMaxDaysAhead: num(v['invite.maxDaysAhead'], D.inviteMaxDaysAhead),
+    inviteMaxVisitors: num(v['invite.maxVisitorsPerInvite'], D.inviteMaxVisitors),
+    brandAppName: text(v['branding.appName']),
+    brandLogoUrl: text(v['branding.logoUrl']),
+    brandPrimaryColor: text(v['branding.primaryColor']),
+  };
+}
 
-/** Reads behaviour flags and limits from the config snapshot. Never hard-code them. */
+/** Lets tests (and previews) pin a config instead of the snapshot. */
+const ConfigOverrideContext = createContext<AppConfig | null>(null);
+
+/** Provides a fixed config to its subtree (tests). The app itself reads the snapshot store. */
+export const AppConfigProvider = ConfigOverrideContext.Provider;
+
+/**
+ * Reads behaviour flags and limits from the config snapshot. Never hard-code them
+ * (CONVENTIONS §7). Re-renders when the snapshot changes (admin edit, SSE `config.changed`).
+ */
 export function useConfig(): AppConfig {
-  return useContext(ConfigContext);
+  const pinned = useContext(ConfigOverrideContext);
+  const snapshot = useSnapshot();
+  return useMemo(() => pinned ?? deriveAppConfig(snapshot), [pinned, snapshot]);
 }

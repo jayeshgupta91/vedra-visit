@@ -167,7 +167,7 @@ SYSTEM default (code)
                   └─ VISITOR TYPE        (only for keys that declare this scope)
 ```
 
-Resolution: `resolve(key, {tenant, site, gate, visitorType})` returns the most specific value that is set. The admin UI shows where each value comes from ("inherited from Site HQ") with an Override / Reset control.
+Resolution: `resolve(key, {tenant, site, gate, visitorType, role})` returns the most specific value that is set, in the order **GATE → SITE → VISITOR_TYPE → ROLE → TENANT → registry default**, using only the scopes the key declares (implemented, ADR-032: `ConfigService`, shared `resolveOverride`). The admin UI shows where each value comes from ("inherited from Site HQ") with an Override / Reset control.
 
 ### 5.3 Registry entry (example)
 
@@ -298,7 +298,7 @@ Recipients: `HOST, HOST_MANAGER, CURRENT_APPROVER, ROLE:<code>, GATE_GUARDS, USE
 
 ### 5.9 How the config is served
 
-- **API:** the resolver keeps an in-memory cache keyed by `(tenant, version)`. Any config write bumps the tenant config version and clears the cache. There is one instance, so no Redis is needed.
+- **API:** the resolver keeps an in-memory cache keyed by `(tenant, version)`. Any config write bumps the tenant config version and clears the cache (after commit); a cached tenant re-reads its version at most every 5 s as a safety net for seed/SQL writes. There is one instance, so no Redis is needed.
 - **UI:** at login and on change, the web app fetches `GET /config/snapshot`, the resolved config for the user's site and role, with an ETag. An SSE event `config.changed` tells open screens to refresh, so admin changes reach the guard tablets within seconds.
 - **Safety:**
   - forms and policies have Draft → Publish, with a preview
@@ -306,10 +306,52 @@ Recipients: `HOST, HOST_MANAGER, CURRENT_APPROVER, ROLE:<code>, GATE_GUARDS, USE
   - one-click rollback
   - every change is in the audit log
 
+### 5.9a Implemented registry (Steps 2–3, ADR-032)
+
+Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_entries` (one row per key + scope); every write appends `config_history` and a `CONFIG.*` audit record in the same transaction.
+
+| Key | Type / range | Default | Scopes |
+|---|---|---|---|
+| `visit.requiresApproval` · `visit.photoRequired` | boolean or null (null = visitor-type column) | null | TENANT, SITE, GATE |
+| `visit.maxDurationMinutes` | 15–1440 or null (null = visitor-type column) | null | TENANT, SITE, GATE |
+| `visit.overstayGraceMinutes` | 0–240 | 0 | TENANT, SITE |
+| `visitor.identifier` | VisitorIdentifierConfig (ADR-024) | MOBILE | TENANT |
+| `approval.callHostAfterSeconds` | 0–3600 (guard "call host" countdown) | 60 | TENANT, SITE, GATE |
+| `badge.numberFormat` | pattern: `{SITE}`, date tokens, one `{SEQ:4..6}` | `{SITE}-{YYMMDD}-{SEQ:4}` | TENANT, SITE |
+| `live.sseEnabled` · `live.pollSeconds` | boolean · 3–120 | true · 5 | TENANT |
+| `auth.lockout.maxAttempts` · `auth.lockout.minutes` | 3–20 · 1–1440 | 5 · 15 | TENANT |
+| `auth.sessionDays` | 1–90 (refresh-token lifetime; resolved for the user's role at login and on every refresh rotation, ADR-038 addendum) | 7 | TENANT, ROLE |
+| `auth.password.minLength` | 10–64 (raises the schema floor) | 10 | TENANT |
+| `retention.imageDays` · `retention.visitAnonymiseDays` | 1–3650 · 30–3650 | 90 · 365 | TENANT, VISITOR_TYPE |
+| `audit.retentionDays` | 365–3650 | 1095 | TENANT |
+| `branding.appName` · `branding.logoUrl` · `branding.primaryColor` | text · https or /path · #RRGGBB | Vedra Visit · `/brand/vedra-mark.svg` · `#1d4ed8` | TENANT (colour also SITE) |
+| `i18n.defaultLocale` · `i18n.enabledLocales` | en / hi | en · [en, hi] | TENANT, SITE (+GATE for default) |
+| `pwa.guardAutoUpdateIdleMinutes` | 0–60 | 2 | TENANT |
+| `integrations.webhookSigningSecret` | secret (encrypted, never returned) | null | TENANT |
+| `visit.checkoutUndoSeconds` | 0–600 (0 = no undo) | 120 | TENANT, SITE, GATE |
+| `visit.offlineCheckoutMaxHours` | 1–72 (oldest accepted `clientCheckedOutAt`) | 24 | TENANT, SITE |
+| `approval.policyId` | approval policy uuid or null (forces a policy; not portable in bundles) | null | TENANT, SITE, GATE, VISITOR_TYPE |
+| `approval.fallbackApprover` | `ROLE:<CODE>` · `USER:<uuid>` or null | null | TENANT, SITE |
+| `approval.defaultTimeoutMinutes` | 1–1440 or null (step timeout when a step has none) | null | TENANT, SITE |
+| `notify.retentionDays` | 7–365 (housekeeping of finished notification rows) | 90 | TENANT |
+| `branding.shortName` · `branding.backgroundColor` | ≤ 12 chars · #RRGGBB (PWA manifest) | Vedra Visit · `#ffffff` | TENANT |
+| `maintenance.nightlyHour` | 0–23 (local hour of the nightly jobs, first site's zone) | 2 | TENANT |
+| `invite.enabled` · `invite.autoApprove` | boolean · boolean (arrival skips the approval chain) | true · true | TENANT, SITE |
+| `invite.maxDaysAhead` · `invite.maxVisitorsPerInvite` | 1–365 · 1–20 | 30 · 20 | TENANT, SITE |
+| `invite.arrivalEarlyMinutes` · `invite.arrivalLateMinutes` | 0–720 · 0–1440 (arrival grace; late also = no-show cut-off) | 120 · 240 | TENANT, SITE |
+
+- `visitor.identifier` falls back to the legacy `tenants.settings.visitorIdentifier` until it is saved through Config Core (the save removes the legacy copy).
+- Sensitive keys: AES-256-GCM with `CONFIG_ENCRYPTION_KEY`, AAD bound to tenant/key/scope; shown as `{isSet}`, history `{"encrypted":true}`, not in the snapshot, not restorable by rollback.
+- The login rate limit is deliberately not a key (per IP, before the tenant is known).
+- **Rules (§5.5) are evaluated by our own whitelisted evaluator** (`packages/shared/src/rules/json-logic.ts`), the same code in browser and API. Operators: `var == != === !== ! !! and or if ?: < <= > >= in + - * / % min max cat`; depth ≤ 12, ≤ 300 nodes. Form `showIf` sees `form.<key>` and `visit.typeCode|siteCode|gateCode|purpose`; hidden fields are neither validated nor stored. Flow `enabledIf` also sees `config.<key>`.
+- **Live updates:** SSE `GET /events?ticket=` (ticket from `POST /events/ticket`, single use, 30 s). Events: `ready`, `config.changed {version, siteId}`, `visit.updated {visitId, siteId, status}`, `approval.requested {visitId, siteId}`, `invite.updated {inviteId, siteId}` (to the host, `invite.manage` users and the site's guards); ids and status only. Heartbeat comment every 25 s.
+
 ### 5.10 Presets and bundles
 
 - `presets/*.json` contain visitor types, forms, flows, policies, notification rules, lookups and badges for a type of business (office, factory, hospital, school, residential society).
 - **New tenant = choose a preset, then adjust.** Export a tenant's config as a bundle to copy it to another site or client, or to keep as a backup.
+- **Built (Step 7, ADR-034):** presets `office`, `factory`, `hospital` live in `packages/shared/src/presets` (school / residential later). Bundle schema `ConfigBundleSchema` (`packages/shared/src/contracts/bundles.ts`): sections settings (TENANT-scope, non-sensitive, portable keys only), lookups, labels, badgeTemplates, approvalPolicies, visitorTypes (with form definition and policy / badge names), flows (tenant- or type-scoped), notificationRules, notificationTemplates. Everything is matched by **natural key** (code, name, event+channel+locale, key+locale); there are no row ids in a bundle.
+- Import = validate (schema, duplicate keys, setting values, references to users / policies / badges / types) → plan per item (CREATE / UPDATE with changed fields / UNCHANGED) → apply. `dryRun: true` runs the same code in a read-only transaction and returns the plan. Apply is ONE ConfigChangeService transaction: per-entity `config_history` rows (action `IMPORTED`), one `Bundle` history row, one `CONFIG.BUNDLE_IMPORTED` / `CONFIG.PRESET_APPLIED` audit record with counts, one config version bump. **Import never deletes.**
 
 ### 5.11 Guardrails (so flexibility doesn't break things)
 
@@ -371,13 +413,25 @@ The notification's action buttons call the API from the service worker with the 
 
 Ladder steps and approval timeouts are rows in `scheduled_tasks (run_at, type, payload, status)`. A 15-second poller picks up due tasks inside a transaction (`FOR UPDATE SKIP LOCKED`). This survives an API restart, unlike in-memory timers.
 
+**As built (Steps 5–7, ADR-034):**
+
+- **Scheduler** (`apps/api/src/modules/scheduler`): one poller per API process, started in `main.ts` after `listen` (`SCHEDULER_ENABLED`, `SCHEDULER_POLL_SECONDS` 2–300, default 15), stopped on shutdown after the running tick. A tick: reclaim RUNNING tasks locked > 10 min → plan recurring tasks (dedupe keys) → claim due tasks (`run_at <= clock_timestamp()`, DB clock, `FOR UPDATE SKIP LOCKED`) → run each handler in `RequestContext.runAsSystem({ tenantId })`. Failures retry with backoff (30 s … 1 h); the last failure marks FAILED and writes `SYSTEM.JOB_FAILED`. Task types: `APPROVAL_TIMEOUT`, `NOTIFY_LADDER_STEP`, `OVERSTAY_SCAN` (every 5 min), nightly at `maintenance.nightlyHour`: `AUDIT_VERIFY`, `RETENTION_PURGE`, `VISIT_ANONYMISE`, `AUDIT_ARCHIVE`, `HOUSEKEEPING`. Manual runs: `POST /admin/jobs/:type/run`.
+- **Policy selection** (first match): `approval.policyId` setting (gate → site → type → tenant) → the visitor type's linked policy (when approval is required) → active policies whose `when` rule matches, by priority then name → implicit single HOST step (when approval is required) → no approval. `autoApproveIf` approves at once (`APPROVAL.AUTO_APPROVED`).
+- **Modes:** `ESCALATION` (default; first decision ends the chain, a timeout opens the next step) and `SEQUENTIAL` (every step must approve; any rejection ends it). Each step lists any-of approvers (HOST, HOST_MANAGER, `ROLE:<CODE>`, `USER:<uuid>`); one PENDING row each, the first answer wins and siblings become SKIPPED. No approver → step `fallback` → `approval.fallbackApprover` → step skipped (`APPROVAL.ESCALATED`, reason NO_APPROVER). Step timeout = step `timeoutMinutes` → `approval.defaultTimeoutMinutes` → none (wait).
+- **Final timeout** (`onFinalTimeout`): WAIT (last step stays open), GUARD_OVERRIDE (rows TIMED_OUT, visit stays PENDING_APPROVAL; a guard with `visit.checkin` may admit via `/visits/:id/override` with a reason), AUTO_APPROVE, AUTO_REJECT. A running chain keeps the policy version it started with.
+- **Notification router** (`modules/notifications`): event → active rules for the event → recipients (≤ 50; HOST, HOST_MANAGER, CURRENT_APPROVER, GATE_GUARDS, ROLE:, USER:) → one outbox row per recipient × channel for rung 0, later rungs as `NOTIFY_LADDER_STEP` tasks. `stopWhen: APPROVAL_DECIDED` is re-checked when a rung fires, and a decision cancels pending rungs. Quiet hours (site zone) skip loud channels only (PUSH, IN_APP_RING, SMS, WHATSAPP, VOICE); IN_APP still lands in the inbox. Built-in channels (IN_APP, IN_APP_RING, GUARD_CALL, CONSOLE, PUSH) are on unless a `channel_configs` row disables them; EMAIL / SMS / WHATSAPP / VOICE rows are SKIPPED (`CHANNEL_NOT_AVAILABLE`) until providers exist. In-app rows carry ids and status only; the inbox renders the template text at read time.
+- **Defaults and recovery (ADR-040):** every tenant gets the default rules and templates (seed, or migration `notification_defaults` for tenants with none; single source `notification-defaults.ts`). Outbox rows left SENDING > 5 min (process died) go back to PENDING, or FAILED + `NOTIFY.FAILED` when out of attempts, at the start of the next sender pass.
+- **Web Push:** VAPID keys in `.env` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`); without them PUSH rows are SKIPPED (`PUSH_NOT_CONFIGURED`). Endpoints must be https on a known push service host (`PUSH_SERVICE_HOSTS`: FCM, Mozilla autopush, Windows WNS, Apple), default port, no credentials (SSRF guard). Payload = `PushPayloadSchema` (event, visitId/approvalId, rendered whitelisted template, `url`, APPROVE/REJECT actions); never personal data. 404/410 removes the subscription.
+- **Live events added:** `approval.escalated {visitId, siteId, stepIndex}`, `approval.callHost {visitId, siteId}` (gate), `notification.created {notificationId, event}` (user stream).
+- **Maintenance jobs:** see §11.4 (archive) and §5.9a (retention keys). OVERSTAY_SCAN flags each visit once per expected time (`VISIT.OVERSTAY_FLAGGED`) and raises the OVERSTAY event; RETENTION_PURGE clears photo references (longest `retention.imageDays` among the types that used the photo) and deletes the bytes after commit; VISIT_ANONYMISE clears answers, ID mask/hash, photo and approval remarks of finished visits past `retention.visitAnonymiseDays` and wipes visitors with no personal visit left; HOUSEKEEPING removes finished tasks after 7 days and notifications after `notify.retentionDays`.
+
 ---
 
 ## 7. Data model
 
 All tables have `id (uuid)`, `tenant_id`, `created_at`, `updated_at` unless noted. Every query filters by `tenant_id` through a tenant-scoped Prisma helper. The helper is `TenantPrismaService.client` (`apps/api/src/common/prisma/tenant-scope.ts`): a Prisma extension that adds the RequestContext tenant to every `where`, sets it on creates and throws on cross-tenant filters or tenant moves. The base `PrismaService` is used only for the few deliberate cross-tenant lookups (login by email, refresh by token hash, boot) and by AuditService, each with a comment saying why.
 
-Implemented so far: migration `init_org_access_audit` (step 1): the *Organisation & access* tables except `push_subscriptions`, plus `refresh_tokens`, `audit_logs` and `audit_checkpoints`. Migration `visitor_identifier` (D2b, ADR-024): `tenants.settings` and the `visitors.identifier_*` columns. Migration `watchlist_management` (D2d, ADR-026): `watchlist.id_number_masked`. Migration `visits_core` (demo track D1, docs/DEMO_PLAN.md): `visitor_types`, `form_versions`, `visitors`, `files`, `visits`, `approvals`, `watchlist`, `counters`, in the **simplified demo shape** marked "demo track" below (DEMO_PLAN §5: visitor-type flags as columns, no `forms` table, single-step approvals); Step 2+ moves them to the full design. `apps/api/prisma/schema.prisma` and its migrations are the exact definition; this section is the overview. Conventions: UUID v7 ids generated by the app (no DB default); `timestamptz(3)`; code-list columns are text + CHECK constraints (ADR-014); every tenant table has an index starting with `tenant_id`.
+Implemented so far: migration `init_org_access_audit` (step 1): the *Organisation & access* tables except `push_subscriptions`, plus `refresh_tokens`, `audit_logs` and `audit_checkpoints`. Migration `visitor_identifier` (D2b, ADR-024): `tenants.settings` and the `visitors.identifier_*` columns. Migration `watchlist_management` (D2d, ADR-026): `watchlist.id_number_masked`. Migration `visits_core` (demo track D1, docs/DEMO_PLAN.md): `visitor_types`, `form_versions`, `visitors`, `files`, `visits`, `approvals`, `watchlist`, `counters`, in the **simplified demo shape** marked "demo track" below (DEMO_PLAN §5: visitor-type flags as columns, no `forms` table, single-step approvals). The four migrations `config_core`, `forms_flows_badges`, `approvals_notifications` and `retention_archive` (ADR-029) **add every remaining table of Steps 2, 3, 5 and 6 additively** (all marked "built" below): new columns on existing tables are nullable or defaulted, so the demo-track API still works unchanged until the step backends switch to them. `apps/api/prisma/schema.prisma` and its migrations are the exact definition; this section is the overview. Conventions: UUID v7 ids generated by the app (no DB default); `timestamptz(3)`; code-list columns are text + CHECK constraints (ADR-014); every tenant table has an index starting with `tenant_id`.
 
 ```
 ── Organisation & access
@@ -392,38 +446,66 @@ users                id, name, phone?, email? (lowercase), employee_code?, passw
                      role_id, site_ids uuid[], employee_id? UNIQUE, is_active,
                      failed_login_count, locked_until?, last_login_at?
                      UNIQUE(tenant_id, email), UNIQUE(tenant_id, employee_code), INDEX(email) for login
-employees            id, code, name, phone?, email?, department? (free text until step 2 →
-                     department_item_id), manager_id?, site_id, is_active   UNIQUE(tenant_id, code)  ← hosts
-refresh_tokens       id, user_id, token_hash UNIQUE (SHA-256), family_id, expires_at, revoked_at?,
+employees            id, code, name, phone?, email?, department? (free text, still what the API uses),
+                     department_item_id? (→ lookup_items DEPARTMENT; built, not yet populated),
+                     manager_id?, site_id, is_active   UNIQUE(tenant_id, code)  ← hosts
+refresh_tokens       id, user_id, token_hash UNIQUE (HMAC-SHA256 keyed with JWT_REFRESH_SECRET), family_id, expires_at, revoked_at?,
                      replaced_by_id?, created_ip?, user_agent?, device_id?, created_at   (no updated_at)
                      ← rotation; reuse of a rotated token revokes the whole family (30 s grace, ADR-019)
-push_subscriptions   id, user_id, endpoint, p256dh, auth, user_agent, last_ok_at, failed_count
+push_subscriptions   id, user_id (CASCADE), endpoint UNIQUE (https), p256dh, auth, user_agent?, device_id?,
+                     last_seen_at, last_ok_at?, failed_count   INDEX(tenant_id, user_id)   (built, Step 5)
 
-── Configuration
-config_entries       id, key, scope_type (TENANT|SITE|GATE|VISITOR_TYPE), scope_id?, value jsonb,
-                     version int, updated_by    UNIQUE(tenant_id, key, scope_type, scope_id)
-config_history       id, entity, entity_id, version, before jsonb, after jsonb, changed_by, at
-visitor_types        id, code, name, color, icon, form_id, flow_id, approval_policy_id?,
-                     badge_template_id, sort_order, is_active
-  ↳ demo track (built): code (UPPER_SNAKE, CHECK), name, color (#RRGGBB, CHECK), requires_approval,
+── Configuration (built: config_core, forms_flows_badges, approvals_notifications; ADR-029)
+config_entries       id, key (dotted camelCase), scope_type (TENANT|SITE|GATE|VISITOR_TYPE|ROLE),
+                     scope_id (NOT NULL; = tenant_id for TENANT), value jsonb? | is_encrypted +
+                     value_enc bytea (AES-GCM, exactly one of the two), version ≥1, updated_by?
+                     UNIQUE(tenant_id, key, scope_type, scope_id); only overrides, defaults are in code
+config_history       id, entity (ConfigEntry|Form|CheckinFlow|BadgeTemplate|ApprovalPolicy|
+                     NotificationRule|NotificationTemplate|ChannelConfig|LookupList|LookupItem|
+                     LabelOverride|VisitorType|Bundle), entity_id text, config_key?/scope_type?/scope_id?
+                     (set iff ConfigEntry), version, action (CREATED|UPDATED|DELETED|DRAFT_SAVED|PUBLISHED|
+                     ROLLED_BACK|IMPORTED), before?, after? (secrets as {"encrypted":true}),
+                     changed_by?, changed_by_name?, reason? (≥5 chars for ROLLED_BACK), request_id?,
+                     rollback_of_id?, at     APPEND-ONLY (trigger + app role INSERT/SELECT only)
+visitor_types        code (UPPER_SNAKE, CHECK), name, color (#RRGGBB, CHECK), requires_approval,
                      photo_required, max_duration_minutes (15–1440), is_active, sort_order,
-                     published_form_version_id? UNIQUE        UNIQUE(tenant_id, code)
-forms                id, name, published_version_id?                   ← not built in the demo track
-form_versions        id, form_id, version, status (DRAFT|PUBLISHED|ARCHIVED), definition jsonb
-  ↳ demo track (built): visitor_type_id, version ≥1, definition jsonb (FormDefinition), consent_text_hash,
+                     published_form_version_id? UNIQUE (the live form), badge_template_id? (NULL =
+                     tenant default), approval_policy_id?        UNIQUE(tenant_id, code)
+forms                id, visitor_type_id UNIQUE (1:1), name, draft_definition?, draft_updated_by?,
+                     draft_updated_at? (set iff draft)   ← draft only; live = visitor_types pointer
+form_versions        visitor_type_id, form_id (filled by trigger form_versions_fill_form when omitted;
+                     CHECK NOT NULL), version ≥1, definition jsonb (FormDefinition), consent_text_hash,
                      created_by?, created_at (no updated_at)   UNIQUE(visitor_type_id, version)
                      IMMUTABLE: trigger form_versions_immutable blocks changing definition /
-                     consent_text_hash / version / visitor_type_id; publishing inserts a new row
-checkin_flows        id, name, definition jsonb, version
-approval_policies    id, name, priority, definition jsonb, is_active, version
-notification_rules   id, event, definition jsonb, is_active, version
-templates            id, event, channel, locale, title, body          ← {{visitor.name}} placeholders
-channel_configs      id, channel, is_enabled, settings jsonb, secrets_enc bytea
-lookup_lists         id, code, name                                   ← DEPARTMENT, PURPOSE, ID_TYPE …
-lookup_items         id, list_id, code, label, sort_order, is_active, meta jsonb
-label_overrides      id, locale, key, text
-badge_templates      id, name, paper, definition jsonb
-saved_reports        id, name, owner_id?, definition jsonb
+                     consent_text_hash / version / visitor_type_id / form_id; publishing inserts a new row
+checkin_flows        id, name, visitor_type_id?, site_id?, gate_id? (needs site), definition
+                     {steps:[{id, required?, skippable?, enabledIf?}]}, version ≥1, draft_definition?,
+                     is_active, published_at, published_by?
+                     one ACTIVE flow per (tenant, type, site, gate) NULLS NOT DISTINCT; most specific wins
+approval_policies    id, name UNIQUE/tenant, priority (0–10000, lower first), definition {when?,
+                     autoApproveIf?, steps:[{approver, timeoutMinutes}] (1–20)}, on_final_timeout
+                     (WAIT|GUARD_OVERRIDE|AUTO_APPROVE|AUTO_REJECT), is_active, version, draft_definition?
+notification_rules   id, name UNIQUE/tenant, event, recipient (HOST|HOST_MANAGER|CURRENT_APPROVER|
+                     GATE_GUARDS|ROLE:<CODE>|USER:<uuid>), definition {ladder:[…] ≥1, stopWhen?,
+                     quietHours?}, is_active, version
+notification_templates id, event, channel, locale, title (≤120), body (≤2000), is_active, version
+                     UNIQUE(tenant_id, event, channel, locale)   ← no personal-data placeholders in
+                     PUSH/IN_APP: {{visitorType}} {{gate}} {{site}} {{badgeNo}} {{decision}} {{minutes}}
+channel_configs      id, channel, is_enabled, settings jsonb, secrets_enc bytea?, secrets_key_id? (both
+                     or neither), version      UNIQUE(tenant_id, channel)
+lookup_lists         id, code (UPPER_SNAKE), name, description?, is_system, is_active  UNIQUE(tenant_id, code)
+lookup_items         id, list_id (CASCADE), code, label, sort_order, is_active, meta jsonb
+                     UNIQUE(list_id, code)            ← DEPARTMENT, PURPOSE, ID_TYPE, VEHICLE_TYPE, MATERIAL
+label_overrides      id, locale (en, hi, en-IN …), key, text, updated_by?   UNIQUE(tenant_id, locale, key)
+badge_templates      id, name UNIQUE/tenant, paper (THERMAL_58|THERMAL_80|A6|A4), copies 1–5,
+                     definition {blocks:[…]}, is_default (one per tenant, must be active), is_active, version
+saved_reports        id, owner_user_id? (NULL = tenant-wide), name, definition jsonb, is_shared   (built, Step 6)
+
+Event codes: VISITOR_ARRIVED, APPROVAL_REQUESTED, APPROVAL_DECIDED, VISITOR_CHECKED_OUT, OVERSTAY,
+WATCHLIST_HIT, APPROVAL_TIMEOUT, DAILY_SUMMARY (+ TEST in notifications only).
+Channel codes: PUSH, IN_APP_RING, IN_APP, GUARD_CALL, CONSOLE, EMAIL, SMS, WHATSAPP, VOICE.
+Versioning: flows, policies, rules, templates and badges hold the published definition + version;
+each publish writes the previous JSON to config_history (ADR-029). Forms keep immutable rows.
 
 ── Operations
 visitors             id, mobile (contact; CHECK ^[6-9]\d{9}$), full_name, photo_file_id?, last_visit_at?,
@@ -432,7 +514,8 @@ visitors             id, mobile (contact; CHECK ^[6-9]\d{9}$), full_name, photo_
                      identifier_type (MOBILE|EMAIL|ID_NUMBER|CUSTOM), identifier_value (canonical;
                      HMAC for ID_NUMBER), identifier_display (masked for ID_NUMBER)   ← ADR-024
                      UNIQUE(tenant_id, identifier_type, identifier_value), INDEX(tenant_id, mobile),
-                     INDEX(tenant_id, full_name)
+                     INDEX(tenant_id, full_name); anonymised_at? (retention: CHECK name/mobile/display
+                     '', identifier_value 'ANON:'||id, no photo, profile {}; mobile CHECK only when live)
 visits               id, site_id, visitor_id, visitor_type_id, form_version_id, flow_version,
                      host_employee_id, purpose_item_id?, status, badge_no, qr_token UNIQUE,
                      custom_data jsonb, photo_file_id?, id_number_masked?, id_number_hash?,
@@ -441,21 +524,52 @@ visits               id, site_id, visitor_id, visitor_type_id, form_version_id, 
                      check_out_at?, check_out_gate_id?, check_out_by?,
                      override_by?, override_reason?
                      INDEX(tenant_id, site_id, status), (tenant_id, check_in_at), GIN(custom_data)
-  ↳ demo track (built): as above but purpose text (no purpose_item_id), no flow_version, no
+  ↳ built: as above with purpose text + purpose_item_id? (not yet populated), checkin_flow_id? +
+                     flow_version? (NULL for fixed demo-track steps), no
                      overstay_flag (derived: CHECKED_IN and now > expected_out_at); adds
-                     approval_requested_at?. status CHECK = VISIT_STATUSES; badge_no
+                     approval_requested_at?, anonymised_at? (retention: CHECK custom_data {}, no ID
+                     mask/hash, no photo; partial INDEX(tenant_id, created_at) WHERE not anonymised). status CHECK = VISIT_STATUSES; badge_no
                      `SITE-YYMMDD-NNNN` UNIQUE(tenant_id, badge_no); CHECKs: check-in/out times match
                      status, out ≥ in, override needs a reason (≥5 chars).
                      INDEX also (tenant_id, created_at), (tenant_id, visitor_id),
                      (tenant_id, host_employee_id, status)
+  ↳ invites (Phase 2 Step 8, ADR-038): + invite_id?, invitee_name?, invitee_mobile?,
+                     invitee_company?, invitee_email? (host-entered details; nulled on anonymise);
+                     status adds INVITED, CANCELLED, NO_SHOW; consent_text_hash/consent_at nullable
+                     ONLY for invite rows still pre-arrival (CHECK visits_consent_presence_check);
+                     INDEX(tenant_id, invite_id)
+invites              id, site_id, gate_id?, visitor_type_id, host_employee_id, created_by?,
+                     expected_from, expected_to (CHECK to > from, ≤ 7 days), purpose,
+                     purpose_item_id?, note? (for the guard), status (ACTIVE|COMPLETED|EXPIRED|
+                     CANCELLED), visitor_count (1–20), cancelled_at?/cancelled_by?/cancel_reason?
+                     (CHECK cancelled_at ⇔ CANCELLED), created_at, updated_at
+                     INDEX(tenant_id, site_id, expected_from), (tenant_id, host_employee_id,
+                     expected_from), (tenant_id, status, expected_to), partial (tenant_id,
+                     expected_to) WHERE ACTIVE. One INVITED visit per person; status derived from them.
 approvals            id, visit_id, policy_id, policy_version, step_index, approver_type,
                      approver_user_id?, status (PENDING|APPROVED|REJECTED|TIMED_OUT|SKIPPED),
                      due_at, decided_at?, remarks?
-  ↳ demo track (built): visit_id (ON DELETE CASCADE), approver_employee_id, status
-                     (PENDING|APPROVED|REJECTED), decided_at? (set iff decided), decided_by_user_id?,
-                     remarks?; partial UNIQUE(visit_id) WHERE status = PENDING
-notifications        id, visit_id?, event, channel, recipient_user_id?, status, error?, sent_at
-scheduled_tasks      id, run_at, type, payload jsonb, status, attempts   INDEX(status, run_at)
+  ↳ built: visit_id (ON DELETE CASCADE), approver_employee_id? (nullable since migration
+                     approval_chains; CHECK approvals_approver_employee_check: required for HOST /
+                     HOST_MANAGER), policy_id?, policy_version?, step_index (default 0),
+                     approver_type (HOST|HOST_MANAGER|ROLE|USER, default HOST), approver_role_code?
+                     (iff ROLE), approver_user_id? (required for USER), due_at?, status
+                     (PENDING|APPROVED|REJECTED|TIMED_OUT|SKIPPED|CANCELLED), decided_at? (set iff not
+                     PENDING), decided_by_user_id?, remarks?. Partial UNIQUE approvals_one_pending_per_approver
+                     (visit, step, approver identity) WHERE PENDING (any-of steps open one row per
+                     approver) + partial INDEX approvals_pending_by_visit (replaced the old one-pending-
+                     per-visit index, ADR-034). Demo-track rows = step 0 of an implicit HOST chain.
+notifications        id, event, channel, recipient_user_id?, rule_id?, ladder_step?, template_id?,
+                     visit_id?, approval_id?, payload jsonb (ids/codes only; CHECK refuses name/mobile/
+                     email/idNumber/… keys), status (PENDING|SENDING|SENT|DELIVERED|FAILED|SKIPPED|
+                     CANCELLED), attempts, max_attempts, next_attempt_at, last_error?, sent_at?, read_at?,
+                     dedupe_key? UNIQUE/tenant   ← outbox + in-app inbox; no address/text columns
+                     partial INDEX(next_attempt_at) WHERE PENDING; unread IN_APP index
+scheduled_tasks      id, type (UPPER_SNAKE), run_at, payload jsonb, status (PENDING|RUNNING|DONE|FAILED|
+                     CANCELLED), attempts, max_attempts, locked_at?/locked_by? (required when RUNNING),
+                     last_error?, completed_at? (iff finished), dedupe_key? UNIQUE/tenant
+                     INDEX(status, run_at); partial INDEX(run_at) WHERE PENDING (SKIP LOCKED claim),
+                     partial INDEX(locked_at) WHERE RUNNING (stale-lock reclaim)
 files                id, kind, path (relative to UPLOAD_DIR), mime, size_bytes, sha256, purged_at?,
                      created_by?, created_at (no updated_at)        INDEX(tenant_id, kind, created_at)
 watchlist            id, mobile?, id_number_hash?, id_number_masked? (last 4, migration watchlist_management,
@@ -475,7 +589,12 @@ audit_logs           id bigserial, tenant_id, at, seq, request_id?,
                      prev_hash? (NULL only for seq 1), hash   (append-only, hash-chained; no updated_at)
                      UNIQUE(tenant_id, seq); INDEX(tenant_id, at), (tenant_id, entity, entity_id),
                      (tenant_id, actor_user_id, at), (tenant_id, category, action, at), (tenant_id, request_id)
-                     No FKs except tenant_id. Not partitioned yet (ADR-007; monthly partitions later)
+                     No FKs except tenant_id. Not partitioned (ADR-007, decided in ADR-029: single table)
+audit_archives       id, from_seq, to_seq (row_count = to−from+1), from_at, to_at, last_hash (chain anchor),
+                     file_path (relative), file_sha256, file_bytes, signature (HMAC hex), created_by?,
+                     created_at   UNIQUE(tenant_id, from_seq)   APPEND-ONLY (trigger + INSERT/SELECT only)
+                     ← manifest of exported archive files (§11.4); deleting archived audit rows is an
+                       owner-run reviewed maintenance step, never the API (built, retention_archive)
 audit_checkpoints    id, tenant_id, upto_seq (0 = empty chain), hash? , status (OK|BROKEN),
                      broken_at_seq?, verified_at                         (append-only)
 ```
@@ -489,7 +608,10 @@ audit_checkpoints    id, tenant_id, upto_seq (0 = empty chain), hash? , status (
                  │  ├─ rejected ─► REJECTED                     └─ past expected_out ─► overstay_flag
                  │  └─ all steps timed out ─► onFinalTimeout (WAIT | GUARD_OVERRIDE | AUTO_*)
  watchlist BLOCK ─► BLOCKED
- (Phase 2) INVITED ─► arrives ─► same flow
+ INVITED (ADR-038) ─► arrives (POST /visits + inviteVisitId) ─► same flow; invite.autoApprove
+                   ─► CHECKED_IN directly (BLOCK still blocks; ALERT runs the normal chain)
+    ├─ host cancels ─► CANCELLED
+    └─ not arrived by expected_to + invite.arrivalLateMinutes ─► NO_SHOW (INVITE_EXPIRY job)
 ```
 
 All transitions go through `VisitsService.transition()`. It checks that the move is allowed, writes the audit log, publishes an SSE event and emits a domain event that the notification router listens to.
@@ -512,12 +634,12 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 | POST | /visits/checkout | `visit.checkout` | By `qrToken` / id |
 | POST | /visits/:id/override | `visit.override` | Admit with reason |
 | GET | /visits · /visits/inside · /visits/:id | `visit.view` | Search / live / detail |
-| GET | /events (SSE) | auth | Visit + approval + config events |
+| POST · GET | /events/ticket · /events?ticket= (SSE) | auth (ticket for the stream) | Visit + approval + config events (§8.3) |
 | GET | /approvals/mine | `approval.decide` | Pending for me |
 | POST | /approvals/:id/decision | `approval.decide` | Approve / reject |
 | GET | /reports/summary · /reports/export | `report.view` / `report.export` | |
 | **Config Studio** | | `config.manage` | |
-| GET/PUT | /admin/config?scope=&scopeId= | | Registry values with source/inheritance |
+| GET/PUT | /admin/config · /admin/config/:key (§8.3) | | Registry values with source/inheritance |
 | CRUD | /admin/visitor-types · /admin/forms(/versions, /publish) · /admin/flows | | |
 | CRUD | /admin/approval-policies · /admin/notification-rules · /admin/templates | | |
 | CRUD | /admin/channels · /admin/lookups · /admin/labels · /admin/badges · /admin/roles | | |
@@ -542,12 +664,12 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 | POST | /auth/logout | public (cookie), rate-limited | cookie `eg_refresh` | 204, cookie cleared; idempotent | 429 |
 | GET | /me | bearer | | 200 `user` | 401 UNAUTHENTICATED |
 | GET | /audit/integrity | `audit.view` | | 200 latest checkpoint or `null` | 401, 403 FORBIDDEN |
-| POST | /audit/integrity/verify | `audit.view` | | 200 new checkpoint `{ id, status, uptoSeq, hash, brokenAtSeq, verifiedAt }` | 401, 403 |
+| POST | /audit/integrity/verify | `audit.view`, 3 per tenant per minute | | 200 new checkpoint `{ id, status, uptoSeq, hash, brokenAtSeq, verifiedAt }` | 401, 403, 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`; audited `SECURITY.RATE_LIMITED` once per window, ADR-030) |
 
 - `user` and the schemas: `packages/shared/src/contracts/auth.ts`, `contracts/audit.ts`; error codes: `contracts/errors.ts`.
 - Access token: HS256 JWT, 15 min, claims `sub, tid, rol, sid` (ADR-017). Every non-`@Public()` route needs `Authorization: Bearer`; permissions are re-read from the DB per request, and a revoked session (logout, reuse) invalidates its access tokens immediately.
-- Cookie `eg_refresh`: httpOnly, SameSite=Strict, `Path=/api/v1/auth`, Secure except plain-http development, 7 days sliding. Reusing a rotated refresh token revokes the whole session (`SECURITY.REFRESH_TOKEN_REUSED`).
-- Lockout: 5 consecutive failures lock the account for 15 minutes (423 even with the right secret). Rate limit: 20 requests/min per IP per auth route. Both are constants until step 2 moves them to the config registry.
+- Cookie `eg_refresh`: httpOnly, SameSite=Strict, `Path=/api/v1/auth`, Secure except plain-http development, 7 days sliding. Reusing a rotated refresh token revokes the whole session (`SECURITY.REFRESH_TOKEN_REUSED`, recorded when it revoked something; later replays of the dead session are not recorded again).
+- Lockout: 5 consecutive failures lock the account for 15 minutes (423 even with the right secret). Each attempt is counted atomically before the secret is verified, so a parallel burst gets at most 5 verifications that can lead to a session; attempts above the limit fail and lock whatever the secret (ADR-030). Rate limit: 20 requests/min per IP per auth route. Both are constants until step 2 moves them to the config registry.
 - Optional request headers on every route: `x-request-id` (echoed; correlates audit rows), `x-device-id` (installed PWA id), `x-gate-id` (gate of a guard device; must belong to the user's tenant and sites, else 403 GATE_NOT_ALLOWED, audited).
 - Audit events: `AUTH.LOGGED_IN`, `AUTH.LOGIN_FAILED` (FAILED; DENIED when locked or ambiguous), `AUTH.ACCOUNT_LOCKED`, `AUTH.LOGGED_OUT`, `AUTH.SESSION_REVOKED`, `SECURITY.PERMISSION_DENIED`, `SECURITY.RATE_LIMITED`, `SECURITY.REFRESH_TOKEN_REUSED`, `SYSTEM.APP_STARTED`, `SYSTEM.AUDIT_CHAIN_VERIFIED`. Login method goes in `meta.method`; secrets and emails are never recorded.
 
@@ -593,11 +715,13 @@ Schemas: `packages/shared/src/contracts/visits.ts` + `forms.ts` (source of truth
 
 Schemas and error codes: `packages/shared/src/contracts/admin-users.ts` (`AdminPeopleErrorCode`). Module `apps/api/src/modules/admin-users`. Tenant-wide (admin permissions). Lists return `{ items }`, by name, at most 500 (no cursor yet).
 
+"Also a host" (2026-12-18): `POST`/`PUT /admin/users` accept `employeeId` (uuid, `null` unlinks, omitted on PUT keeps the link) to link a staff login to an active employee of the tenant, so an admin or any staff user can be a host and invite visitors. 404 EMPLOYEE_NOT_FOUND (also another tenant's id), 409 EMPLOYEE_INACTIVE, 409 EMPLOYEE_ALREADY_LINKED (one login per employee, no details). `StaffUser` returns `employee` and `canApprove` (the role has `approval.decide`; false = the UI warns). Audited in `ADMIN.USER_CREATED/UPDATED` as `linkedEmployeeId` (id only).
+
 | Method | Path | Permission | Notes | Audit |
 |---|---|---|---|---|
 | GET | /admin/users?search=&roleId=&active= | `user.manage` | Staff only: HOST and SUPER_ADMIN users are hidden (404 USER_NOT_FOUND on every staff route). Search on name, email, employee code. Returns `hasPassword`/`hasPin`/`isLocked`, never a hash | |
 | POST | /admin/users | `user.manage` | Email + password and/or employee code + PIN (else 400 VALIDATION_FAILED from the schema). 400 ROLE_NOT_ASSIGNABLE (unknown, SUPER_ADMIN, HOST), SITE_NOT_FOUND; 409 EMAIL_TAKEN, EMPLOYEE_CODE_TAKEN (codes are one namespace across users and employees) | `ADMIN.USER_CREATED` |
-| PUT | /admin/users/:id | `user.manage` | Full replacement of profile, role, sites. Removing the email (or code) removes the password (or PIN) login and revokes sessions; none left → 400 LOGIN_METHOD_REQUIRED. Own role → 409 CANNOT_MODIFY_SELF. No-op when unchanged | `ADMIN.USER_UPDATED` (+ `AUTH.SESSION_REVOKED`) |
+| PUT | /admin/users/:id | `user.manage` | Full replacement of profile, role, sites (except `employeeId`, see below). Removing the email (or code) removes the password (or PIN) login and revokes sessions; none left → 400 LOGIN_METHOD_REQUIRED. Own role → 409 CANNOT_MODIFY_SELF. No-op when unchanged | `ADMIN.USER_UPDATED` (+ `AUTH.SESSION_REVOKED`) |
 | POST | /admin/users/:id/password | `user.manage` | `{ password }` (≥ 10, letter + digit) → 204. 400 PASSWORD_NEEDS_EMAIL. Clears the lockout, revokes sessions (an admin resetting their own keeps the current one) | `ADMIN.USER_PASSWORD_RESET` + `AUTH.SESSION_REVOKED` |
 | POST | /admin/users/:id/pin | `user.manage` | `{ pin }` (4–8 digits) → 204. 400 PIN_NEEDS_EMPLOYEE_CODE. Same lockout/session handling | `ADMIN.USER_PIN_RESET` + `AUTH.SESSION_REVOKED` |
 | POST | /admin/users/:id/status | `user.manage` | `{ isActive }` → user. Own deactivation → 409 CANNOT_MODIFY_SELF. Deactivating revokes every session (access tokens die at once). No-op when unchanged | `ADMIN.USER_DEACTIVATED` / `ADMIN.USER_REACTIVATED` (+ `AUTH.SESSION_REVOKED`) |
@@ -653,7 +777,98 @@ Schemas and error codes: `packages/shared/src/contracts/org-admin.ts` (`OrgAdmin
 - Import performance (ADR-027): validation + writes of 2000 rows take ~1–2 s; each PIN costs one argon2id hash at the login parameters (~34 ms CPU), hashed before the transaction with at most 2 in flight (so logins and check-ins keep CPU). At most 500 PIN rows per file: worst case ≈ 19 s on one unloaded vCPU (measured 22 s on a fully loaded 4-core laptop). nginx gives this route a 180 s read timeout.
 - JSON request bodies are accepted up to 3 MB (`JSON_BODY_LIMIT`, app.setup.ts) for the import (the web accepts CSV files up to 2 MB).
 
-Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visit.edit, visit.view, visit.view_all_sites, approval.decide, report.view, report.export, watchlist.manage, org.manage, user.manage, config.manage, audit.view, audit.export`. System roles: `SUPER_ADMIN, ADMIN, SECURITY_ADMIN, GUARD, HOST, AUDITOR`. Custom roles are allowed.
+### 8.3 Config Core and Config Studio endpoints (implemented, Steps 2–3, ADR-032)
+
+Contracts: `packages/shared/src/contracts/config.ts`, `rules.ts`, `flows.ts`, `badges.ts`, `lookups.ts`, `labels.ts`. Every write: Zod validation, `CONFIG.*` audit record + `config_history` row in the same transaction; publishes and setting changes bump the tenant config version and send SSE `config.changed`.
+
+| Method | Path | Permission | Purpose | Audit |
+|---|---|---|---|---|
+| GET | /config/snapshot | auth | Effective non-sensitive values for the caller's gate/site/role, per-type values, label overrides, active lookups. `ETag`; `If-None-Match` → 304 | |
+| GET | /admin/config?siteId=&gateId=&visitorTypeId=&roleId= | `config.manage` | Every key: effective value + source + all overrides | |
+| PUT | /admin/config/:key | `config.manage` | `{ scopeType, scopeId?, value, reason? }`. 404 CONFIG_KEY_UNKNOWN / CONFIG_SCOPE_NOT_FOUND, 400 CONFIG_SCOPE_NOT_ALLOWED / VALIDATION_FAILED (`value…`), 409 CONFIG_UNCHANGED | `CONFIG.SETTING_CHANGED` |
+| POST | /admin/config/:key/reset | `config.manage` | Remove one override. 404 CONFIG_OVERRIDE_NOT_FOUND | `CONFIG.SETTING_RESET` |
+| GET | /admin/config/history?entity=&entityId=&key=&cursor=&limit= | `config.manage` | History, newest first, `canRollback` | |
+| POST | /admin/config/rollback | `config.manage` | `{ historyId, reason ≥ 5 }` → new ROLLED_BACK row. 400 CONFIG_SECRET_NOT_RESTORABLE / ROLLBACK_NOT_SUPPORTED | `CONFIG.ROLLED_BACK` |
+| POST | /admin/rules/test | `config.manage` | `{ rule, context, formKeys?, data }` → `{ valid, issues, result, matches }` | none (pure) |
+| POST | /events/ticket | auth | `{ ticket, expiresIn: 30 }`; 429 SSE_TOO_MANY_CONNECTIONS | none (no state) |
+| GET | /events?ticket= | ticket (`@Public`) | SSE stream; 401 SSE_TICKET_INVALID | |
+| GET · PUT · DELETE | /admin/forms/:visitorTypeId · …/draft | `config.manage` | Published version + draft; save / discard draft. 409 FORM_UNCHANGED / FORM_NO_DRAFT | `CONFIG.FORM_DRAFT_SAVED` / `FORM_DRAFT_DISCARDED` |
+| POST · GET | /admin/forms/:visitorTypeId/publish · …/versions | `config.manage` | Draft → next immutable form version; version list | `CONFIG.FORM_PUBLISHED` |
+| GET · POST | /admin/checkin-flows | `config.manage` | List; create active v1 for a scope. 409 FLOW_SCOPE_TAKEN, 400 FLOW_SCOPE_INVALID | `CONFIG.FLOW_CREATED` |
+| PUT · DELETE · POST | /admin/checkin-flows/:id/draft · …/publish · …/status | `config.manage` | Draft, publish (version+1), activate/deactivate | `CONFIG.FLOW_DRAFT_SAVED` / `FLOW_DRAFT_DISCARDED` / `FLOW_PUBLISHED` / `FLOW_ACTIVATED` / `FLOW_DEACTIVATED` |
+| GET | /admin/checkin-flows/:id/versions | `config.manage` | Published versions (from history) | |
+| GET | /checkin-flow?visitorTypeId= | `visit.checkin` | The flow for the device's gate/site (built-in default when none) | |
+| GET · POST · PUT | /admin/badge-templates · /:id | `config.manage` | List, create (first = default), save (version+1). 409 BADGE_TEMPLATE_NAME_TAKEN / UNCHANGED | `CONFIG.BADGE_TEMPLATE_CREATED` / `UPDATED` |
+| POST | /admin/badge-templates/:id/default · /:id/status | `config.manage` | Make default; (de)activate. 409 BADGE_TEMPLATE_IS_DEFAULT / INACTIVE | `CONFIG.BADGE_TEMPLATE_DEFAULT_CHANGED` / `ACTIVATED` / `DEACTIVATED` |
+| GET | /badge-template?visitorTypeId= | `visit.checkin` or `visit.view` | Type template → tenant default → built-in | |
+| GET · POST · PUT | /admin/lookups · /:id · /:id/items · /:id/items/:itemId | `config.manage` | Lists and items (codes fixed, no delete; system lists stay active). 409 LOOKUP_CODE_TAKEN / LOOKUP_ITEM_CODE_TAKEN / LOOKUP_IS_SYSTEM / LOOKUP_UNCHANGED | `CONFIG.LOOKUP_LIST_CREATED` / `UPDATED`, `CONFIG.LOOKUP_ITEM_CREATED` / `UPDATED` |
+| GET · PUT · DELETE | /admin/labels?locale= · /admin/labels · /admin/labels/:locale/:key | `config.manage` | Label overrides per locale. 409 LABEL_UNCHANGED, 404 LABEL_NOT_FOUND | `CONFIG.LABEL_SET` / `LABEL_RESET` |
+
+- `POST /visits` accepts `purposeItemId` (active PURPOSE item, else 400 PURPOSE_NOT_FOUND), validates `customData` with `showIf` context, applies the site/gate overrides of `visit.*`, formats the badge number with `badge.numberFormat`, and records `checkin_flow_id`/`flow_version`. Visit writes (create incl. BLOCKED, checkout, override, decision, edit) send `visit.updated`; a new pending visit also sends `approval.requested` to its host.
+- `PUT /admin/visitor-types/*` writes now also append `config_history` (VisitorType, Form) and bump the config version.
+
+### 8.4 Approvals, notifications, jobs, bundles and Step 6–7 endpoints (implemented, ADR-034)
+
+Contracts: `packages/shared/src/contracts/approvals.ts`, `notifications.ts`, `jobs.ts`, `bundles.ts`, `visits.ts`, `security.ts`; presets in `packages/shared/src/presets`. Every write: Zod validation and an audit record in the same transaction (`apps/api/test/route-audit-coverage.int-spec.ts`).
+
+| Method | Path | Permission | Purpose | Audit |
+|---|---|---|---|---|
+| GET · POST | /admin/approval-policies | `config.manage` | List; create v1. 409 APPROVAL_POLICY_NAME_TAKEN | `CONFIG.POLICY_CREATED` |
+| PUT | /admin/approval-policies/:id | `config.manage` | Publish version + 1 (running chains keep their version). 409 APPROVAL_POLICY_UNCHANGED | `CONFIG.POLICY_PUBLISHED` |
+| POST | /admin/approval-policies/:id/status | `config.manage` | `{ isActive }` | `CONFIG.POLICY_ACTIVATED` / `POLICY_DEACTIVATED` |
+| GET | /admin/approval-policies/:id/versions | `config.manage` | Published versions (from config_history) | |
+| PUT | /admin/visitor-types/:id/approval-policy | `config.manage` | `{ policyId \| null }`. 409 APPROVAL_POLICY_INACTIVE / UNCHANGED | `CONFIG.VISITOR_TYPE_POLICY_LINKED` |
+| GET | /approvals/mine | `approval.decide` | Open approval rows for the caller (HOST/MANAGER by employee, ROLE by role, USER by id) | |
+| POST | /approvals/:id/decision | `approval.decide` | APPROVE / REJECT one row; SEQUENTIAL chains advance | `APPROVAL.APPROVED` / `REJECTED` / `STEP_APPROVED` |
+| GET | /approvals/visit/:visitId | `approval.decide` or `visit.view` | `ApprovalChain`: policy, mode, steps with rows, status, `dueAt` | |
+| POST | /visits/:id/override | `visit.override` or `visit.checkin` | Admit despite approval; a `visit.checkin`-only caller only after a GUARD_OVERRIDE final timeout | `VISIT.OVERRIDDEN` + `APPROVAL.CANCELLED` |
+| POST | /visits/:id/checkout | `visit.checkout` | Now accepts `clientCheckedOutAt` (offline queue; ≥ check-in, ≤ server + 2 min, ≤ `visit.offlineCheckoutMaxHours` old). `GET /visits/:id` returns `checkoutUndoUntil` | `VISIT.CHECKED_OUT` |
+| POST | /visits/:id/checkout/undo | `visit.checkout` | `{ reason 5–300 }` within `visit.checkoutUndoSeconds`; back to CHECKED_IN, badge QR works again. 409 UNDO_WINDOW_PASSED / INVALID_STATE | `VISIT.CHECKOUT_UNDONE` |
+| GET · POST | /admin/notification-rules | `config.manage` | List; create. 409 NOTIFICATION_RULE_NAME_TAKEN | `CONFIG.NOTIFICATION_RULE_CREATED` |
+| PUT · POST | /admin/notification-rules/:id · /:id/status | `config.manage` | Save (version + 1); (de)activate | `CONFIG.NOTIFICATION_RULE_UPDATED` / `ACTIVATED` / `DEACTIVATED` |
+| GET · PUT · DELETE | /admin/notification-templates · /:id | `config.manage` | List (built-ins + overrides); upsert by event+channel+locale; back to built-in (204) | `CONFIG.NOTIFICATION_TEMPLATE_SET` / `RESET` |
+| GET · PUT | /admin/channels · /:channel | `config.manage` | Channel list with `isEnabled` / `available` / `hasSecrets`; `{ isEnabled, settings?, secrets? }` (secrets encrypted, never returned). 409 CHANNEL_UNCHANGED | `CONFIG.CHANNEL_UPDATED` |
+| GET | /admin/push/readiness | `user.manage` or `config.manage` | Approvers and their push devices ("Push ready", §6.3) | |
+| GET | /notifications?unread=&locale=&cursor=&limit= | signed in | Own inbox (rendered text), `unreadCount` | |
+| POST | /notifications/:id/read (204) · /notifications/read-all | signed in | Mark read | `NOTIFY.MARKED_READ` |
+| GET | /push/public-key | signed in | `{ enabled, publicKey }` | |
+| GET · POST · DELETE | /push/subscriptions | signed in | Own devices; register (allow-listed push hosts only, 400 PUSH_ENDPOINT_NOT_ALLOWED); remove by `endpoint` (204) | `NOTIFY.DEVICE_SUBSCRIBED` / `DEVICE_UNSUBSCRIBED` |
+| POST | /push/test (202) | signed in | Test alert to own devices + inbox. 409 PUSH_NOT_CONFIGURED | `NOTIFY.TEST_REQUESTED` |
+| GET | /admin/jobs?type=&status=&limit= | `config.manage` or `audit.view` | Recent scheduled tasks + `{ running, pollSeconds }` | |
+| POST | /admin/jobs/:type/run (202) | `config.manage` or `audit.view`; RETENTION_PURGE and VISIT_ANONYMISE (they delete data) `config.manage` only, else 403 | Queue OVERSTAY_SCAN / AUDIT_VERIFY / RETENTION_PURGE / VISIT_ANONYMISE / AUDIT_ARCHIVE now | `SYSTEM.JOB_REQUESTED` |
+| GET | /admin/audit-archives | `audit.view` | Archive manifests (§11.4) | |
+| GET | /admin/config/export | `config.manage` | `ConfigBundle` JSON | `CONFIG.BUNDLE_EXPORTED` |
+| POST | /admin/config/import (200) | `config.manage` | `{ bundle, dryRun }` → plan (CREATE/UPDATE/UNCHANGED per item) and counts; 400 BUNDLE_INVALID / BUNDLE_REFERENCE_MISSING | `CONFIG.BUNDLE_IMPORTED` (apply only) |
+| GET | /admin/presets | `config.manage` | Preset list (code, name, description, visitor type names) | |
+| POST | /admin/presets/:code/apply (200) | `config.manage` | `{ dryRun }`; same plan/apply as import. 404 PRESET_NOT_FOUND | `CONFIG.PRESET_APPLIED` |
+| GET · POST | /reports/saved | `report.view` | Own + shared + tenant-wide; create (tenant-wide needs `config.manage`). 409 SAVED_REPORT_NAME_TAKEN | `ADMIN.SAVED_REPORT_CREATED` |
+| PUT · DELETE | /reports/saved/:id | `report.view` (owner, or `config.manage` for tenant-wide) | Update; delete (204). 403 SAVED_REPORT_NOT_OWNER | `ADMIN.SAVED_REPORT_UPDATED` / `DELETED` |
+| GET | /pwa/manifest.webmanifest?tenant=<slug> | public | Per-tenant manifest from `branding.*` (unknown slug → product default). `Cache-Control: public, max-age=300` | |
+
+- `GET /audit/logs` and `GET /audit/logs/export` accept `actorId` (uuid of the acting user).
+- Approvals created by a chain send SSE `approval.requested` to each approver; escalation sends `approval.escalated`; the ladder action `SHOW_CALL_HOST_TO_GUARD` sends `approval.callHost` to the gate.
+
+### 8.5 Pre-registration / invites (implemented, Phase 2 Step 8, ADR-038)
+
+Contract: `packages/shared/src/contracts/invites.ts`. No e-mail, SMS, links or QR: the host enters the details, the guard reads them.
+
+| Method | Path | Permission | Notes | Audit |
+|---|---|---|---|---|
+| POST | /invites (201) | `invite.create` or `invite.manage` | `CreateInvite`: site, visitor type, window (≤ 7 days, start ≥ now − 15 min, ≤ `invite.maxDaysAhead`), purpose, note?, gate?, hostEmployeeId? (others' only with `invite.manage`), visitors[1..`invite.maxVisitorsPerInvite`] `{name, mobile, company?, email?}`. One INVITED visit each | `INVITE.CREATED` |
+| GET | /invites/mine?from=&to=&status=&siteId=&q= | `invite.create` or `invite.manage` | Invites the caller created or hosts, `{ items }` | |
+| GET | /invites?… | `invite.manage` | Every invite of the tenant | |
+| GET | /invites/:id | `invite.create` or `invite.manage` | `Invite` with people and counts; someone else's → 404 INVITE_NOT_FOUND | |
+| PUT | /invites/:id | `invite.create` or `invite.manage` | Window, purpose, note, gate (ACTIVE only, 409 INVITE_NOT_ACTIVE) | `INVITE.UPDATED` (purpose/note redacted) |
+| POST | /invites/:id/cancel (200) | `invite.create` or `invite.manage` | `{reason?}`; people still INVITED → CANCELLED | `INVITE.CANCELLED` + `INVITE.VISITOR_CANCELLED` each |
+| POST | /invites/:id/visitors/:visitId/cancel (200) | `invite.create` or `invite.manage` | One person | `INVITE.VISITOR_CANCELLED` (+ `INVITE.COMPLETED/CANCELLED` when the last one closes) |
+| GET | /visits/expected?siteId=&date=&q= | `visit.checkin` | Guard's list for a site-local day (default: device site, today): full host-entered details, `arrival` state, `canArrive`, `autoApprove`; `q` = name, mobile, company or host | |
+| POST | /visits + `inviteVisitId` | `visit.checkin` | Arrival: same pipeline as a walk-in; 409 INVITE_MISMATCH (site/type/host), INVITE_NOT_ARRIVABLE (outside window ± grace), INVITE_NOT_ACTIVE | `VISIT.CHECKED_IN` (`via: INVITE`) + `APPROVAL.AUTO_APPROVED`, or the normal chain; `INVITE.COMPLETED` when everyone has arrived |
+
+- 403 INVITES_DISABLED when `invite.enabled` is off for the site. `GET /visits` and `/visits/mine` leave out INVITED/CANCELLED/NO_SHOW unless `status` asks for them; `VisitSummary.inviteId` is set for arrived invitees.
+- Job `INVITE_EXPIRY` (5-minute slot, also `POST /admin/jobs/INVITE_EXPIRY/run`): people still INVITED after `expected_to + invite.arrivalLateMinutes` → NO_SHOW (`VISIT.MARKED_NO_SHOW`), invite → COMPLETED or EXPIRED.
+- Seed: 3 demo invites (2 today, 1 tomorrow 10:00–12:00 IST, 6 people) for E001/E002, re-run safe.
+
+Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visit.edit, visit.view, visit.view_all_sites, approval.decide, report.view, report.export, watchlist.manage, org.manage, user.manage, config.manage, audit.view, audit.export`; Phase 2 adds `invite.create` (HOST, SECURITY_ADMIN, ADMIN) and `invite.manage` (SECURITY_ADMIN, ADMIN). System roles: `SUPER_ADMIN, ADMIN, SECURITY_ADMIN, GUARD, HOST, AUDITOR`. Custom roles are allowed.
 
 ---
 
@@ -662,15 +877,22 @@ Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visi
 | Role | Screen | Notes |
 |---|---|---|
 | All | Login | Password, or employee code + PIN |
-| Guard | **Check-in** | `FlowRunner` follows the configured steps; large touch targets |
-| Guard | **Check-out** | Always-on QR scanner, manual search fallback |
+| Guard | **Check-in** | `FlowRunner` follows the configured flow (`GET /checkin-flow`): steps in the flow's order, a step's condition decides whether it is asked, TYPE / FORM / HOST always asked, OTP and ID proof skipped until the API supports them; purposes come from the PURPOSE lookup; fields hidden by a show-if rule are not asked; large touch targets |
+| Guard | **Check-out** | Always-on QR scanner, manual search fallback. Done card keeps **Undo check-out** until `checkoutUndoUntil` (`visit.checkoutUndoSeconds`; reason 5-300 characters; 409 `UNDO_WINDOW_PASSED` / `INVALID_STATE` explained and the button removed). Offline items send `clientCheckedOutAt`; the pending-sync drawer says when the server used its own time instead (ADR-036) |
+| Guard | **Visit status (waiting)** | Approval chain view (`GET /approvals/visit/:visitId`: step, approver, outcome, countdown to the open step's `dueAt`), "Call host" prompt on SSE `approval.callHost` (`tel:` link), **Override** when the chain says `guardMayAdmit` or the guard has `visit.override` (ADR-036) |
 | Guard | **Inside now** | Live; overstay highlighted; pending approvals with countdown + "Call host" |
 | Guard | Today's log | Status filters |
-| Host | **Ring screen** | Full-screen incoming visitor, Approve / Reject |
-| Host | My visitors · Notification setup (install + allow + test) | |
+| Guard | **Expected today** (`/guard/expected`, tile on the guard home with the count; ADR-039) | Pre-invited people of a day at the gate's site (`GET /visits/expected`): search, date switch, Waiting / Arrived / All, the host's note, arrival tag (too early / early / on time / late / missed), "No approval needed: pre-invited". "Check in" runs the normal check-in pre-filled from the invite (identifier and type skipped, host locked, photo then details, `inviteVisitId` sent); 409 INVITE_MISMATCH / INVITE_NOT_ARRIVABLE / INVITE_NOT_ACTIVE / WATCHLIST_BLOCKED have their own messages; too early / missed shows when the invite opens / closed and offers a walk-in. Live on SSE `invite.updated`. Hidden when `invite.enabled` is off |
+| Host | **Ring screen** | Full-screen incoming visitor, Approve / Reject; push "calls" and a tap on one open `/host/approvals?visit=<id>`; "sent to the next approver" after a sequential step; approvals list with the chain view (ADR-036) |
+| All signed-in | **Notifications bell + inbox** | Bell in every layout header (unread count, app icon badge), lazy drawer inbox (cursor paging, mark read / all, tap opens the item's screen), refreshed on SSE `notification.created`; text is the server's rendered template in the user's language (ADR-036) |
+| Host | **Invites** (`/host/invites`, `/host/invites/new`; `invite.create`, hidden when `invite.enabled` is off; ADR-039) | "Invite visitors": date + time window, site / gate, type, purpose chips + free text, note for the guard, 1 to `invite.maxVisitorsPerInvite` people (name, mobile, company, email) with inline validation, summary, save. "My invites": upcoming and earlier, per-person state, edit window / purpose / note while ACTIVE, cancel the invite or one person (confirm, optional reason) |
+| Host | My visitors · **Notifications on this device** (install, allow, subscribe with a device id, test alert, turn off; plain-language states for iOS, blocked, unsupported, push off on the server; Android battery-saver tip) | |
 | Admin | Dashboard | Today's counts, 7-day chart, host push-readiness |
-| Admin | **Config Studio** | General settings (generated from the registry, with inheritance badges) · Visitor types · **Form Builder** (drag fields, rules, preview, draft/publish) · **Check-in Flow editor** · **Approval Policies** (rule builder + chain) · **Notification Rules** (ladder editor) · Channels · Templates · Lookup lists · Labels & languages · **Badge Designer** · Roles & permissions · Presets / import / export · History & rollback |
-| Admin | Sites & gates · Users · Employees (CSV import) · Watchlist · Reports | |
+| Admin | **Config Studio** (`/admin/config?tab=`, built: ADR-035) | Tabs, each a lazy chunk: **Settings** (generated from the registry: widget per key, scope picker gate / site / visitor type / role / organisation, inheritance badge, reset, secrets write-only) · **Visitor types & forms** (form builder: add / reorder fields, per-field **show-if rule builder** with test, live preview, **draft / publish / versions**) · **Check-in flows** (steps, order, required / skippable, condition per step, draft / publish / versions, activate) · **Lookup lists** (visit purposes, departments, ID types) · **Labels & languages** (rename any text, English / Hindi) · **Badge designer** (blocks, paper, copies, colours, live preview with the badge number format) · **History** (before / after diff, rollback with a reason of at least 5 characters) · Visitor identifier. Also built (ADR-037): **Approval policies** (list, editor drawer: mode, steps with any-of approvers / fallback / timeout, final action, when and auto-approve rules, linked visitor types, publish = version + 1 with confirmation, versions, on / off, role-cannot-approve warning) · **Notifications** (Rules with ladder editor and quiet hours · Message texts per event / channel / language with preview and allowed placeholders · Channels with availability and write-only credentials · Push readiness per person) · **Presets & import / export** (dry-run plan before apply, export file, import file, BUNDLE_INVALID / BUNDLE_REFERENCE_MISSING shown, never deletes). Planned: Roles & permissions inside the studio |
+| Admin | **Invites** (`/admin/invites`, `invite.manage`; ADR-039) | All invites with date / site / status / text filters, drawer with people and edit / cancel, "New invite" on behalf of a host (employee picker, `hostEmployeeId`). Users: **Also a host** (link a staff login to an employee, warning when the role cannot approve) |
+| Admin | Sites & gates · Users · Employees (CSV import) · Watchlist · Reports (with **saved reports**: save / update / rename / share / delete, organisation-wide needs config.manage) | |
+| Admin / Auditor | **Background jobs** (`/admin/jobs`, `/auditor/jobs`; config.manage or audit.view) | Scheduler running / not running, "Run now" per manual job with confirmation, recent tasks with type / status filters, counts-only result, last error |
+| Admin / Auditor | **User activity** (`/admin/activity?user=`, `/auditor/activity`; audit.view) · **Audit archives** (section of the Integrity page) | Audit log filtered by person (`actorId`; "Activity" button in the staff drawer, "Done by" filter with user.manage); signed archive list with range, count, size, SHA-256 |
 | Admin / Auditor | **Audit log** · **Visit timeline** · Entity history tabs · User activity · Integrity check | See section 11.7 |
 
 ### 9.1 UX principles (easy to use)
@@ -698,13 +920,16 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 | **Installable** | Web App Manifest served **per tenant** (`/manifest.webmanifest` built from branding config): name, short name, theme colour, icons 192/512 + maskable, screenshots (richer install dialog). Custom **Install** button (`beforeinstallprompt`) and an iOS "Add to Home Screen" guide |
 | **App-like display** | `display: standalone`; guard tablets can use `fullscreen` / kiosk mode; splash screen and theme colour from branding |
 | **App shortcuts** | Long-press icon: *Check-in*, *Check-out*, *Inside now*, *My approvals* |
-| **Offline shell** | Workbox precaches the app shell; it opens instantly and shows an **offline banner** when there is no network |
+| **Offline shell** | Workbox precaches the app shell; it opens instantly and shows an **offline banner** when there is no network, then a short "Back online" confirmation when it returns |
+| **Connection errors** (ADR-028) | Every API call has a time limit (20 s default, 150 s for the employee import). While the browser reports offline, a call fails at once with `OFFLINE` and **nothing is sent**; no answer in time is `TIMEOUT`; a transport failure is `NETWORK_ERROR` (all status 0). Each has its own message: OFFLINE says nothing was saved, TIMEOUT/NETWORK_ERROR tell the user to check the list before repeating. Queries and mutations use TanStack `networkMode: 'always'` so nothing waits silently; OFFLINE is not retried, queries refetch on reconnect, mutations are never retried. If the session cannot be restored at startup because of the connection, the app shows a "You are offline / Cannot reach the server" screen with Try again (and retries by itself on reconnect), not the login form: the session cookie is kept |
+| **Config snapshot and live updates** (ADR-035) | `GET /config/snapshot` with `If-None-Match` after sign-in; the last snapshot is mirrored to localStorage (configuration only, wiped on logout) so an offline start still has the tenant labels, timings and branding. A one-time ticket opens the SSE stream; `config.changed` refreshes the snapshot and the studio, `visit.updated` / `approval.*` refresh lists. Reconnect with back-off and a new ticket each time, nothing is sent while offline, and polling takes over when the stream is off or fails |
 | **Runtime caching** | Config snapshot, labels, lookups, host list: stale-while-revalidate. API data: network-first. **Visitor photos and ID images are never cached by the service worker** (privacy) |
-| **Offline check-out queue** | If the network drops, QR check-outs go into an IndexedDB queue and sync automatically (Background Sync where supported, else retry on reconnect); the guard sees "3 pending sync". Offline *check-in* is Phase 3 |
-| **Emergency list offline** | The "Inside now" list is kept in memory and IndexedDB so an evacuation list can be shown/printed even if the server is unreachable; cleared on logout |
-| **Updates** | New version detected → "Update available: Reload" prompt (no forced reload mid check-in); guard tablets auto-apply when idle |
-| **Push notifications** | Service worker handles `push` (title, body, visitor photo fetched with auth when the app opens), notification **actions** (Approve / Reject), `notificationclick` → focus or open the right screen |
-| **App badge** | Badging API shows the pending-approval count on the host's app icon |
+| **Offline check-out queue** (ADR-031) | A check-out (QR scan or search) that fails with OFFLINE / TIMEOUT / NETWORK_ERROR is saved in an IndexedDB queue (token or visit id + gate id + time; no names or photos) and the guard sees "Saved on this device… (N pending)". The page sends it on app start, the `online` event, tab focus, every 30 s, and when the service worker's Background Sync event wakes it (the worker cannot hold the token). 409 INVALID_STATE counts as done ("already out"), other 4xx become visible failed items the guard dismisses. Chip "N pending sync" + drawer in the guard header; logout warns when items are pending and wipes the queue. The server stamps the check-out time when it receives it. Offline *check-in* is Phase 3 |
+| **Emergency list offline** (ADR-031) | Every successful "Inside now" load is kept in memory and IndexedDB (name, type, host, badge, check-in time; no photos or phones). When the server cannot be reached the page, the printable emergency list and the pre-login "Cannot connect" screen show it under "Offline copy from <time>" (also printed on paper); the check-out search filters it too. Cleared on logout |
+| **Updates** | New version detected → "Update available: Reload" prompt (no forced reload mid check-in: the check-in page registers as "form in progress"). Guard tablets auto-apply it after `guardAutoUpdateIdleMinutes` (default 2) without input on guard screens (ADR-031) |
+| **Push notifications** (ADR-036) | Service worker handles `push` (rendered template title/body, no personal data), notification **actions** (Approve / Reject, which only OPEN the visit's ring screen: the worker holds no token), `notificationclick` → focus or open the right screen. Approval requests behave like an incoming call as far as a PWA can: `requireInteraction`, `renotify` with tag `approval:<visitId>`, vibration `[500,250,500,250,500,250,500]`, never silent; the page closes the notification by tag when the visit is no longer waiting. The host can turn push on per device in the setup card |
+| **App badge** | Badging API shows the unread notification count (the bell owns it; the service worker also sets it from a push's `badgeCount`) |
+| **Per-tenant manifest** (ADR-036) | After sign-in the page points `link[rel=manifest]` at `/api/v1/pwa/manifest.webmanifest?tenant=<slug>` when the tenant slug is known (kept in localStorage; not personal data), so an installed app carries the tenant's name, colours and icons |
 | **Device APIs** | Camera (`getUserMedia`), QR scanning, Vibration, Wake Lock, Screen Orientation, Web Share (share a visitor pass), Print |
 | **Quality gates** | Lighthouse PWA installability + performance + accessibility checks in the test suite; tested on Android Chrome, iOS Safari (Home Screen), desktop Chrome/Edge |
 
@@ -774,6 +999,7 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 - Audit records store **ids and labels, not personal data values**. Visitor name/mobile changes are recorded as "changed", and the detail view loads the current value from the live record.
 - When retention anonymises a visit, the audit trail keeps the **fact** of every action, but the personal data it points to is gone. This satisfies both "prove what happened" and "delete personal data".
 - The audit log itself has its own retention, `audit.retentionDays` (default 3 years). Older monthly partitions are **exported to a compressed, signed archive file** and then dropped.
+- **As built (ADR-034):** the nightly `AUDIT_ARCHIVE` job takes the next contiguous seq range (from the last archive's `to_seq + 1`) whose rows are older than `audit.retentionDays`, at most 50 000 rows per run. It re-verifies the hash chain of that segment (refuses to archive a broken chain), streams the rows as gzip JSON lines to `AUDIT_ARCHIVE_DIR/<tenantId>/audit-<from>-<to>.jsonl.gz`, and inserts an `audit_archives` row (seq range, times, `last_hash`, file SHA-256 and size, HMAC-SHA256 signature over `entrygate.audit-archive.v1|tenant|from|to|rowCount|lastHash|fileSha256`) plus `SYSTEM.AUDIT_ARCHIVED` in one transaction. Signing key: `AUDIT_ARCHIVE_KEY`, else HKDF-SHA256 of `CONFIG_ENCRYPTION_KEY` (label `audit-archive`). **The API never deletes audit rows**, so chain verification from seq 1 keeps working; dropping archived rows is a reviewed owner-run maintenance step. `GET /admin/audit-archives` lists the manifests.
 
 ### 11.5 Configurable
 
@@ -795,9 +1021,9 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 - **Chain ordering:** a per-tenant advisory lock while assigning `seq` + `hash`. This is cheap at this volume.
 
 Implementation details (step 1, `apps/api/src/modules/audit`):
-- `AuditService.record(tx, event)` inside the caller's transaction; `recordOutcome(event)` in its own short transaction for refusals/failures whose business transaction rolls back (403, failed login, rate limit); `recordAccess(event)` queued and flushed every 2 s (or at 200 rows), one transaction per tenant; `verifyChain(tenantId)` + `latestCheckpoint()`.
+- `AuditService.record(tx, event)` inside the caller's transaction (which must be READ COMMITTED, see its JSDoc); `recordOutcome(event)` in its own short transaction for refusals/failures whose business transaction rolls back (403, failed login, rate limit); `recordAccess(event)` queued and flushed every 2 s (or at 200 rows), one transaction per tenant, with the real access time in `meta.accessedAt` (the row's `at` is the flush time); on shutdown the queue is flushed in a loop for at most 5 s and the number of records it could not write is logged; `verifyChain(tenantId)` + `latestCheckpoint()`.
 - Append: `pg_advisory_xact_lock(hashtextextended('eg.audit:' || tenant_id, 0))`, then the chain head (last `seq`, `hash`) and the DB clock (`clock_timestamp()` truncated to ms) are read under the lock, so `at` never decreases along the chain.
-- Hashed record: `tenantId, seq (decimal string), at (ISO-8601 ms UTC), requestId, actorType, actorUserId, actorName, actorRole, siteId, gateId, ip, userAgent, deviceId, category, action, entity, entityId, entityLabel, outcome, reason, changes, meta`, every field present (null when empty). Canonical JSON = sorted keys, no whitespace, Dates → ISO, bigints → strings (`packages/shared/src/audit/canonical-json.ts`, so the web app can recompute it). `hash = sha256_hex(prev_hash ‖ canonical_json)`, with an empty prefix at seq 1.
+- Hashed record: `tenantId, seq (decimal string), at (ISO-8601 ms UTC), requestId, actorType, actorUserId, actorName, actorRole, siteId, gateId, ip, userAgent, deviceId, category, action, entity, entityId, entityLabel, outcome, reason, changes, meta`, every field present (null when empty). Canonical JSON = sorted keys, no whitespace, Dates → ISO, bigints → strings, lone UTF-16 surrogates and NUL → U+FFFD in every string and key (`toStoredText`, also applied to the text columns, so the hashed text is exactly the stored text; ADR-030) (`packages/shared/src/audit/canonical-json.ts`, so the web app can recompute it). `hash = sha256_hex(prev_hash ‖ canonical_json)`, with an empty prefix at seq 1.
 - Verification checks seq continuity from 1, `prev_hash` links, every hash, and the latest OK checkpoint as an anchor (catches a fully recomputed or truncated history). It appends an `audit_checkpoints` row (`upto_seq` = last intact seq) and `SYSTEM.AUDIT_CHAIN_VERIFIED` (outcome FAILED when broken).
 - `diff(before, after, { redact, secret, ignore })` builds `changes`; personal-data fields become `"[changed]"`, secrets `"[redacted]"`; `redactSecrets()` re-masks secret-looking keys in every `changes`/`meta` as a safety net. The automatic Prisma diff extension is TODO(step-2) (no admin CRUD exists yet).
 - Events without a tenant: ADR-016. Token rotation is not audited: ADR-017.

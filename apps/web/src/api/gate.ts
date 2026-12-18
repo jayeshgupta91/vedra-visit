@@ -45,6 +45,10 @@ export function dismissGateNotice(): void {
 export interface GateOption {
   id: string;
   name: string;
+  /** The gate's site (the API sends it; an older API may not). */
+  siteId?: string;
+  /** Gate code, used by show-if rules on `visit.gateCode` (TODO(contract): not in `GET /gates` yet). */
+  code?: string;
 }
 
 function read(): string | null {
@@ -75,6 +79,21 @@ export function setSelectedGateId(id: string | null): void {
 export function gateHeaders(): Record<string, string> {
   const id = read();
   return id ? { 'x-gate-id': id } : {};
+}
+
+/**
+ * The gate id remembered on this device (reactive), without loading the gate list. The config
+ * snapshot and the live stream depend on it: they are scoped by `x-gate-id`.
+ */
+export function useStoredGateId(): string | null {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    read,
+    () => null,
+  );
 }
 
 /** Gates of the user's sites, tolerant of an API that does not list them yet. */

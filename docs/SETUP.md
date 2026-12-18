@@ -31,12 +31,25 @@ psql isn't on PATH: `"C:\Program Files\PostgreSQL\18\bin\psql.exe" -h localhost 
 | `TEST_DATABASE_URL` / `TEST_MIGRATION_DATABASE_URL` | Integration tests | `entrygate_test` DB |
 | `NODE_ENV` | API | `development` (default) / `test` / `production` |
 | `API_PORT`, `WEB_ORIGIN`, `PUBLIC_WEB_URL` | API | Port 4100, CORS origin (the only allowed origin), links in notifications |
+| `API_HOST` | API | Listen address, default `127.0.0.1` (loopback: only the Vite proxy / nginx on the same machine reach the API; ADR-030). Set `0.0.0.0` only to call the API directly from another device |
 | `DB_POOL_MAX` | API | pg pool size (default 10; keep small on the shared server) |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Auth | Token signing |
 | `ID_HASH_KEY` | Visits/watchlist | HMAC for ID numbers. **Never change after go-live** (breaks matching) |
-| `CONFIG_ENCRYPTION_KEY` | Config core | AES-256-GCM for channel secrets |
+| `CONFIG_ENCRYPTION_KEY` | Config core | AES-256-GCM for sensitive config values (registry keys marked `sensitive`, e.g. `integrations.webhookSigningSecret`; later channel secrets). Rotating it makes stored secrets unreadable: re-enter them (ADR-032) |
 | `UPLOAD_DIR` | Files | Photos (outside the web root) |
-| `VAPID_*` | Push (step 5) | `npx web-push generate-vapid-keys` |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push (Step 5, ADR-034) | Generate once per installation (see below). Empty = push off: PUSH notifications are SKIPPED and `POST /push/test` answers 409 PUSH_NOT_CONFIGURED; in-app inbox and ring still work. `VAPID_SUBJECT` is a `mailto:` or `https:` contact for the push services |
+| `SCHEDULER_ENABLED` | Scheduler (ADR-034) | `true` (default): this process polls `scheduled_tasks` (approval timeouts, notification ladders, overstay scan, nightly jobs). Set `false` on any extra API instance; one poller is enough, though several are safe (`SKIP LOCKED`) |
+| `SCHEDULER_POLL_SECONDS` | Scheduler | Poll interval, 2–300, default 15. Timers fire up to one interval late |
+| `AUDIT_ARCHIVE_DIR` | Audit archive job | Where `audit-<from>-<to>.jsonl.gz` files go (default `./var/audit-archive`, gitignored; relative to the API working directory). Back this folder up with the DB |
+| `AUDIT_ARCHIVE_KEY` | Audit archive job | Optional 64 hex chars for the archive HMAC signature; empty = derived from `CONFIG_ENCRYPTION_KEY` (HKDF). **Keep it stable**: old manifests are verified with it |
+
+**Generating the VAPID keys** (once per installation; never commit them, never reuse the demo machine's keys on the server):
+
+```
+npx web-push generate-vapid-keys
+```
+
+Copy "Public Key" into `VAPID_PUBLIC_KEY` and "Private Key" into `VAPID_PRIVATE_KEY` in `.env`, set `VAPID_SUBJECT=mailto:<an admin mailbox>`, restart the API. Changing the keys later invalidates every registered device: users must register their device for push again (old subscriptions fail at the push service; ones answered with 404/410 are removed automatically). The public key is served to the app by `GET /api/v1/push/public-key`.
 
 ## 3. Database
 

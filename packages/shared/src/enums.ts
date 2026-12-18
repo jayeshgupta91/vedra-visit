@@ -31,6 +31,10 @@ export const VisitStatus = {
   REJECTED: 'REJECTED',
   /** Stopped by a watchlist BLOCK entry. */
   BLOCKED: 'BLOCKED',
+  /** Phase 2 (Step 8, ADR-038): an invited person taken off the invite before arriving. */
+  CANCELLED: 'CANCELLED',
+  /** Phase 2 (Step 8, ADR-038): an invited person who did not arrive within the window + grace. */
+  NO_SHOW: 'NO_SHOW',
 } as const;
 /** A visit lifecycle state. See {@link VisitStatus}. */
 export type VisitStatus = (typeof VisitStatus)[keyof typeof VisitStatus];
@@ -102,6 +106,8 @@ export const AuditCategory = {
   NOTIFY: 'NOTIFY',
   SYSTEM: 'SYSTEM',
   SECURITY: 'SECURITY',
+  /** Pre-registration (Phase 2 Step 8, ADR-038). */
+  INVITE: 'INVITE',
 } as const;
 /** An audit category. See {@link AuditCategory}. */
 export type AuditCategory = (typeof AuditCategory)[keyof typeof AuditCategory];
@@ -150,6 +156,16 @@ export const SYSTEM_ACTIONS = [
   'SYSTEM.APP_STARTED',
   /** The audit hash chain was verified; `meta.status` is OK or BROKEN (§11.3). */
   'SYSTEM.AUDIT_CHAIN_VERIFIED',
+  /** Retention purge deleted old photos (`meta` = counts and cut-off; ADR-034). */
+  'SYSTEM.RETENTION_PURGED',
+  /** Retention anonymised old visits/visitors (`meta` = counts and cut-off). */
+  'SYSTEM.VISITS_ANONYMISED',
+  /** A signed audit archive file was written (`meta` = seq range, row count, file hash). */
+  'SYSTEM.AUDIT_ARCHIVED',
+  /** An admin asked for a job to run now (`meta.type`). */
+  'SYSTEM.JOB_REQUESTED',
+  /** A scheduled job gave up after its last attempt (`meta` = type, attempts; no payload). */
+  'SYSTEM.JOB_FAILED',
 ] as const;
 
 /**
@@ -183,10 +199,67 @@ export const VISIT_ACTIONS = [
   'VISIT.BLOCKED',
   /** A visitor photo was uploaded (metadata only; the image is never in the audit row). */
   'VISIT.PHOTO_UPLOADED',
+  /** A check-out was taken back within the undo window; `reason` mandatory (ADR-034). */
+  'VISIT.CHECKOUT_UNDONE',
+  /** The overstay job found the visit past its expected check-out (+ grace). */
+  'VISIT.OVERSTAY_FLAGGED',
+  /** An invited person did not arrive within the window + late grace (job, ADR-038). */
+  'VISIT.MARKED_NO_SHOW',
 ] as const;
 
-/** Host decisions (SYSTEM_DESIGN §11.1 `APPROVAL`). */
-export const APPROVAL_ACTIONS = ['APPROVAL.APPROVED', 'APPROVAL.REJECTED'] as const;
+/**
+ * Pre-registration events (Phase 2 Step 8, ADR-038). Entity `Invite` (label `Invite <date>
+ * (<n> people)`), except VISITOR_CANCELLED, which is recorded on the person's `Visit` so it shows
+ * on the visit timeline. Names, mobiles, e-mails, purpose and notes are never recorded: `changes`
+ * say `"[changed]"` for them, and the cancel reason is not copied (`meta.hasReason`).
+ */
+export const INVITE_ACTIONS = [
+  'INVITE.CREATED',
+  /** Window / gate (from→to), purpose or note (`"[changed]"`). */
+  'INVITE.UPDATED',
+  /** The whole invite was cancelled; `meta.visitorsCancelled`. */
+  'INVITE.CANCELLED',
+  /** One person was taken off the invite (entity Visit, `meta.inviteId`). */
+  'INVITE.VISITOR_CANCELLED',
+  /** Nobody is left to arrive and someone arrived (after an arrival, cancel or the job). */
+  'INVITE.COMPLETED',
+  /** Nobody arrived within the window + late grace (job). */
+  'INVITE.EXPIRED',
+] as const;
+
+/** Approval chain events (SYSTEM_DESIGN §11.1 `APPROVAL`, §5.7). */
+export const APPROVAL_ACTIONS = [
+  'APPROVAL.APPROVED',
+  'APPROVAL.REJECTED',
+  /** A SEQUENTIAL chain step approved; the next step was asked (`meta.stepIndex`). */
+  'APPROVAL.STEP_APPROVED',
+  /** The policy's `autoApproveIf` matched (or onFinalTimeout AUTO_APPROVE): no human decision. */
+  'APPROVAL.AUTO_APPROVED',
+  /** onFinalTimeout AUTO_REJECT. */
+  'APPROVAL.AUTO_REJECTED',
+  /** A step's time ran out (`meta.stepIndex`, `meta.onFinalTimeout` for the last step). */
+  'APPROVAL.TIMED_OUT',
+  /** The request moved to the next step (after a timeout, or because nobody could decide). */
+  'APPROVAL.ESCALATED',
+  /** Open steps were closed because the visit ended another way (override, undo). */
+  'APPROVAL.CANCELLED',
+] as const;
+
+/** Notification events (SYSTEM_DESIGN §11.1 `NOTIFY`, ADR-034). Never carry message text. */
+export const NOTIFY_ACTIONS = [
+  /** A notification was delivered to its channel (`meta` = channel, event, devices). */
+  'NOTIFY.SENT',
+  /** Delivery failed for good, or a channel was not usable (`meta.error` code only). */
+  'NOTIFY.FAILED',
+  /** A browser/device registered for Web Push. */
+  'NOTIFY.DEVICE_SUBSCRIBED',
+  /** A device was removed (by the user, or by the sender after 404/410 from the push service). */
+  'NOTIFY.DEVICE_UNSUBSCRIBED',
+  /** "Send test alert" (§6.3). */
+  'NOTIFY.TEST_REQUESTED',
+  /** In-app notifications were marked read (`meta.count`). */
+  'NOTIFY.MARKED_READ',
+] as const;
 
 /** Watchlist events (SYSTEM_DESIGN §11.1 `WATCHLIST`). */
 export const WATCHLIST_ACTIONS = [
@@ -205,6 +278,53 @@ export const CONFIG_ACTIONS = [
   /** A new form version was published; `changes` lists added/removed/changed fields. */
   'CONFIG.FORM_PUBLISHED',
   'CONFIG.VISITOR_IDENTIFIER_CHANGED',
+  /** A registry override was set (`changes` = key from→to; sensitive keys "[redacted]"). Step 2. */
+  'CONFIG.SETTING_CHANGED',
+  /** A registry override was removed (the scope inherits again). */
+  'CONFIG.SETTING_RESET',
+  /** A config history row was restored; `reason` mandatory. */
+  'CONFIG.ROLLED_BACK',
+  'CONFIG.FORM_DRAFT_SAVED',
+  'CONFIG.FORM_DRAFT_DISCARDED',
+  'CONFIG.FLOW_CREATED',
+  'CONFIG.FLOW_DRAFT_SAVED',
+  'CONFIG.FLOW_DRAFT_DISCARDED',
+  'CONFIG.FLOW_PUBLISHED',
+  'CONFIG.FLOW_ACTIVATED',
+  'CONFIG.FLOW_DEACTIVATED',
+  'CONFIG.BADGE_TEMPLATE_CREATED',
+  'CONFIG.BADGE_TEMPLATE_UPDATED',
+  'CONFIG.BADGE_TEMPLATE_DEFAULT_CHANGED',
+  'CONFIG.BADGE_TEMPLATE_ACTIVATED',
+  'CONFIG.BADGE_TEMPLATE_DEACTIVATED',
+  'CONFIG.LOOKUP_LIST_CREATED',
+  'CONFIG.LOOKUP_LIST_UPDATED',
+  'CONFIG.LOOKUP_ITEM_CREATED',
+  'CONFIG.LOOKUP_ITEM_UPDATED',
+  'CONFIG.LABEL_SET',
+  'CONFIG.LABEL_RESET',
+  /* Approval policies, notification rules/templates, channels (Step 5, ADR-034). */
+  'CONFIG.POLICY_CREATED',
+  'CONFIG.POLICY_PUBLISHED',
+  'CONFIG.POLICY_ACTIVATED',
+  'CONFIG.POLICY_DEACTIVATED',
+  /** A visitor type was linked to (or unlinked from) an approval policy. */
+  'CONFIG.VISITOR_TYPE_POLICY_LINKED',
+  'CONFIG.NOTIFICATION_RULE_CREATED',
+  'CONFIG.NOTIFICATION_RULE_UPDATED',
+  'CONFIG.NOTIFICATION_RULE_ACTIVATED',
+  'CONFIG.NOTIFICATION_RULE_DEACTIVATED',
+  'CONFIG.NOTIFICATION_TEMPLATE_SET',
+  'CONFIG.NOTIFICATION_TEMPLATE_RESET',
+  /** Channel switch / settings / credentials changed (secrets only as "[redacted]"). */
+  'CONFIG.CHANNEL_UPDATED',
+  /* Bundles and presets (Step 7). */
+  /** The configuration was downloaded as a bundle (`meta` = counts). */
+  'CONFIG.BUNDLE_EXPORTED',
+  /** A bundle was applied (`meta` = counts per entity). */
+  'CONFIG.BUNDLE_IMPORTED',
+  /** An industry preset was applied (`meta.preset` + counts). */
+  'CONFIG.PRESET_APPLIED',
 ] as const;
 
 /** People administration (SYSTEM_DESIGN §11.1 `ADMIN`, ADR-025). `changes` never hold secrets or personal data. */
@@ -234,6 +354,10 @@ export const ADMIN_ACTIONS = [
   /** `changes.permissions` = codes added / removed. */
   'ADMIN.ROLE_UPDATED',
   'ADMIN.ROLE_DELETED',
+  /** Saved report definitions (§5.4); `changes` = name/sharing, never filter values. */
+  'ADMIN.SAVED_REPORT_CREATED',
+  'ADMIN.SAVED_REPORT_UPDATED',
+  'ADMIN.SAVED_REPORT_DELETED',
 ] as const;
 
 /**
@@ -247,9 +371,11 @@ export const AUDIT_ACTIONS = [
   ...DATA_ACCESS_ACTIONS,
   ...VISIT_ACTIONS,
   ...APPROVAL_ACTIONS,
+  ...NOTIFY_ACTIONS,
   ...WATCHLIST_ACTIONS,
   ...CONFIG_ACTIONS,
   ...ADMIN_ACTIONS,
+  ...INVITE_ACTIONS,
 ] as const;
 /** An audit action string such as `AUTH.LOGIN_FAILED`. */
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

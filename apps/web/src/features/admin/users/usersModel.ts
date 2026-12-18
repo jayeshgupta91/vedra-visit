@@ -36,6 +36,8 @@ export interface StaffFormValues {
   employeeCode: string;
   roleId: string | undefined;
   siteIds: string[];
+  /** "Also a host": the linked employee's id, or null for none (ADR-039). */
+  employeeId: string | null;
   password: string;
   pin: string;
 }
@@ -66,6 +68,7 @@ export const EMPTY_STAFF_FORM: StaffFormValues = {
   employeeCode: '',
   roleId: undefined,
   siteIds: [],
+  employeeId: null,
   password: '',
   pin: '',
 };
@@ -153,6 +156,8 @@ export function validateStaffCreate(v: StaffFormValues): Validated<CreateStaffUs
     employeeCode: text(v.employeeCode),
     roleId: v.roleId ?? '',
     siteIds: v.siteIds,
+    // Create: only a chosen employee is sent (absent = not a host).
+    ...(v.employeeId ? { employeeId: v.employeeId } : {}),
     password: v.password === '' ? undefined : v.password,
     pin: text(v.pin),
   });
@@ -170,6 +175,8 @@ export function validateStaffUpdate(v: StaffFormValues): Validated<UpdateStaffUs
     employeeCode: text(v.employeeCode),
     roleId: v.roleId ?? '',
     siteIds: v.siteIds,
+    // Update: always explicit; null unlinks, an id links or keeps the link.
+    employeeId: v.employeeId,
   });
   return parsed.success
     ? { ok: true, data: parsed.data }

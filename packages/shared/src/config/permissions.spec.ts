@@ -15,8 +15,9 @@ describe('permission catalogue', () => {
     for (const code of PERMISSION_CODES) expect(code).toMatch(/^[a-z]+\.[a-z_]+$/);
   });
 
-  it('contains the 15 MVP permissions from SYSTEM_DESIGN §8', () => {
-    expect(PERMISSION_CODES).toHaveLength(15);
+  it('contains the 15 MVP permissions from SYSTEM_DESIGN §8 plus the 2 invite permissions', () => {
+    expect(PERMISSION_CODES).toHaveLength(17);
+    expect(PERMISSION_CODES).toEqual(expect.arrayContaining(['invite.create', 'invite.manage']));
   });
 
   it('recognises catalogue codes and rejects unknown ones', () => {
@@ -32,9 +33,11 @@ describe('permission catalogue', () => {
     }
   });
 
-  it('keeps the auditor read-only and the host limited to approvals', () => {
+  it('keeps the auditor read-only and the host limited to approvals and own invites', () => {
     expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.AUDITOR]).toEqual(['audit.view', 'audit.export']);
-    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.HOST]).toEqual(['approval.decide']);
+    // ADR-038: a host may invite their own visitors but never manage other hosts' invites.
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.HOST]).toEqual(['approval.decide', 'invite.create']);
     expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.GUARD]).not.toContain('visit.override');
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.GUARD]).not.toContain('invite.create');
   });
 });

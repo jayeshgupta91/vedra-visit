@@ -10,7 +10,9 @@
  * Users with `audit.export` also get an "Export" button (CSV / Excel of the current filters, see
  * AuditExportModal). On a phone the table becomes tappable cards, the filters stack and the drawer
  * is full width. Props: `fixedCategory` (locks the category filter), `title`.
- * Governing permission: audit.view; the export button needs audit.export.
+ * With `user.manage` an "Actor" filter lists staff logins (ADR-037); `actorId` locks the view to one
+ * user (the User activity page). Governing permission: audit.view; the export button needs
+ * audit.export; the actor list needs user.manage.
  */
 import { useMemo, useState } from 'react';
 import { Alert, Button, Descriptions, Drawer, Flex, Input, Select, Tabs, Typography } from 'antd';
@@ -21,7 +23,9 @@ import {
   SafetyOutlined,
 } from '@ant-design/icons';
 import { AUDIT_CATEGORIES, type AuditLogItem } from '@entrygate/shared';
+import { useStaffUsers } from '@/api/adminUsers';
 import { errorLabelKey } from '@/api/errors';
+import { useCan } from '@/auth/authContext';
 import { Can } from '@/auth/Can';
 import { useAuditLogs, useVerifyIntegrity } from '@/api/visits';
 import { ResponsiveList } from '@/components/ResponsiveList';
@@ -36,6 +40,8 @@ import { actionText } from './auditText';
 export interface AuditLogViewProps {
   /** Show only this category (the category filter is hidden). */
   fixedCategory?: string;
+  /** Show only the records made by this user (the filter is locked). */
+  actorId?: string;
   title: string;
 }
 
@@ -73,8 +79,11 @@ function IntegrityCheck() {
 }
 
 /** The audit log viewer. */
-export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
+export function AuditLogView({ fixedCategory, actorId, title }: AuditLogViewProps) {
   const t = useLabels();
+  const canPickActor = useCan('user.manage') && actorId === undefined;
+  const staff = useStaffUsers({}, canPickActor);
+  const [actor, setActor] = useState<string | undefined>();
   const drawerWidth = useDrawerWidth(560);
   const [category, setCategory] = useState<string | undefined>(fixedCategory);
   const [from, setFrom] = useState('');
@@ -87,11 +96,12 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
   const filters = useMemo(
     () => ({
       category: fixedCategory ?? category,
+      actorId: actorId ?? actor,
       from: from || undefined,
       to: to || undefined,
       q: submittedQ || undefined,
     }),
-    [fixedCategory, category, from, to, submittedQ],
+    [fixedCategory, actorId, actor, category, from, to, submittedQ],
   );
   const query = useAuditLogs(filters);
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
@@ -131,6 +141,20 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
             options={AUDIT_CATEGORIES.map((c) => ({ value: c, label: c }))}
           />
         )}
+        {canPickActor && (
+          <Select
+            allowClear
+            showSearch={{ optionFilterProp: 'label' }}
+            className="eg-full"
+            style={{ width: 220 }}
+            placeholder={t('a7.audit.actor')}
+            aria-label={t('a7.audit.actor')}
+            value={actor}
+            onChange={setActor}
+            loading={staff.isLoading}
+            options={(staff.data ?? []).map((u) => ({ value: u.id, label: u.name }))}
+          />
+        )}
         <Input
           type="date"
           className="eg-half"
@@ -157,18 +181,13 @@ export function AuditLogView({ fixedCategory, title }: AuditLogViewProps) {
           onSearch={(v) => setSubmittedQ(v.trim())}
         />
       </Flex>
-      {query.isError && (
-        <Alert
-          type="error"
-          showIcon
-          title={t(errorLabelKey(query.error))}
-          style={{ marginBottom: 12 }}
-        />
-      )}
       <ResponsiveList<AuditLogItem>
         rows={query.isLoading ? undefined : items}
         loading={query.isLoading}
+        error={query.isError ? query.error : undefined}
+        onRetry={() => void query.refetch()}
         emptyText={t('audit.empty')}
+        emptyHint={t('audit.empty.hint')}
         scrollX={900}
         onRowClick={setOpen}
         rowLabel={actionText}

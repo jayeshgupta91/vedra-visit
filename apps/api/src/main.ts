@@ -16,6 +16,7 @@ import { AppModule } from './app.module.js';
 import { API_PREFIX, configureApp } from './app.setup.js';
 import { EnvValidationError, loadEnv } from './common/config/env.js';
 import { AuditService } from './modules/audit/audit.service.js';
+import { SchedulerService } from './modules/scheduler/scheduler.service.js';
 
 /** API version from apps/api/package.json (dist/ and src/ are both one level below it). */
 function apiVersion(): string {
@@ -28,9 +29,10 @@ async function bootstrap(): Promise<void> {
   const env = loadEnv();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   configureApp(app, env);
-  await app.listen(env.API_PORT);
+  // Loopback by default (API_HOST, review n7): only the reverse proxy should reach the API.
+  await app.listen(env.API_PORT, env.API_HOST);
   Logger.log(
-    `Entry Gate API listening on :${env.API_PORT}/${API_PREFIX} (${env.NODE_ENV})`,
+    `Entry Gate API listening on ${env.API_HOST}:${env.API_PORT}/${API_PREFIX} (${env.NODE_ENV})`,
     'Bootstrap',
   );
   // SYSTEM.APP_STARTED, once per active tenant (ADR-016). Not in a lifecycle hook, so
@@ -44,6 +46,16 @@ async function bootstrap(): Promise<void> {
   } catch (err) {
     Logger.error(`Could not record SYSTEM.APP_STARTED: ${(err as Error).message}`, 'Bootstrap');
   }
+  // The job poller starts here, not in a lifecycle hook, for the same reason: integration tests
+  // drive the scheduler by calling tick() themselves (ADR-034). SCHEDULER_ENABLED=false disables it.
+  const scheduler = app.get(SchedulerService);
+  scheduler.start();
+  Logger.log(
+    scheduler.isRunning
+      ? `Scheduler polling every ${scheduler.pollSeconds}s`
+      : 'Scheduler disabled (SCHEDULER_ENABLED=false)',
+    'Bootstrap',
+  );
 }
 
 bootstrap().catch((err: unknown) => {

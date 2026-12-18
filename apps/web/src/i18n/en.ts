@@ -21,6 +21,7 @@ export const en = {
   'common.cancel': 'Cancel',
   'common.close': 'Close',
   'common.logout': 'Log out',
+  'common.switchArea': 'Switch screen',
   'common.comingSoon': 'Coming soon',
   'common.comingInStep': 'This screen is built in step {step} of the project.',
   'common.skipToContent': 'Skip to content',
@@ -47,7 +48,14 @@ export const en = {
   'error.VALIDATION_FAILED': 'Please check the details you entered.',
   'error.UNAUTHENTICATED': 'Your session has ended. Please log in again.',
   'error.FORBIDDEN': 'You are not allowed to do this.',
-  'error.NETWORK_ERROR': 'Cannot reach the server. Check your internet connection and try again.',
+  // Connection errors. Nothing was sent when the device is offline; for the others the change may
+  // or may not have been saved, so the user checks the list before repeating an action.
+  'error.OFFLINE':
+    'This device is offline, so nothing was sent. Reconnect to the internet, then try again.',
+  'error.TIMEOUT':
+    'The server did not answer in time. Check the connection, then check the list before trying again, in case it was saved.',
+  'error.NETWORK_ERROR':
+    'Lost the connection to the server. Check the internet, then check the list before trying again, in case it was saved.',
   'error.SERVICE_UNAVAILABLE':
     'The service is temporarily unavailable. Please try again in a moment.',
   'error.UNKNOWN': 'Something went wrong. Please try again.',
@@ -124,10 +132,6 @@ export const en = {
   'host.approvals.title': 'Approvals',
   'host.settings.title': 'Settings',
   'host.settings.account': 'Signed in as {name}',
-  'host.settings.notifications': 'Approval notifications',
-  'host.settings.notifications.help':
-    'Set up push notifications so you can approve visitors from your phone.',
-  'host.settings.notifications.todo': 'Notification setup arrives in step 5.',
 
   // Admin
   'admin.dashboard.title': 'Dashboard',
@@ -169,15 +173,38 @@ export const en = {
   'pwa.update.reload': 'Reload',
   'pwa.update.later': 'Later',
   'pwa.update.busy': 'Finish what you are doing first, then reload.',
-  'pwa.offline': 'You are offline. Some things may not work until the connection is back.',
+  'pwa.offline': 'You are offline. Nothing can be saved or sent until the connection is back.',
+  'pwa.online': 'Back online. You can carry on.',
+  // Connection screen (shown when the session cannot be restored because the device is offline or
+  // the server cannot be reached). The session is kept, so the user does not log in again.
+  'connection.title.offline': 'You are offline',
+  'connection.title.server': 'Cannot reach the server',
+  'connection.text':
+    'Check the internet connection. Your session is still saved, so you will not need to log in again. This page continues by itself when the connection is back.',
+  'connection.openEvacuation': 'Open the saved evacuation list ({time})',
   'guard.gate': 'Gate',
   'guard.gate.closed': 'The gate you were at is closed. You are now at {name}.',
+
+  // Offline check-out queue: the guard header chip and the logout warning (the rest is in enScreens).
+  'offline.pending': '{count} pending sync',
+  'offline.failed': '{count} not accepted',
+  'offline.syncing': 'Syncing…',
+  'offline.result.sent': '{count} saved check-outs sent',
+  'offline.result.already': '{count} were already out',
+  'offline.result.serverTime': '{count} sent with the send time. Tap for details.',
+
+  // Notification bell in the headers (the inbox itself is in enLive).
+  'notify.bell': 'Notifications',
+  'notify.bell.unread': 'Notifications, {count} unread',
+  'offline.logout.warn':
+    '{count} check-outs are saved only on this device and have not been sent yet. If you log out now, they are lost. Log out anyway?',
 } as const;
 
+import type { enAdmin7 } from './enAdmin7';
 import type { enScreens } from './enScreens';
 
 /** A label key that exists in the default dictionaries (core + lazy screen labels). */
-export type LabelKey = keyof typeof en | keyof typeof enScreens;
+export type LabelKey = keyof typeof en | keyof typeof enScreens | keyof typeof enAdmin7;
 
 /** A label dictionary: the English one is complete, other languages may be partial. */
 export type LabelDictionary = Readonly<Partial<Record<LabelKey, string>>>;

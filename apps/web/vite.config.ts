@@ -18,8 +18,9 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defaultClientConditions, defineConfig, loadEnv } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-// TODO(step-7): the manifest becomes per-tenant (`/manifest.webmanifest` served by the API from
-// branding config). This static one is the default / fallback used until then.
+// This static manifest is the default / fallback. Once the tenant is known, the page switches the
+// manifest link to the API's per-tenant manifest (`/api/v1/pwa/manifest.webmanifest?tenant=<slug>`,
+// built from branding config; src/pwa/tenantManifest.ts, ADR-036).
 const BRAND_COLOR = '#1d4ed8';
 
 /**

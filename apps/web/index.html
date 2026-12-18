@@ -13,8 +13,8 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <!-- The manifest link is injected by vite-plugin-pwa at build time.
-         TODO(step-7): replaced by the per-tenant /manifest.webmanifest served by the API. -->
+    <!-- The manifest link is injected by vite-plugin-pwa at build time (static default). Once the
+         tenant is known, src/pwa/tenantManifest.ts points it at the API's per-tenant manifest. -->
   </head>
   <body>
     <div id="root"></div>

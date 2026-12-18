@@ -10,6 +10,7 @@
  *     GET  /admin/users?search=&roleId=&active=   → StaffUserListResponse
  *     POST /admin/users                            CreateStaffUser → StaffUser
  *     PUT  /admin/users/:id                        UpdateStaffUser → StaffUser
+ *       (both accept `employeeId` to link the login to an employee: "Also a host")
  *     POST /admin/users/:id/password               ResetPassword   → 204
  *     POST /admin/users/:id/pin                    ResetPin        → 204   (needs an employee code)
  *     POST /admin/users/:id/status                 SetActive       → StaffUser
@@ -41,8 +42,9 @@ import { MobileSchema } from './forms.js';
 const Uuid = z.uuid();
 
 /**
- * New password policy (set by an admin). Login accepts any stored password; this applies only
- * when a password is set. TODO(step-2): read length/complexity from the config registry.
+ * New password policy floor (set by an admin). Login accepts any stored password; this applies
+ * only when a password is set. A tenant can require more characters with the config key
+ * `auth.password.minLength` (checked by the API, ADR-032); the floor itself never goes down.
  */
 export const NewPasswordSchema = z
   .string()
@@ -101,6 +103,12 @@ export const StaffUserSchema = z.object({
   lastLoginAt: z.iso.datetime({ offset: true }).nullable(),
   /** Linked employee when the user is also a host. */
   employee: z.object({ id: Uuid, code: z.string(), name: z.string() }).nullable(),
+  /**
+   * The user's role has `approval.decide`, so as a linked host they can approve their visitors
+   * in the app. False = the UI should warn that approvals for this host cannot be decided by
+   * them. Optional only so older mocks still type-check; the API always sends it.
+   */
+  canApprove: z.boolean().optional(),
   createdAt: z.iso.datetime({ offset: true }),
 });
 /** Staff user. */
@@ -128,6 +136,13 @@ const StaffUserBase = z.object({
   employeeCode: EmployeeCodeSchema.optional(),
   roleId: Uuid,
   siteIds: z.array(Uuid).min(1, 'Choose at least one site'),
+  /**
+   * "Also a host": link this login to an employee record of the tenant, so the user can be
+   * chosen as a host, receive approvals and invite visitors. `null` unlinks; omitted keeps the
+   * current link on update (and means no link on create). 409 EMPLOYEE_ALREADY_LINKED when
+   * another login is linked to that employee.
+   */
+  employeeId: Uuid.nullable().optional(),
 });
 
 /**
@@ -198,6 +213,17 @@ export const EmployeeAdminSchema = z.object({
   isActive: z.boolean(),
   /** The employee has a PIN login (HOST user) that is active. */
   canLogin: z.boolean(),
+  /**
+   * The employee's own login and its role (ADR-041), null when they have none. HOST by
+   * default; ADMIN or a custom "Director" role makes the same code + PIN open the admin screens
+   * too (the link to the employee keeps the host screens).
+   */
+  login: z
+    .object({
+      userId: Uuid,
+      role: z.object({ id: Uuid, code: z.string(), name: z.string() }),
+    })
+    .nullable(),
   createdAt: z.iso.datetime({ offset: true }),
 });
 /** Employee in the admin list. */
@@ -226,16 +252,29 @@ const EmployeeBase = z.object({
   managerId: Uuid.optional(),
 });
 
-/** `POST /admin/employees`. With `pin`, a HOST login (employee code + PIN) is created too. */
+/**
+ * `POST /admin/employees`. With `pin`, a login (employee code + PIN) is created too, with
+ * `loginRoleId` as its role or HOST when absent (ADR-041). `loginRoleId` needs `pin`.
+ */
 export const CreateEmployeeSchema = EmployeeBase.extend({
   code: EmployeeCodeSchema,
   pin: NewPinSchema.optional(),
+  loginRoleId: Uuid.optional(),
+}).refine((v) => v.loginRoleId === undefined || v.pin !== undefined, {
+  path: ['loginRoleId'],
+  message: 'A login role needs a PIN',
 });
 /** Create employee body. */
 export type CreateEmployee = z.infer<typeof CreateEmployeeSchema>;
 
-/** `PUT /admin/employees/:id`. The code is the login id and cannot change. */
-export const UpdateEmployeeSchema = EmployeeBase;
+/**
+ * `PUT /admin/employees/:id`. The code is the login id and cannot change. `loginRoleId`
+ * changes the role of the employee's existing login (409 EMPLOYEE_NO_LOGIN without one: set a
+ * PIN first); omitted keeps it (ADR-041).
+ */
+export const UpdateEmployeeSchema = EmployeeBase.extend({
+  loginRoleId: Uuid.optional(),
+});
 /** Update employee body. */
 export type UpdateEmployee = z.infer<typeof UpdateEmployeeSchema>;
 
@@ -252,7 +291,10 @@ export const AdminPeopleErrorCode = {
   EMAIL_TAKEN: 'EMAIL_TAKEN',
   /** 409: another user or employee of the tenant has this code. */
   EMPLOYEE_CODE_TAKEN: 'EMPLOYEE_CODE_TAKEN',
-  /** 400: unknown role, or SUPER_ADMIN / HOST. */
+  /**
+   * 400: unknown role, or SUPER_ADMIN / HOST (HOST is allowed for an employee's login).
+   * 403: the role holds a permission the actor does not (employee login role, ADR-041).
+   */
   ROLE_NOT_ASSIGNABLE: 'ROLE_NOT_ASSIGNABLE',
   /** 400: a site id is not a site of the tenant. */
   SITE_NOT_FOUND: 'SITE_NOT_FOUND',
@@ -274,6 +316,10 @@ export const AdminPeopleErrorCode = {
   USER_NOT_FOUND: 'USER_NOT_FOUND',
   /** 404 (added): no employee with this id. */
   EMPLOYEE_NOT_FOUND: 'EMPLOYEE_NOT_FOUND',
+  /** 409 (added): another login (a host PIN login or a staff user) is linked to this employee. */
+  EMPLOYEE_ALREADY_LINKED: 'EMPLOYEE_ALREADY_LINKED',
+  /** 409 (added, ADR-041): a login role was given for an employee without a login; set a PIN first. */
+  EMPLOYEE_NO_LOGIN: 'EMPLOYEE_NO_LOGIN',
 } as const;
 /** A people-admin error code. */
 export type AdminPeopleErrorCode = (typeof AdminPeopleErrorCode)[keyof typeof AdminPeopleErrorCode];

@@ -9,6 +9,9 @@
  *     own role change → 409 CANNOT_MODIFY_SELF; deactivation ends sessions (access token, refresh
  *     and login all fail) and reactivation restores login; password reset (old fails, new works,
  *     old session gone); PIN without code → 400; unlock after a lockout;
+ *   - "Also a host": link on create (employee + canApprove in the response, employeeId on /me),
+ *     409 EMPLOYEE_ALREADY_LINKED (another staff user or the host's own login), inactive → 409,
+ *     another tenant's employee → 404, PUT without employeeId keeps the link, null unlinks;
  *   - employees: create with a PIN → PIN login works and the host is in the picker; site change
  *     follows to the login; manager checks; deactivation removes the host from the picker and
  *     blocks the PIN login; reactivation restores both; PIN for an employee without a login
@@ -49,6 +52,8 @@ let guardRoleId: string;
 let adminRoleId: string;
 let hostRoleId: string;
 let branchSiteId: string;
+/** A second tenant, created by the "Also a host" tests for the cross-tenant check. */
+let other: TenantFixture | undefined;
 
 const api = (path: string) => `/api/v1${path}`;
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -122,7 +127,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await t.audit.flushAccess();
-  await retireFixtures(t.prisma, a);
+  await retireFixtures(t.prisma, a, ...(other ? [other] : []));
   await t.app.close();
 });
 
@@ -535,6 +540,151 @@ describe('employees', () => {
     });
     expect(pin.status).toBe(409);
     expect(pin.body.code).toBe('EMPLOYEE_CODE_TAKEN');
+  });
+});
+
+describe('employee login role: one code + PIN for admin and host (ADR-041)', () => {
+  const DIRECTOR_PIN = '81726354';
+  let director: EmployeeAdmin;
+
+  function directorBody(extra: object) {
+    return { name: 'Dev Director', siteId: a.siteId, ...extra };
+  }
+
+  it('creates with loginRoleId=ADMIN: PIN login works, /me has admin permissions and the employeeId', async () => {
+    const res = await post('/admin/employees', directorBody({ code: 'D-900', pin: DIRECTOR_PIN, loginRoleId: adminRoleId }));
+    expect(res.status).toBe(201);
+    director = res.body as EmployeeAdmin;
+    expect(director.canLogin).toBe(true);
+    expect(director.login?.role).toMatchObject({ id: adminRoleId, code: 'ADMIN' });
+
+    const login = await pinLogin('D-900', DIRECTOR_PIN);
+    expect(login.status).toBe(200);
+    const me = await get('/me', (login.body as { accessToken: string }).accessToken);
+    expect(me.status).toBe(200);
+    expect(me.body.employeeId).toBe(director.id);
+    expect(me.body.permissions).toEqual(expect.arrayContaining(['org.manage', 'user.manage']));
+  });
+
+  it('a login role needs a PIN on create (validation)', async () => {
+    const res = await post('/admin/employees', directorBody({ code: 'D-901', loginRoleId: adminRoleId }));
+    expect([res.status, res.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+  });
+
+  it('PUT loginRoleId=HOST changes the role back and ends the login\'s sessions', async () => {
+    const login = await pinLogin('D-900', DIRECTOR_PIN);
+    expect(login.status).toBe(200);
+    const access = (login.body as { accessToken: string }).accessToken;
+    const res = await put(`/admin/employees/${director.id}`, directorBody({ loginRoleId: hostRoleId }));
+    expect(res.status).toBe(200);
+    expect((res.body as EmployeeAdmin).login?.role).toMatchObject({ id: hostRoleId, code: 'HOST' });
+    const user = await t.prisma.user.findFirst({ where: { employeeId: director.id } });
+    expect(user?.roleId).toBe(hostRoleId);
+    expect((await get('/me', access)).status).toBe(401);
+    const updated = (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) => r.action === 'ADMIN.USER_UPDATED' && r.entityId === user?.id,
+    );
+    expect(updated.at(-1)?.changes).toEqual([{ field: 'roleCode', from: 'ADMIN', to: 'HOST' }]);
+  });
+
+  it('409 EMPLOYEE_NO_LOGIN when the employee has no login yet', async () => {
+    const plainRes = await post('/admin/employees', directorBody({ code: 'D-902' }));
+    const noLogin = await put(`/admin/employees/${(plainRes.body as EmployeeAdmin).id}`, directorBody({ loginRoleId: adminRoleId }));
+    expect([noLogin.status, noLogin.body.code]).toEqual([409, 'EMPLOYEE_NO_LOGIN']);
+  });
+
+  it('no escalation: an actor with org.manage only cannot give the ADMIN role (403)', async () => {
+    const roleId = uuidv7();
+    await t.prisma.role.create({ data: { id: roleId, tenantId: a.tenantId, code: 'ORG_ONLY', name: 'Org only' } });
+    await t.prisma.rolePermission.create({ data: { tenantId: a.tenantId, roleId, permission: 'org.manage' } });
+    const adminRow = await t.prisma.user.findFirst({ where: { id: a.admin.id } });
+    const email = `orgonly@${a.slug}.test`;
+    await t.prisma.user.create({
+      data: { id: uuidv7(), tenantId: a.tenantId, name: 'Org Only', email, passwordHash: adminRow?.passwordHash ?? null, roleId, siteIds: [a.siteId] },
+    });
+    const limited = await adminLogin(email);
+
+    const create = await post('/admin/employees', directorBody({ code: 'D-903', pin: '19283746', loginRoleId: adminRoleId }), limited);
+    expect([create.status, create.body.code]).toEqual([403, 'ROLE_NOT_ASSIGNABLE']);
+    expect(await t.prisma.employee.count({ where: { tenantId: a.tenantId, code: 'D-903' } })).toBe(0);
+    const change = await put(`/admin/employees/${director.id}`, directorBody({ loginRoleId: adminRoleId }), limited);
+    expect([change.status, change.body.code]).toEqual([403, 'ROLE_NOT_ASSIGNABLE']);
+    // HOST stays assignable: its permissions are not checked against... they are; the limited
+    // actor lacks the host permissions too, so HOST is refused for them as well.
+  });
+});
+
+describe('"Also a host": linking a staff user to an employee', () => {
+  let linkEmployeeId: string;
+  let linked: StaffUser;
+
+  function staffBody(email: string, roleId: string, employeeId?: string | null) {
+    return {
+      name: 'Link Tester',
+      email,
+      password: STAFF_PASSWORD,
+      roleId,
+      siteIds: [a.siteId],
+      ...(employeeId !== undefined ? { employeeId } : {}),
+    };
+  }
+
+  beforeAll(async () => {
+    linkEmployeeId = uuidv7();
+    await t.prisma.employee.createMany({
+      data: [
+        { id: linkEmployeeId, tenantId: a.tenantId, code: 'L01', name: 'Link Employee', siteId: a.siteId },
+        { id: uuidv7(), tenantId: a.tenantId, code: 'L02', name: 'Inactive Employee', siteId: a.siteId, isActive: false },
+      ],
+    });
+  });
+
+  it('links on create: the response has the employee and canApprove; /me has the employeeId', async () => {
+    const res = await post('/admin/users', staffBody(`link1@${a.slug}.test`, adminRoleId, linkEmployeeId));
+    expect(res.status).toBe(201);
+    linked = res.body as StaffUser;
+    expect(linked.employee).toEqual({ id: linkEmployeeId, code: 'L01', name: 'Link Employee' });
+    expect(linked.canApprove).toBe(true);
+    const login = await passwordLogin(`link1@${a.slug}.test`, STAFF_PASSWORD);
+    expect(login.status).toBe(200);
+    const me = await get('/me', (login.body as { accessToken: string }).accessToken);
+    expect(me.body.employeeId).toBe(linkEmployeeId);
+  });
+
+  it('409 EMPLOYEE_ALREADY_LINKED: another staff user, or the employee\'s own host login', async () => {
+    const taken = await post('/admin/users', staffBody(`link2@${a.slug}.test`, guardRoleId, linkEmployeeId));
+    expect([taken.status, taken.body.code, taken.body.details]).toEqual([409, 'EMPLOYEE_ALREADY_LINKED', undefined]);
+    const hostOwned = await post('/admin/users', staffBody(`link3@${a.slug}.test`, guardRoleId, a.host.employeeId));
+    expect([hostOwned.status, hostOwned.body.code]).toEqual([409, 'EMPLOYEE_ALREADY_LINKED']);
+  });
+
+  it('refuses an inactive employee and another tenant\'s employee', async () => {
+    const inactive = await t.prisma.employee.findFirstOrThrow({ where: { tenantId: a.tenantId, code: 'L02' } });
+    const res = await post('/admin/users', staffBody(`link4@${a.slug}.test`, guardRoleId, inactive.id));
+    expect([res.status, res.body.code]).toEqual([409, 'EMPLOYEE_INACTIVE']);
+    other = await createTenantFixture(t.prisma);
+    const foreign = await post('/admin/users', staffBody(`link5@${a.slug}.test`, guardRoleId, other.host.employeeId));
+    expect([foreign.status, foreign.body.code]).toEqual([404, 'EMPLOYEE_NOT_FOUND']);
+  });
+
+  it('PUT without employeeId keeps the link, null unlinks, a guard link has canApprove false', async () => {
+    const { password: _p, ...profile } = staffBody(`link1@${a.slug}.test`, adminRoleId);
+    const kept = await put(`/admin/users/${linked.id}`, { ...profile, name: 'Link Tester Two' });
+    expect(kept.status).toBe(200);
+    expect((kept.body as StaffUser).employee?.id).toBe(linkEmployeeId);
+    const unlinked = await put(`/admin/users/${linked.id}`, { ...profile, name: 'Link Tester Two', employeeId: null });
+    expect(unlinked.status).toBe(200);
+    expect((unlinked.body as StaffUser).employee).toBeNull();
+    const rows = (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) => r.action === 'ADMIN.USER_UPDATED' && r.entityId === linked.id,
+    );
+    expect(rows.at(-1)?.changes).toEqual(
+      expect.arrayContaining([{ field: 'linkedEmployeeId', from: linkEmployeeId, to: null }]),
+    );
+    // Free again: a guard can take it, but a guard cannot decide approvals.
+    const guardLink = await post('/admin/users', staffBody(`link6@${a.slug}.test`, guardRoleId, linkEmployeeId));
+    expect(guardLink.status).toBe(201);
+    expect(guardLink.body).toMatchObject({ employee: { id: linkEmployeeId }, canApprove: false });
   });
 });
 

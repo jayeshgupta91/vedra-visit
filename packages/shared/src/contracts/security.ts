@@ -145,6 +145,8 @@ export const AuditExportQuerySchema = z.object({
   category: z.string().max(40).optional(),
   action: z.string().max(80).optional(),
   q: z.string().trim().max(100).optional(),
+  /** Only records made by this user (Step 7). */
+  actorId: z.uuid().optional(),
   format: z.enum(AUDIT_EXPORT_FORMATS).default('xlsx'),
 });
 /** Audit export query. */

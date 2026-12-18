@@ -68,6 +68,19 @@ export const PERMISSIONS = [
     description: 'See visits across every site of the organisation, not only assigned sites.',
   },
   {
+    code: 'invite.create',
+    group: 'Visits',
+    label: 'Invite visitors',
+    description:
+      'Pre-register own visitors (name, mobile, date and time) so the gate expects them. Phase 2, ADR-038.',
+  },
+  {
+    code: 'invite.manage',
+    group: 'Visits',
+    label: 'Manage all invites',
+    description: 'See, create, change and cancel invites of every host in the organisation.',
+  },
+  {
     code: 'approval.decide',
     group: 'Approvals',
     label: 'Approve visitors',
@@ -151,8 +164,10 @@ export function isPermission(value: string): value is Permission {
  *   but no configuration or user management.
  * - GUARD: check-in/out and viewing visits at assigned sites. No override by default, because
  *   admitting without approval is a client policy decision (§5.7 `onFinalTimeout`).
- * - HOST: only approvals. "My visitors" is scoped to the host's own visits by the service,
- *   not by `visit.view`, which would expose every visit at the site.
+ * - HOST: approvals and inviting their own visitors (Step 8). "My visitors" and "My invites"
+ *   are scoped to the host's own records by the service, not by `visit.view`, which would expose
+ *   every visit at the site.
+ * - SECURITY_ADMIN also manages every invite (`invite.manage`), as it runs the gates.
  * - AUDITOR: read-only audit access (§11.7).
  */
 export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RoleCode, readonly Permission[]>> = {
@@ -169,8 +184,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RoleCode, readonly Permis
     'report.export',
     'watchlist.manage',
     'audit.view',
+    'invite.create',
+    'invite.manage',
   ],
   [RoleCode.GUARD]: ['visit.checkin', 'visit.checkout', 'visit.view'],
-  [RoleCode.HOST]: ['approval.decide'],
+  [RoleCode.HOST]: ['approval.decide', 'invite.create'],
   [RoleCode.AUDITOR]: ['audit.view', 'audit.export'],
 };

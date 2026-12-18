@@ -2,12 +2,11 @@
  * @file auth.constants.ts
  * @module auth
  *
- * Fixed parameters of authentication (SYSTEM_DESIGN §10). The behavioural ones (lockout,
- * session length, login rate limit) are configurable per tenant in the design; they are
- * constants until the Config Core exists.
- * TODO(step-2): move LOCKOUT_POLICY, REFRESH_TOKEN_TTL_DAYS and AUTH_RATE_LIMIT to the config
- * registry (`auth.lockout.maxAttempts`, `auth.lockout.minutes`, `auth.sessionDays`,
- * `auth.loginRateLimit`) and resolve them through ConfigService.
+ * Fixed parameters of authentication (SYSTEM_DESIGN §10). The per-tenant ones moved to the
+ * Config Core registry (ADR-032): `auth.lockout.maxAttempts`, `auth.lockout.minutes`,
+ * `auth.sessionDays` (resolved by AuthService). The constants below are their defaults (the
+ * registry mirrors them) or deliberately not configurable: AUTH_RATE_LIMIT runs before the
+ * tenant is known (per client IP), so it cannot be a tenant setting.
  */
 import argon2 from 'argon2';
 
@@ -15,8 +14,8 @@ import argon2 from 'argon2';
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 
 /**
- * Lifetime of a refresh token. Sliding: each rotation issues a token valid this long again,
- * so a device used at least weekly stays signed in.
+ * Default lifetime of a refresh token in days (registry `auth.sessionDays` default). Sliding:
+ * each rotation issues a token valid this long again.
  */
 export const REFRESH_TOKEN_TTL_DAYS = 7;
 
@@ -29,7 +28,10 @@ export const REFRESH_TOKEN_TTL_DAYS = 7;
  */
 export const REFRESH_REUSE_GRACE_SECONDS = 30;
 
-/** Lockout after repeated wrong passwords/PINs (§10: "PIN lockout after 5 tries"). */
+/**
+ * Default lockout after repeated wrong passwords/PINs (§10: "PIN lockout after 5 tries"); the
+ * registry keys `auth.lockout.*` use these values as their defaults.
+ */
 export const LOCKOUT_POLICY: LockoutPolicy = { maxAttempts: 5, lockMinutes: 15 };
 
 /** Shape of {@link LOCKOUT_POLICY}. */

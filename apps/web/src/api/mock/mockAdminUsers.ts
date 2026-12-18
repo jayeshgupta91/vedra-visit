@@ -33,7 +33,7 @@ import {
 } from '@entrygate/shared';
 import { MOCK_ACCOUNTS } from './mockData';
 import { activeSiteOptions, allRoles, allSiteOptions, assignableRoles } from './mockOrgStore';
-import type { MockRequest } from './mockVisits';
+import { addAudit, load as loadVisits, save as saveVisits, type MockRequest } from './mockVisits';
 
 const KEY = 'eg.mock.adminUsers';
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -42,6 +42,24 @@ const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString(
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const err = (status: number, code: string, message: string) => json(status, { code, message });
+
+/**
+ * Writes one audit record for a staff user or employee change into the visits mock's audit log, so
+ * the "History" tab of the drawers has something to show. Like the real API the record carries
+ * field NAMES, never values (CLAUDE.md rule 5).
+ */
+function audit(
+  req: MockRequest,
+  action: string,
+  entity: 'User' | 'Employee',
+  id: string,
+  label: string,
+  changes: Record<string, unknown>,
+): void {
+  const visits = loadVisits();
+  addAudit(visits, { action, entity, entityId: id, entityLabel: label, changes }, req);
+  saveVisits(visits);
+}
 
 /** An employee of the mock (exported for the import mock). */
 export interface MockEmployee {
@@ -67,6 +85,8 @@ export interface MockStaff {
   employeeCode: string | null;
   roleId: string;
   siteIds: string[];
+  /** Linked employee ("Also a host"); undefined in older saved state = matched by employee code. */
+  employeeId?: string | null;
   isActive: boolean;
   hasPassword: boolean;
   hasPin: boolean;
@@ -162,11 +182,36 @@ export function save(state: State): void {
 
 const roleById = (id: string) => allRoles().find((r) => r.id === id);
 
+/**
+ * "Also a host" link checks (contract: 404 EMPLOYEE_NOT_FOUND, 409 EMPLOYEE_INACTIVE, 409
+ * EMPLOYEE_ALREADY_LINKED). The mock only counts other staff users as links: the seeded hosts'
+ * own PIN logins are not, so the demo has employees to link.
+ *
+ * @param state - People-admin state.
+ * @param employeeId - Requested employee, or null / undefined for none.
+ * @param selfId - The staff user being updated (its own link is not a conflict).
+ * @returns An error Response, or null when the link is allowed.
+ */
+function checkLink(state: State, employeeId: string | null | undefined, selfId?: string) {
+  if (!employeeId) return null;
+  const employee = state.employees.find((e) => e.id === employeeId);
+  if (!employee) return err(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found');
+  if (!employee.isActive) return err(409, 'EMPLOYEE_INACTIVE', 'The employee is inactive');
+  if (state.staff.some((s) => s.id !== selfId && s.employeeId === employeeId))
+    return err(409, 'EMPLOYEE_ALREADY_LINKED', 'Another login is linked to this employee');
+  return null;
+}
+
 function toStaff(s: MockStaff, state: State): StaffUser {
   const role = roleById(s.roleId) as { id: string; code: string; name: string };
-  const employee = s.employeeCode
-    ? state.employees.find((e) => e.code === s.employeeCode)
-    : undefined;
+  // An explicit link (or explicit null) wins; older saved state falls back to the employee code.
+  const employee =
+    s.employeeId !== undefined
+      ? state.employees.find((e) => e.id === s.employeeId)
+      : s.employeeCode
+        ? state.employees.find((e) => e.code === s.employeeCode)
+        : undefined;
+  const perms = DEFAULT_ROLE_PERMISSIONS[role.code as RoleCode];
   return {
     id: s.id,
     name: s.name,
@@ -181,6 +226,8 @@ function toStaff(s: MockStaff, state: State): StaffUser {
     isLocked: s.isLocked,
     lastLoginAt: s.lastLoginAt,
     employee: employee ? { id: employee.id, code: employee.code, name: employee.name } : null,
+    // Custom roles are not modelled in the mock: assume they can approve.
+    canApprove: perms ? perms.includes('approval.decide') : true,
     createdAt: s.createdAt,
   };
 }
@@ -284,6 +331,8 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
         return err(409, 'EMAIL_TAKEN', 'Email already used');
       if (v.employeeCode && state.staff.some((s) => s.employeeCode === v.employeeCode))
         return err(409, 'EMPLOYEE_CODE_TAKEN', 'Employee code already used');
+      const link = checkLink(state, v.employeeId, undefined);
+      if (link) return link;
       const created: MockStaff = {
         id: uuid(800 + state.staff.length + Math.floor(Math.random() * 100000)),
         name: v.name,
@@ -292,6 +341,7 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
         employeeCode: v.employeeCode ?? null,
         roleId: v.roleId,
         siteIds: v.siteIds,
+        employeeId: v.employeeId ?? null,
         isActive: true,
         hasPassword: v.password !== undefined,
         hasPin: v.pin !== undefined,
@@ -301,6 +351,9 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       };
       state.staff.push(created);
       save(state);
+      audit(req, 'ADMIN.USER_CREATED', 'User', created.id, 'Staff user', {
+        role: { from: null, to: v.roleId },
+      });
       return json(201, toStaff(created, state));
     }
 
@@ -327,6 +380,8 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
         state.staff.some((s) => s.id !== target.id && s.employeeCode === v.employeeCode)
       )
         return err(409, 'EMPLOYEE_CODE_TAKEN', 'Employee code already used');
+      const link = checkLink(state, v.employeeId, target.id);
+      if (link) return link;
       // PUT replaces the whole user: clearing the email drops the password login, clearing the
       // code drops the PIN login; with no login method left the API refuses (LOGIN_METHOD_REQUIRED).
       const hasPassword = target.hasPassword && v.email !== undefined;
@@ -342,8 +397,13 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
         employeeCode: v.employeeCode ?? null,
         roleId: v.roleId,
         siteIds: v.siteIds,
+        // Omitted keeps the link; null unlinks.
+        ...(v.employeeId !== undefined ? { employeeId: v.employeeId } : {}),
       });
       save(state);
+      audit(req, 'ADMIN.USER_UPDATED', 'User', target.id, 'Staff user', {
+        fields: ['name', 'email', 'phone', 'role', 'sites'],
+      });
       return json(200, toStaff(target, state));
     }
 
@@ -372,6 +432,9 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
         return err(409, 'CANNOT_MODIFY_SELF', 'You cannot deactivate your own account');
       target.isActive = parsed.data.isActive;
       save(state);
+      audit(req, 'ADMIN.USER_STATUS_CHANGED', 'User', target.id, 'Staff user', {
+        isActive: { from: !parsed.data.isActive, to: parsed.data.isActive },
+      });
       return json(200, toStaff(target, state));
     }
 
@@ -425,6 +488,9 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       };
       state.employees.push(created);
       save(state);
+      audit(req, 'ADMIN.EMPLOYEE_CREATED', 'Employee', created.id, 'Employee', {
+        site: { from: null, to: v.siteId },
+      });
       return json(201, toEmployee(created, state));
     }
 
@@ -451,6 +517,9 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
         managerId: v.managerId ?? null,
       });
       save(state);
+      audit(req, 'ADMIN.EMPLOYEE_UPDATED', 'Employee', target.id, 'Employee', {
+        fields: ['name', 'phone', 'email', 'department', 'site', 'manager'],
+      });
       return json(200, toEmployee(target, state));
     }
 
@@ -467,6 +536,9 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       if (!parsed.success) return validationError(parsed.error.issues);
       target.isActive = parsed.data.isActive;
       save(state);
+      audit(req, 'ADMIN.EMPLOYEE_STATUS_CHANGED', 'Employee', target.id, 'Employee', {
+        isActive: { from: !parsed.data.isActive, to: parsed.data.isActive },
+      });
       return json(200, toEmployee(target, state));
     }
     return null;

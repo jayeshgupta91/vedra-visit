@@ -2,7 +2,7 @@
  * @file settings.module.ts
  * @module settings
  *
- * Tenant settings (visitor identifier) until Config Core replaces them in ROADMAP step 2.
+ * Visitor identifier routes; the value lives in Config Core (`visitor.identifier`, ADR-032).
  */
 import { Module } from '@nestjs/common';
 import { AdminSettingsController, SettingsController } from './settings.controller.js';

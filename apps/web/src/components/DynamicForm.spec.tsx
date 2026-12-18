@@ -124,3 +124,53 @@ describe('validateCustomData', () => {
     });
   });
 });
+
+describe('show-if rules', () => {
+  const rules: FormDefinition = {
+    consentText: 'I agree.',
+    fields: [
+      { key: 'hasLaptop', label: 'Has laptop', type: 'boolean', required: false },
+      {
+        key: 'serial',
+        label: 'Laptop serial',
+        type: 'text',
+        required: true,
+        showIf: { '==': [{ var: 'form.hasLaptop' }, true] },
+      },
+      {
+        key: 'vendorOnly',
+        label: 'Vendor code',
+        type: 'text',
+        required: false,
+        showIf: { '==': [{ var: 'visit.typeCode' }, 'VENDOR'] },
+      },
+    ],
+  };
+
+  it('hides a field until its rule holds, using form answers and visit facts', () => {
+    const { rerender } = render(
+      <DynamicForm definition={rules} value={{ hasLaptop: false }} onChange={() => undefined} />,
+    );
+    expect(screen.queryByLabelText(/Laptop serial/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Vendor code/)).not.toBeInTheDocument();
+    rerender(
+      <DynamicForm
+        definition={rules}
+        value={{ hasLaptop: true }}
+        onChange={() => undefined}
+        context={{ visit: { typeCode: 'VENDOR' } }}
+      />,
+    );
+    expect(screen.getByLabelText(/Laptop serial/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Vendor code/)).toBeInTheDocument();
+  });
+
+  it('drops hidden fields when validating, like the server', () => {
+    // The required serial is hidden (no laptop), so it is neither required nor kept.
+    const ok = validateCustomData(rules, { hasLaptop: false, serial: 'stale' });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.data).not.toHaveProperty('serial');
+    expect(validateCustomData(rules, { hasLaptop: true }).ok).toBe(false);
+    expect(validateCustomData(rules, { hasLaptop: true, serial: 'S1' }).ok).toBe(true);
+  });
+});

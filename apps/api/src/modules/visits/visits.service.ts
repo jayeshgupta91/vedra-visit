@@ -14,26 +14,52 @@
  *   - Sensitive `id_number` answers are stored only masked (last 4) + HMAC (db-engineer D1).
  *   - Watchlist: BLOCK → the visit is stored as BLOCKED, audited, and 409 WATCHLIST_BLOCKED is
  *     returned; ALERT → check-in proceeds and `WATCHLIST.MATCHED` is audited.
- *   - Badge number `<SITE>-<YYMMDD>-<NNNN>` from `counters` (atomic upsert … RETURNING, site
- *     timezone date) and a random QR token are assigned only when the visitor is admitted.
+ *   - Badge number from the `badge.numberFormat` config key (default `<SITE>-<YYMMDD>-<NNNN>`)
+ *     with the sequence from `counters` (atomic upsert … RETURNING, site timezone date) and a
+ *     random QR token are assigned only when the visitor is admitted.
  *   - Every query is tenant-scoped (TenantPrismaService) and site-scoped for guard routes.
  *   - A supervisor edit (`PATCH /visits/:id`, ADR-026) is planned by visit-edit.ts and applied
  *     with the same optimistic `WHERE status = <read status>` and `VISIT.EDITED` in one tx.
  *
- * Demo-track simplifications (DEMO_PLAN §5): single-step approval by the host; no SSE (clients
- * poll); flags such as approval/photo/max duration are visitor-type columns, not config keys.
+ * Config Core (ADR-032): approval / photo / max duration are the visitor-type columns unless the
+ * site or gate overrides them (`visit.requiresApproval`, `visit.photoRequired`,
+ * `visit.maxDurationMinutes`); the overstay flag waits `visit.overstayGraceMinutes`; `showIf`
+ * form rules see `visit.typeCode/siteCode/gateCode/purpose`; the visit records the check-in flow
+ * (id + version) the device ran. After every committed write an SSE `visit.updated` (ids and
+ * status only) is sent.
+ *
+ * Approvals (Step 5, ADR-034): approval-chain.service.ts picks the policy (or the implicit host
+ * chain), opens steps, schedules step timeouts and routes APPROVAL_REQUESTED; this service owns
+ * the visit status moves: admit, reject, escalate on timeout (APPROVAL_TIMEOUT task handler
+ * registered here), the final-timeout actions, guard override and the any-of decision.
+ * Decisions, timeouts, overrides and check-out undo lock the visit row (SELECT … FOR UPDATE).
+ * Notifications: VISITOR_ARRIVED on admission, APPROVAL_DECIDED, APPROVAL_TIMEOUT,
+ * VISITOR_CHECKED_OUT go through the notification router in the same transaction.
+ *
+ * Check-out (Step 6): the QR token is KEPT (lookups only match CHECKED_IN visits, so a second
+ * scan still answers 404) so that `POST /visits/:id/checkout/undo` can restore the visit within
+ * `visit.checkoutUndoSeconds`; anonymisation clears it. An offline-queued check-out may carry
+ * `clientCheckedOutAt` (validated by effectiveCheckoutTime in visit-state.ts).
  */
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import {
+  type ApprovalChain,
+  type ApprovalChainStep,
+  ApprovalErrorCode,
   type Checkout,
   type CreateVisit,
+  ErrorCode,
   type EditVisit,
   type FormDefinition,
+  type FormRuleContext,
+  InviteErrorCode,
+  LookupErrorCode,
   OrgAdminErrorCode,
   type VisitDetail,
   VisitStatus,
   type VisitSummary,
   buildCustomDataSchema,
+  formatBadgeNumber,
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -48,9 +74,28 @@ import { DEFAULT_TIMEZONE, addDays, localDate, startOfLocalDay } from '../../com
 import { toValidationIssues } from '../../common/validation/zod-validation.pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuditEvent } from '../audit/audit.types.js';
+import { CheckinFlowsService } from '../config-studio/checkin-flows.service.js';
+import { ConfigService } from '../config/config.service.js';
+import { EventsHub } from '../events/events-hub.service.js';
+import { type InviteRefresh, refreshInviteStatus } from '../invites/invite-status.js';
+import { type InviteArrival, InvitesService } from '../invites/invites.service.js';
 import { type ResolvedIdentifier, VisitorsService } from '../visitors/visitors.service.js';
+import { NotificationRouter } from '../notifications/notification-router.service.js';
+import { NotificationSender } from '../notifications/notification-sender.service.js';
+import { type ClaimedTask, SchedulerService } from '../scheduler/scheduler.service.js';
+import { AfterCommit, ApprovalChainService, type Chain, type ChainVisit } from './approval-chain.service.js';
+import { afterApproval, afterTimeout, afterSkip, canDecideRow } from './approval-engine.js';
 import { planVisitEdit, visitNotEditable } from './visit-edit.js';
-import { InvalidTransitionError, assertTransition, isOverstay } from './visit-state.js';
+import { visitAuditLabel } from './visit-label.js';
+import {
+  InvalidTransitionError,
+  assertTransition,
+  checkoutUndoWindow,
+  effectiveCheckoutTime,
+  isOverstay,
+} from './visit-state.js';
+
+export { visitAuditLabel } from './visit-label.js';
 
 /** The interactive-transaction client of the tenant-scoped Prisma client. */
 type Tx = Parameters<Parameters<TenantScopedClient['$transaction']>[0]>[0];
@@ -70,22 +115,22 @@ type SummaryRow = Prisma.VisitGetPayload<{ include: typeof SUMMARY_INCLUDE }>;
 const SEARCH_LIMIT = 200;
 /** Max rows of the inside/pending lists (a large site's evacuation list still fits). */
 const LIST_LIMIT = 1000;
+/**
+ * Statuses of invited people who never reached the gate (ADR-038). The gate log, search and the
+ * host's "my visitors" leave them out unless a status filter asks for them; their own lists are
+ * `GET /visits/expected` and `GET /invites/mine`.
+ */
+const PRE_ARRIVAL_STATUSES: VisitStatus[] = [
+  VisitStatus.INVITED,
+  VisitStatus.CANCELLED,
+  VisitStatus.NO_SHOW,
+];
 
 /** The site a visit belongs to, with what badge numbering needs. */
 interface SiteInfo {
   id: string;
   code: string;
   timezone: string;
-}
-
-/**
- * The audit label of a visit: its badge number, never the visitor's name (§11.4).
- *
- * @param badgeNo - Badge number, if assigned.
- * @returns e.g. `Visit HQ-261217-0042` or `Visit (no badge)`.
- */
-export function visitAuditLabel(badgeNo: string | null): string {
-  return badgeNo ? `Visit ${badgeNo}` : 'Visit (no badge)';
 }
 
 function visitNotFound(): AppException {
@@ -108,18 +153,21 @@ function invalidState(
  * @param row       - Visit with summary relations.
  * @param includeQr - Only `visit.checkin` users receive the QR token (they print the badge).
  * @param now       - For the overstay flag.
+ * @param graceMinutes - `visit.overstayGraceMinutes` of the visit's site (0 = flag at once).
  * @returns The contract shape (mobile masked).
  */
 export function toVisitSummary(
   row: SummaryRow,
   includeQr: boolean,
   now = new Date(),
+  graceMinutes = 0,
 ): VisitSummary {
   return {
     id: row.id,
     status: row.status as VisitStatus,
     badgeNo: row.badgeNo,
-    qrToken: includeQr ? row.qrToken : null,
+    // The token stays on a checked-out visit (undo window) but is only shown while it is valid.
+    qrToken: includeQr && row.status === VisitStatus.CHECKED_IN ? row.qrToken : null,
     visitor: {
       id: row.visitor.id,
       fullName: row.visitor.fullName,
@@ -136,35 +184,111 @@ export function toVisitSummary(
     checkInAt: row.checkInAt?.toISOString() ?? null,
     checkOutAt: row.checkOutAt?.toISOString() ?? null,
     expectedOutAt: row.expectedOutAt?.toISOString() ?? null,
-    overstay: isOverstay(row, now),
+    // Overstay once expected-out + grace has passed: shift "now" back by the grace.
+    overstay: isOverstay(row, new Date(now.getTime() - graceMinutes * 60_000)),
     approvalRequestedAt: row.approvalRequestedAt?.toISOString() ?? null,
+    inviteId: row.inviteId,
   };
 }
 
 /** Visit lifecycle, lists and detail. */
 @Injectable()
-export class VisitsService {
+export class VisitsService implements OnModuleInit {
   /**
-   * @param db       - Tenant-scoped Prisma client.
-   * @param audit    - Audit writer.
-   * @param visitors - Watchlist matching.
-   * @param env      - ID_HASH_KEY.
+   * @param db        - Tenant-scoped Prisma client.
+   * @param audit     - Audit writer.
+   * @param visitors  - Watchlist matching.
+   * @param env       - ID_HASH_KEY.
+   * @param config    - Config Core resolver.
+   * @param events    - SSE hub (after-commit notifications).
+   * @param flows     - Check-in flow resolver.
+   * @param chain     - Approval chain runtime.
+   * @param router    - Notification router.
+   * @param sender    - Outbox delivery kick.
+   * @param scheduler - APPROVAL_TIMEOUT handler registration.
+   * @param invites   - Arrival checks of invited visitors (ADR-038).
    */
   constructor(
     private readonly db: TenantPrismaService,
     private readonly audit: AuditService,
     private readonly visitors: VisitorsService,
     @Inject(APP_ENV) private readonly env: AppEnv,
+    private readonly config: ConfigService,
+    private readonly events: EventsHub,
+    private readonly flows: CheckinFlowsService,
+    private readonly chain: ApprovalChainService,
+    private readonly router: NotificationRouter,
+    private readonly sender: NotificationSender,
+    private readonly scheduler: SchedulerService,
+    private readonly invites: InvitesService,
   ) {}
+
+  /** Registers the approval step timeout handler. */
+  onModuleInit(): void {
+    this.scheduler.register('APPROVAL_TIMEOUT', (task, now) => this.onApprovalTimeout(task, now));
+  }
+
+  /**
+   * The visit flags of a type at a site/gate: config overrides (null = no override) win over the
+   * visitor-type columns.
+   */
+  private async visitFlags(
+    type: { requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number },
+    siteId: string,
+    gateId: string | null,
+  ): Promise<{ requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number }> {
+    const scope = { siteId, gateId };
+    const [requiresApproval, photoRequired, maxDurationMinutes] = await Promise.all([
+      this.config.resolve('visit.requiresApproval', scope),
+      this.config.resolve('visit.photoRequired', scope),
+      this.config.resolve('visit.maxDurationMinutes', scope),
+    ]);
+    return {
+      requiresApproval: requiresApproval ?? type.requiresApproval,
+      photoRequired: photoRequired ?? type.photoRequired,
+      maxDurationMinutes: maxDurationMinutes ?? type.maxDurationMinutes,
+    };
+  }
+
+  /** Sends `visit.updated` for a committed change (ids + status only, no personal data). */
+  private notify(visit: { id: string; siteId: string; hostEmployeeId: string }, status: VisitStatus): void {
+    this.events.visitUpdated(RequestContext.requireTenantId(), {
+      visitId: visit.id,
+      siteId: visit.siteId,
+      status,
+      hostEmployeeId: visit.hostEmployeeId,
+    });
+  }
+
+  /** `showIf` context of a visit (codes only). */
+  private async ruleContext(
+    typeCode: string,
+    site: { code: string },
+    gateId: string | null,
+    purpose: string,
+  ): Promise<FormRuleContext> {
+    const gate = gateId
+      ? await this.db.client.gate.findFirst({ where: { id: gateId }, select: { code: true } })
+      : null;
+    return { visit: { typeCode, siteCode: site.code, gateCode: gate?.code ?? null, purpose } };
+  }
 
   /* ---------------------------------------------------------------------------- check-in -- */
 
   /**
    * Checks a visitor in (`POST /visits`).
    *
+   * With `inviteVisitId` (Phase 2 Step 8, ADR-038) this is the arrival of an invited person:
+   * the same checks and writes, but the INVITED visit row is updated instead of a new row
+   * created, `invite.autoApprove` may skip the approval (`APPROVAL.AUTO_APPROVED` rule
+   * `invite.autoApprove`, `VISIT.CHECKED_IN` via INVITE), every record carries `meta.inviteId`,
+   * and the invite's status is refreshed in the same transaction.
+   *
    * @param body - Validated request.
    * @returns The visit: CHECKED_IN (badge + QR) or PENDING_APPROVAL.
-   * @throws AppException 404 VISITOR_TYPE_NOT_FOUND / HOST_NOT_FOUND, 409 FORM_OUTDATED,
+   * @throws AppException 404 INVITE_VISITOR_NOT_FOUND, 409 INVITE_MISMATCH /
+   *         INVITE_NOT_ACTIVE / INVITE_NOT_ARRIVABLE (arrival only),
+   *         404 VISITOR_TYPE_NOT_FOUND / HOST_NOT_FOUND, 409 FORM_OUTDATED,
    *         400 VALIDATION_FAILED (customData) / PHOTO_REQUIRED / PHOTO_NOT_FOUND,
    *         409 WATCHLIST_BLOCKED (the BLOCKED visit is stored and audited first).
    * @sideeffect Upserts the visitor; audit `VISIT.CHECKED_IN` or `VISIT.APPROVAL_REQUESTED`
@@ -197,14 +321,24 @@ export class VisitsService {
       );
     }
     const definition = form.definition as unknown as FormDefinition;
+    const flags = await this.visitFlags(type, site.id, ctx.gateId ?? null);
     const { customData, profileData, idNumberMasked, idNumberHash } = this.prepareCustomData(
       definition,
       body.customData,
+      await this.ruleContext(type.code, site, ctx.gateId ?? null, body.purpose),
     );
+    const purposeItemId = body.purposeItemId
+      ? await this.purposeItem(body.purposeItemId)
+      : null;
+    const flow = await this.flows.resolve({
+      visitorTypeId: type.id,
+      siteId: site.id,
+      gateId: ctx.gateId ?? null,
+    });
 
     const host = await this.db.client.employee.findFirst({
       where: { id: body.hostEmployeeId, isActive: true },
-      select: { id: true },
+      select: { id: true, department: true, isActive: true },
     });
     if (!host) {
       throw new AppException(
@@ -213,12 +347,22 @@ export class VisitsService {
         'The selected host is not available. Choose another host.',
       );
     }
+    // Arrival of an invited person (ADR-038): the INVITED visit row becomes this check-in. Same
+    // site, type and host as the invite, inside the arrival window; checked again (status) by
+    // the optimistic update in the transaction.
+    const invite = body.inviteVisitId
+      ? await this.invites.arrivalContext(
+          body.inviteVisitId,
+          { siteId: site.id, visitorTypeId: type.id, hostEmployeeId: host.id },
+          new Date(),
+        )
+      : null;
 
     // The configured identifier (ADR-024): the mobile by default, else `body.identifier`.
     const identifier = await this.visitors.resolveForCheckIn(body.mobile, body.identifier);
     const existing = await this.db.client.visitor.findFirst({
       where: { identifierType: identifier.type, identifierValue: identifier.value },
-      select: { id: true, photoFileId: true },
+      select: { id: true, photoFileId: true, visitCount: true, lastVisitAt: true },
     });
     if (body.photoFileId) {
       const file = await this.db.client.storedFile.findFirst({
@@ -235,7 +379,7 @@ export class VisitsService {
     }
     // A repeat visitor's last photo is reused when no new one is taken.
     const photoFileId = body.photoFileId ?? existing?.photoFileId ?? null;
-    if (type.photoRequired && !photoFileId) {
+    if (flags.photoRequired && !photoFileId) {
       throw new AppException(
         HttpStatus.BAD_REQUEST,
         'PHOTO_REQUIRED',
@@ -251,13 +395,17 @@ export class VisitsService {
     );
     const now = new Date();
     const base = {
-      id: uuidv7(),
+      id: invite?.visitId ?? uuidv7(),
       tenantId,
       siteId: site.id,
       visitorTypeId: type.id,
       formVersionId: form.id,
       hostEmployeeId: host.id,
       purpose: body.purpose,
+      purposeItemId,
+      // The flow the device ran (null = the built-in default flow).
+      checkinFlowId: flow.flowId,
+      flowVersion: flow.version,
       customData: customData as Prisma.InputJsonValue,
       photoFileId,
       // An ID_NUMBER identifier counts as the visit's ID when the form captured none.
@@ -269,6 +417,9 @@ export class VisitsService {
       // will be handed over once the host approves.
       checkInGateId: ctx.gateId,
       checkInBy: principal.userId,
+      // An invited visit was created with the invite; from its arrival on it is a gate visit
+      // like any other, so today's log, "mine" and retention count it from now (ADR-038).
+      createdAt: now,
     };
     const visitorArgs = {
       identifier,
@@ -282,13 +433,15 @@ export class VisitsService {
       now,
     };
 
+    const fromStatus = invite ? VisitStatus.INVITED : null;
+    const inviteMeta = invite ? { inviteId: invite.inviteId } : {};
+    let inviteRefresh: InviteRefresh | null = null;
     if (hit?.action === 'BLOCK') {
-      assertTransition(null, VisitStatus.BLOCKED);
+      // An invitation never bypasses the watchlist: the invited visit is refused like a walk-in.
+      assertTransition(fromStatus, VisitStatus.BLOCKED);
       await this.db.client.$transaction(async (tx) => {
         const visitor = await this.upsertVisitor(tx, { ...visitorArgs, countVisit: false });
-        await tx.visit.create({
-          data: { ...base, visitorId: visitor.id, status: VisitStatus.BLOCKED },
-        });
+        await this.putVisit(tx, invite, { ...base, visitorId: visitor.id, status: VisitStatus.BLOCKED });
         await this.audit.record(tx, {
           action: 'WATCHLIST.MATCHED',
           entity: 'Visit',
@@ -302,9 +455,12 @@ export class VisitsService {
           entity: 'Visit',
           entityId: base.id,
           entityLabel: visitAuditLabel(null),
-          meta: { visitorType: type.code, watchlistEntryId: hit.id },
+          meta: { visitorType: type.code, watchlistEntryId: hit.id, ...inviteMeta },
         });
+        if (invite) inviteRefresh = await refreshInviteStatus(tx, this.audit, invite.inviteId, now, 'ARRIVAL');
       });
+      this.notify({ id: base.id, siteId: site.id, hostEmployeeId: host.id }, VisitStatus.BLOCKED);
+      this.notifyInvite(inviteRefresh);
       throw new AppException(
         HttpStatus.CONFLICT,
         'WATCHLIST_BLOCKED',
@@ -313,39 +469,83 @@ export class VisitsService {
       );
     }
 
-    const status = type.requiresApproval ? VisitStatus.PENDING_APPROVAL : VisitStatus.CHECKED_IN;
-    assertTransition(null, status);
+    // Who approves (policy, implicit host chain, auto-approve or nobody): decided before the
+    // transaction because it reads policies and config only. An invited visitor skips it when
+    // `invite.autoApprove` is on, except on a watchlist ALERT: then the normal rules decide, so a
+    // flagged person never walks in on an invitation alone (ADR-038).
+    const inviteAuto = !!invite && invite.autoApprove && hit?.action !== 'ALERT';
+    const plan = inviteAuto
+      ? null
+      : await this.chain.plan({
+          type,
+          site,
+          gateId: ctx.gateId ?? null,
+          purpose: body.purpose,
+          host,
+          visitor: existing ? { visitCount: existing.visitCount, lastVisitAt: existing.lastVisitAt } : null,
+          watchlist: hit?.action === 'ALERT' ? 'ALERT' : 'NONE',
+          now,
+        });
+    const status = plan?.kind === 'CHAIN' ? VisitStatus.PENDING_APPROVAL : VisitStatus.CHECKED_IN;
+    assertTransition(fromStatus, status);
+    const after = new AfterCommit();
+    let finalStatus: VisitStatus = status;
     await this.db.client.$transaction(async (tx) => {
       const visitor = await this.upsertVisitor(tx, { ...visitorArgs, countVisit: true });
       if (status === VisitStatus.CHECKED_IN) {
-        const admission = await this.admissionData(tx, site, type.maxDurationMinutes, now);
-        await tx.visit.create({ data: { ...base, ...admission, visitorId: visitor.id, status } });
+        const admission = await this.admissionData(tx, site, flags.maxDurationMinutes, now);
+        await this.putVisit(tx, invite, { ...base, ...admission, visitorId: visitor.id, status });
+        if (plan?.kind === 'AUTO') {
+          await this.audit.record(tx, {
+            action: 'APPROVAL.AUTO_APPROVED',
+            entity: 'Visit',
+            entityId: base.id,
+            entityLabel: visitAuditLabel(admission.badgeNo),
+            meta: { policyId: plan.policy.id, policyVersion: plan.policy.version, rule: 'autoApproveIf', ...inviteMeta },
+          });
+        } else if (inviteAuto) {
+          await this.audit.record(tx, {
+            action: 'APPROVAL.AUTO_APPROVED',
+            entity: 'Visit',
+            entityId: base.id,
+            entityLabel: visitAuditLabel(admission.badgeNo),
+            meta: { rule: 'invite.autoApprove', ...inviteMeta },
+          });
+        }
         await this.audit.record(tx, {
           action: 'VISIT.CHECKED_IN',
           entity: 'Visit',
           entityId: base.id,
           entityLabel: visitAuditLabel(admission.badgeNo),
           meta: {
-            via: 'DIRECT',
+            via: inviteAuto ? 'INVITE' : plan?.kind === 'AUTO' ? 'AUTO_APPROVE' : 'DIRECT',
             visitorType: type.code,
             formVersion: form.version,
             badgeNo: admission.badgeNo,
+            ...inviteMeta,
           },
         });
-      } else {
-        await tx.visit.create({
-          data: { ...base, visitorId: visitor.id, status, approvalRequestedAt: now },
-        });
-        await tx.approval.create({
-          data: { id: uuidv7(), tenantId, visitId: base.id, approverEmployeeId: host.id },
-        });
+        // The host is told "your visitor is here" (also for an auto-approved invited visitor).
+        await this.notifyArrived(tx, { id: base.id, siteId: site.id, hostEmployeeId: host.id }, now);
+      } else if (plan?.kind === 'CHAIN') {
+        await this.putVisit(tx, invite, { ...base, visitorId: visitor.id, status, approvalRequestedAt: now });
         await this.audit.record(tx, {
           action: 'VISIT.APPROVAL_REQUESTED',
           entity: 'Visit',
           entityId: base.id,
           entityLabel: visitAuditLabel(null),
-          meta: { visitorType: type.code, formVersion: form.version, hostEmployeeId: host.id },
+          meta: {
+            visitorType: type.code,
+            formVersion: form.version,
+            hostEmployeeId: host.id,
+            ...(plan.chain.policy
+              ? { policyId: plan.chain.policy.id, policyVersion: plan.chain.policy.version }
+              : {}),
+            ...inviteMeta,
+          },
         });
+        const chainVisit = { id: base.id, siteId: site.id, hostEmployeeId: host.id, badgeNo: null };
+        finalStatus = await this.continueChain(tx, chainVisit, plan.chain, 0, now, after);
       }
       if (hit?.action === 'ALERT') {
         await this.audit.record(tx, {
@@ -355,9 +555,94 @@ export class VisitsService {
           entityLabel: visitAuditLabel(null),
           meta: { action: 'ALERT', watchlistEntryId: hit.id },
         });
+        await this.router.dispatch(
+          tx,
+          'WATCHLIST_HIT',
+          { visitId: base.id, siteId: site.id, hostEmployeeId: host.id },
+          now,
+        );
       }
+      if (invite) inviteRefresh = await refreshInviteStatus(tx, this.audit, invite.inviteId, now, 'ARRIVAL');
     });
+    after.run();
+    this.notify({ id: base.id, siteId: site.id, hostEmployeeId: host.id }, finalStatus);
+    this.notifyInvite(inviteRefresh);
+    this.sender.kick();
     return this.summary(base.id);
+  }
+
+  /**
+   * Writes the visit of a check-in: a new row for a walk-in, or the invited person's INVITED row
+   * (ADR-038) with an optimistic `WHERE status = INVITED`, so a double tap or a second gate
+   * cannot admit the same invitation twice.
+   *
+   * @param tx     - The check-in transaction.
+   * @param invite - The arrival, or null for a walk-in.
+   * @param data   - The full visit row (id = the invited visit's id for an arrival).
+   * @throws AppException 409 INVITE_NOT_ACTIVE when the invited visit moved on meanwhile.
+   */
+  private async putVisit(
+    tx: Tx,
+    invite: InviteArrival | null,
+    data: Prisma.VisitUncheckedCreateInput,
+  ): Promise<void> {
+    if (!invite) {
+      await tx.visit.create({ data });
+      return;
+    }
+    // id and tenant never change; everything else is the check-in's data.
+    const { id: _id, tenantId: _tenantId, ...columns } = data;
+    const { count } = await tx.visit.updateMany({
+      where: { id: invite.visitId, status: VisitStatus.INVITED },
+      data: columns,
+    });
+    if (count !== 1) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        InviteErrorCode.INVITE_NOT_ACTIVE,
+        'This invitation has already been used or cancelled.',
+      );
+    }
+  }
+
+  /** After commit: `invite.updated` for the invite of an arrival (ids only). */
+  private notifyInvite(refresh: InviteRefresh | null): void {
+    if (refresh) this.events.inviteUpdated(RequestContext.requireTenantId(), refresh);
+  }
+
+  /** Routes VISITOR_ARRIVED (the host's "your visitor is here"). */
+  private async notifyArrived(
+    tx: Tx,
+    visit: { id: string; siteId: string; hostEmployeeId: string },
+    now: Date,
+  ): Promise<void> {
+    await this.router.dispatch(
+      tx,
+      'VISITOR_ARRIVED',
+      { visitId: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId },
+      now,
+    );
+  }
+
+  /**
+   * Checks a picked purpose is an active item of the PURPOSE lookup list.
+   *
+   * @returns The item id.
+   * @throws AppException 400 PURPOSE_NOT_FOUND.
+   */
+  private async purposeItem(id: string): Promise<string> {
+    const item = await this.db.client.lookupItem.findFirst({
+      where: { id, isActive: true, list: { code: 'PURPOSE', isActive: true } },
+      select: { id: true },
+    });
+    if (!item) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        LookupErrorCode.PURPOSE_NOT_FOUND,
+        'This purpose is no longer available. Choose another one.',
+      );
+    }
+    return item.id;
   }
 
   /**
@@ -370,13 +655,15 @@ export class VisitsService {
   private prepareCustomData(
     definition: FormDefinition,
     raw: Record<string, unknown>,
+    context: FormRuleContext,
   ): {
     customData: Record<string, unknown>;
     profileData: Record<string, unknown>;
     idNumberMasked: string | null;
     idNumberHash: string | null;
   } {
-    const parsed = buildCustomDataSchema(definition).safeParse(raw);
+    // Hidden fields (showIf false) are ignored and dropped, exactly as the guard app does.
+    const parsed = buildCustomDataSchema(definition, context).safeParse(raw);
     if (!parsed.success) {
       throw new ValidationFailedException(
         toValidationIssues(parsed.error.issues).map((i) => ({
@@ -385,7 +672,7 @@ export class VisitsService {
         })),
       );
     }
-    const values = parsed.data as Record<string, unknown>;
+    const values = parsed.data;
     const customData: Record<string, unknown> = {};
     const profileData: Record<string, unknown> = {};
     let idNumberMasked: string | null = null;
@@ -514,7 +801,7 @@ export class VisitsService {
    * same second still get distinct, gap-free numbers; a rolled-back check-in rolls the counter
    * back too. Raw SQL is not tenant-scoped, so tenant_id is set explicitly.
    *
-   * @returns e.g. `HQ-261218-0007`.
+   * @returns e.g. `HQ-261218-0007` (format: config key `badge.numberFormat`).
    */
   private async nextBadgeNo(tx: Tx, site: SiteInfo, now: Date): Promise<string> {
     const tenantId = RequestContext.requireTenantId();
@@ -526,8 +813,8 @@ export class VisitsService {
       RETURNING last_seq`);
     const seq = Number(rows[0]?.last_seq ?? 0);
     if (!seq) throw new Error('Badge counter returned no value');
-    const yymmdd = day.slice(2).replace(/-/g, '');
-    return `${site.code}-${yymmdd}-${String(seq).padStart(4, '0')}`;
+    const pattern = await this.config.resolve('badge.numberFormat', { siteId: site.id });
+    return formatBadgeNumber(pattern, site.code, day, seq);
   }
 
   /* --------------------------------------------------------------------------- transition -- */
@@ -574,26 +861,42 @@ export class VisitsService {
   /* ---------------------------------------------------------------------------- check-out -- */
 
   /**
-   * Checks a visitor out by badge QR or visit id. The QR token is cleared, so a badge can't be
-   * used twice (a second scan answers 404).
+   * Checks a visitor out by badge QR or visit id. A QR lookup only matches CHECKED_IN visits, so
+   * a badge can't be used twice (a second scan answers 404); the token itself is kept for the
+   * undo window.
    *
-   * @param body - `{ qrToken }` or `{ visitId }`.
+   * @param body - `{ qrToken }` or `{ visitId }`, optional `clientCheckedOutAt` (offline queue).
    * @returns The checked-out visit.
    * @throws AppException 404 VISIT_NOT_FOUND, 409 INVALID_STATE.
-   * @sideeffect Audit `VISIT.CHECKED_OUT` (method QR/MANUAL, duration).
+   * @sideeffect Audit `VISIT.CHECKED_OUT` (method QR/MANUAL, duration, client time when used);
+   *             VISITOR_CHECKED_OUT routed; open ladders of the visit cancelled.
    */
   async checkout(body: Checkout): Promise<VisitSummary> {
     const ctx = RequestContext.get();
     const principal = requirePrincipal();
     const byQr = 'qrToken' in body;
     const visit = await this.db.client.visit.findFirst({
-      where: { ...(byQr ? { qrToken: body.qrToken } : { id: body.visitId }), ...siteWhere() },
-      select: { id: true, status: true, badgeNo: true, checkInAt: true },
+      where: {
+        ...(byQr ? { qrToken: body.qrToken, status: VisitStatus.CHECKED_IN } : { id: body.visitId }),
+        ...siteWhere(),
+      },
+      select: {
+        id: true,
+        status: true,
+        badgeNo: true,
+        checkInAt: true,
+        siteId: true,
+        hostEmployeeId: true,
+      },
     });
     if (!visit) throw visitNotFound();
-    const now = new Date();
-    await this.db.client.$transaction((tx) =>
-      this.transition(
+    const serverNow = new Date();
+    const maxHours = await this.config.resolve('visit.offlineCheckoutMaxHours', { siteId: visit.siteId });
+    const clientAt = body.clientCheckedOutAt ? new Date(body.clientCheckedOutAt) : null;
+    const time = effectiveCheckoutTime({ serverNow, checkInAt: visit.checkInAt, clientAt, maxHours });
+    const now = time.at;
+    await this.db.client.$transaction(async (tx) => {
+      await this.transition(
         tx,
         visit,
         VisitStatus.CHECKED_OUT,
@@ -601,7 +904,6 @@ export class VisitsService {
           checkOutAt: now,
           checkOutGateId: ctx.gateId,
           checkOutBy: principal.userId,
-          qrToken: null,
         },
         [
           {
@@ -614,11 +916,82 @@ export class VisitsService {
               durationMinutes: visit.checkInAt
                 ? Math.round((now.getTime() - visit.checkInAt.getTime()) / 60_000)
                 : null,
+              ...(clientAt
+                ? {
+                    clientCheckedOutAt: clientAt.toISOString(),
+                    receivedAt: serverNow.toISOString(),
+                    clientTimeUsed: time.usedClientTime,
+                  }
+                : {}),
             },
           },
         ],
-      ),
-    );
+      );
+      await this.router.cancelVisitLadders(tx, visit.id);
+      await this.router.dispatch(
+        tx,
+        'VISITOR_CHECKED_OUT',
+        { visitId: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId },
+        serverNow,
+      );
+    });
+    this.notify(visit, VisitStatus.CHECKED_OUT);
+    this.sender.kick();
+    return this.summary(visit.id);
+  }
+
+  /**
+   * Reverses a check-out made by mistake (`POST /visits/:id/checkout/undo`, visit.checkout),
+   * within `visit.checkoutUndoSeconds` of it. The visit is CHECKED_IN again with its badge,
+   * QR token and expected check-out; the check-out columns are cleared.
+   *
+   * @param id     - Visit id.
+   * @param reason - Mandatory (≥ 5 chars, validated by the controller).
+   * @returns The visit, checked in again.
+   * @throws 404 VISIT_NOT_FOUND (also outside the user's sites), 409 INVALID_STATE (not checked
+   *         out), 409 UNDO_WINDOW_PASSED.
+   * @sideeffect Audit `VISIT.CHECKOUT_UNDONE` with the reason (the only CHECKED_OUT → CHECKED_IN
+   *             move, see visit-state.ts).
+   */
+  async undoCheckout(id: string, reason: string): Promise<VisitSummary> {
+    const visit = await this.db.client.visit.findFirst({
+      where: { id, ...siteWhere() },
+      select: { id: true, status: true, badgeNo: true, siteId: true, hostEmployeeId: true, checkOutAt: true, checkInGateId: true },
+    });
+    if (!visit) throw visitNotFound();
+    if (visit.status !== VisitStatus.CHECKED_OUT) throw invalidState('Only a checked-out visit can be restored.');
+    const seconds = await this.config.resolve('visit.checkoutUndoSeconds', {
+      siteId: visit.siteId,
+      gateId: RequestContext.get().gateId ?? visit.checkInGateId,
+    });
+    const until = checkoutUndoWindow(visit, seconds);
+    if (!until || Date.now() > until.getTime()) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        'UNDO_WINDOW_PASSED',
+        'This check-out can no longer be undone. Check the visitor in again instead.',
+      );
+    }
+    await this.db.client.$transaction(async (tx) => {
+      await this.chain.lockVisit(tx, visit.id);
+      const { count } = await tx.visit.updateMany({
+        where: { id: visit.id, status: VisitStatus.CHECKED_OUT },
+        data: { status: VisitStatus.CHECKED_IN, checkOutAt: null, checkOutGateId: null, checkOutBy: null },
+      });
+      if (count !== 1) throw invalidState();
+      await this.audit.record(tx, {
+        action: 'VISIT.CHECKOUT_UNDONE',
+        entity: 'Visit',
+        entityId: visit.id,
+        entityLabel: visitAuditLabel(visit.badgeNo),
+        reason,
+        meta: {
+          checkedOutAt: visit.checkOutAt?.toISOString() ?? null,
+          secondsAfterCheckout: visit.checkOutAt ? Math.round((Date.now() - visit.checkOutAt.getTime()) / 1000) : null,
+        },
+      });
+    });
+    this.notify(visit, VisitStatus.CHECKED_IN);
     return this.summary(visit.id);
   }
 
@@ -640,9 +1013,19 @@ export class VisitsService {
   async edit(id: string, body: EditVisit): Promise<VisitDetail> {
     const visit = await this.db.client.visit.findFirst({
       where: { id, ...siteWhere() },
-      include: { formVersion: { select: { definition: true, version: true } } },
+      include: {
+        formVersion: { select: { definition: true, version: true } },
+        visitorType: { select: { code: true } },
+        site: { select: { code: true } },
+      },
     });
     if (!visit) throw visitNotFound();
+    const context = await this.ruleContext(
+      visit.visitorType.code,
+      visit.site,
+      visit.checkInGateId,
+      body.purpose ?? visit.purpose,
+    );
     const plan = planVisitEdit(
       {
         status: visit.status,
@@ -654,6 +1037,7 @@ export class VisitsService {
       body,
       visit.formVersion.definition as unknown as FormDefinition,
       (raw) => hashIdNumber(this.env.ID_HASH_KEY, raw),
+      context,
     );
     // TODO(step-4): when the edit sets a new ID hash, re-run the watchlist check and alert the
     // supervisor on a BLOCK match (ADR-026); today only check-in and lookup match.
@@ -681,6 +1065,7 @@ export class VisitsService {
           meta: { status: visit.status, formVersion: visit.formVersion.version },
         });
       });
+      this.notify(visit, visit.status as VisitStatus);
     }
     return this.loadDetail(visit.id);
   }
@@ -688,32 +1073,69 @@ export class VisitsService {
   /* -------------------------------------------------------------------- override/approval -- */
 
   /**
-   * Admits a PENDING_APPROVAL visit without the host's answer (`visit.override`).
+   * Admits a PENDING_APPROVAL visit without an approver's answer. Supervisors
+   * (`visit.override`) may always do so; a gate user (`visit.checkin`) only once the chain has
+   * ended without a decision (no open row) AND its policy's `onFinalTimeout` is GUARD_OVERRIDE.
    *
    * @param id     - Visit id.
    * @param reason - Mandatory reason (≥ 5 chars, validated by the controller).
    * @returns The checked-in visit (badge + QR).
-   * @throws AppException 404 VISIT_NOT_FOUND, 409 INVALID_STATE.
-   * @sideeffect Audit `VISIT.OVERRIDDEN` (with the reason) and `VISIT.CHECKED_IN` (via OVERRIDE).
+   * @throws AppException 404 VISIT_NOT_FOUND, 409 INVALID_STATE, 403 FORBIDDEN (gate user while
+   *         an approver can still answer).
+   * @sideeffect Open steps CANCELLED (APPROVAL.CANCELLED), timers cancelled, audit
+   *             `VISIT.OVERRIDDEN` (with the reason) and `VISIT.CHECKED_IN` (via OVERRIDE);
+   *             VISITOR_ARRIVED routed.
    */
   async override(id: string, reason: string): Promise<VisitSummary> {
     const ctx = RequestContext.get();
     const principal = requirePrincipal();
     const visit = await this.db.client.visit.findFirst({
       where: { id, ...siteWhere() },
-      include: { visitorType: { select: { maxDurationMinutes: true } }, site: true },
+      include: { visitorType: true, site: true },
     });
     if (!visit) throw visitNotFound();
     if (visit.status !== VisitStatus.PENDING_APPROVAL)
       throw invalidState('Only a visit waiting for approval can be admitted this way.');
+    const supervisor = principal.permissions.has('visit.override');
+    if (!supervisor) {
+      const [open, total] = await Promise.all([
+        this.db.client.approval.count({ where: { visitId: id, status: 'PENDING' } }),
+        this.db.client.approval.count({ where: { visitId: id } }),
+      ]);
+      if (open > 0 || total === 0) {
+        throw new AppException(
+          HttpStatus.FORBIDDEN,
+          ErrorCode.FORBIDDEN,
+          'An approver can still answer. Ask a supervisor to admit the visitor.',
+        );
+      }
+      // "No open rows" alone is not enough: a WAIT chain whose last step found no approver also
+      // has none, and the policy author chose WAIT (a supervisor decides), not a guard override.
+      const chain = await this.chain.loadChain(this.db.client, visit.id, visit.siteId);
+      if (chain?.onFinalTimeout !== 'GUARD_OVERRIDE') {
+        throw new AppException(
+          HttpStatus.FORBIDDEN,
+          ErrorCode.FORBIDDEN,
+          'This approval policy does not let the gate admit the visitor. Ask a supervisor.',
+        );
+      }
+    }
     const now = new Date();
+    const flags = await this.visitFlags(visit.visitorType, visit.siteId, ctx.gateId ?? visit.checkInGateId);
     await this.db.client.$transaction(async (tx) => {
-      const admission = await this.admissionData(
-        tx,
-        visit.site,
-        visit.visitorType.maxDurationMinutes,
-        now,
-      );
+      await this.chain.lockVisit(tx, visit.id);
+      const cancelled = await this.chain.closeOpen(tx, visit.id, 'CANCELLED', now);
+      await this.chain.cancelTimers(tx, visit.id);
+      if (cancelled > 0) {
+        await this.audit.record(tx, {
+          action: 'APPROVAL.CANCELLED',
+          entity: 'Visit',
+          entityId: visit.id,
+          entityLabel: visitAuditLabel(null),
+          meta: { cause: 'OVERRIDE', rows: cancelled },
+        });
+      }
+      const admission = await this.admissionData(tx, visit.site, flags.maxDurationMinutes, now);
       const label = visitAuditLabel(admission.badgeNo);
       await this.transition(
         tx,
@@ -733,6 +1155,7 @@ export class VisitsService {
             entityId: visit.id,
             entityLabel: label,
             reason,
+            ...(supervisor ? {} : { meta: { by: 'GATE_AFTER_TIMEOUT' } }),
           },
           {
             action: 'VISIT.CHECKED_IN',
@@ -743,7 +1166,10 @@ export class VisitsService {
           },
         ],
       );
+      await this.notifyArrived(tx, visit, now);
     });
+    this.notify(visit, VisitStatus.CHECKED_IN);
+    this.sender.kick();
     return this.summary(visit.id);
   }
 
@@ -761,16 +1187,27 @@ export class VisitsService {
     return me?.employeeId ?? null;
   }
 
+  /** The caller as an approver (user, employee, role). */
+  private async approverMe(): Promise<{ userId: string; employeeId: string | null; roleCode: string }> {
+    const principal = requirePrincipal();
+    return { userId: principal.userId, employeeId: await this.myEmployeeId(), roleCode: principal.roleCode };
+  }
+
   /**
-   * `GET /approvals/mine`: visits waiting for the logged-in host.
+   * `GET /approvals/mine`: visits with an open step the caller may decide (as host / manager,
+   * by role or by name).
    *
-   * @returns Oldest request first (no QR tokens: hosts don't print badges).
+   * @returns Oldest request first (no QR tokens: approvers don't print badges).
    */
   async pendingForMe(): Promise<VisitSummary[]> {
-    const employeeId = await this.myEmployeeId();
-    if (!employeeId) return [];
+    const me = await this.approverMe();
+    const mine: Prisma.ApprovalWhereInput[] = [
+      { approverType: 'USER', approverUserId: me.userId },
+      { approverType: 'ROLE', approverRoleCode: me.roleCode },
+    ];
+    if (me.employeeId) mine.push({ approverType: { in: ['HOST', 'HOST_MANAGER'] }, approverEmployeeId: me.employeeId });
     const rows = await this.db.client.visit.findMany({
-      where: { hostEmployeeId: employeeId, status: VisitStatus.PENDING_APPROVAL },
+      where: { status: VisitStatus.PENDING_APPROVAL, approvals: { some: { status: 'PENDING', OR: mine } } },
       include: SUMMARY_INCLUDE,
       orderBy: { approvalRequestedAt: 'asc' },
       take: LIST_LIMIT,
@@ -779,87 +1216,300 @@ export class VisitsService {
   }
 
   /**
-   * The host's decision on a pending visit.
+   * An approver's decision on a pending visit. In an any-of step the first answer wins (the
+   * other rows of the step become SKIPPED); in a SEQUENTIAL chain an approval opens the next step.
    *
    * @param visitId  - Visit id.
    * @param decision - APPROVE or REJECT.
    * @param remarks  - Optional note (stored on the approval row; not copied into the audit
    *                   record because it is free text that may hold personal data).
-   * @returns The visit: CHECKED_IN (badge + QR) or REJECTED.
-   * @throws AppException 404 VISIT_NOT_FOUND (also for another host's visit), 409 INVALID_STATE.
-   * @sideeffect Audit `APPROVAL.APPROVED` + `VISIT.CHECKED_IN`, or `APPROVAL.REJECTED`.
+   * @returns The visit: CHECKED_IN (badge + QR), REJECTED, or still PENDING_APPROVAL (next step).
+   * @throws AppException 404 VISIT_NOT_FOUND (not the caller's visit), 404 APPROVAL_NOT_YOURS
+   *         (the request moved to another approver), 409 INVALID_STATE (already decided).
+   * @sideeffect Audit `APPROVAL.APPROVED` + `VISIT.CHECKED_IN`, `APPROVAL.STEP_APPROVED`, or
+   *             `APPROVAL.REJECTED`; timers/ladders cancelled; APPROVAL_DECIDED (+ VISITOR_ARRIVED).
    */
   async decide(
     visitId: string,
     decision: 'APPROVE' | 'REJECT',
     remarks?: string,
   ): Promise<VisitSummary> {
-    const principal = requirePrincipal();
-    const employeeId = await this.myEmployeeId();
-    if (!employeeId) throw visitNotFound();
+    const me = await this.approverMe();
     const visit = await this.db.client.visit.findFirst({
-      where: { id: visitId, hostEmployeeId: employeeId },
-      include: { visitorType: { select: { maxDurationMinutes: true } }, site: true },
+      where: { id: visitId },
+      include: { visitorType: true, site: true },
     });
     if (!visit) throw visitNotFound();
+    const rows = await this.db.client.approval.findMany({ where: { visitId } });
+    const related = (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) || rows.some((r) => canDecideRow(r, me));
+    if (!related) throw visitNotFound();
     if (visit.status !== VisitStatus.PENDING_APPROVAL)
       throw invalidState('This visit has already been decided.');
     const now = new Date();
     const approved = decision === 'APPROVE';
+    // The visitor waits at the gate the request was made from.
+    const flags = await this.visitFlags(visit.visitorType, visit.siteId, visit.checkInGateId);
+    const after = new AfterCommit();
+    let status: VisitStatus = VisitStatus.PENDING_APPROVAL;
     await this.db.client.$transaction(async (tx) => {
-      const { count } = await tx.approval.updateMany({
+      await this.chain.lockVisit(tx, visitId);
+      const pending = await tx.approval.findMany({
         where: { visitId, status: 'PENDING' },
+        orderBy: [{ stepIndex: 'asc' }, { createdAt: 'asc' }],
+      });
+      const row = pending.find((r) => canDecideRow(r, me));
+      if (!row) {
+        if (pending.length === 0) throw invalidState('This visit has already been decided.');
+        throw new AppException(
+          HttpStatus.NOT_FOUND,
+          ApprovalErrorCode.APPROVAL_NOT_YOURS,
+          'This request has moved on to another approver.',
+        );
+      }
+      const { count } = await tx.approval.updateMany({
+        where: { id: row.id, status: 'PENDING' },
         data: {
           status: approved ? 'APPROVED' : 'REJECTED',
           decidedAt: now,
-          decidedByUserId: principal.userId,
+          decidedByUserId: me.userId,
           remarks: remarks?.trim() || null,
         },
       });
       if (count === 0) throw invalidState('This visit has already been decided.');
+      // Any-of: the other approvers of this step no longer need to answer.
+      await this.chain.closeOpen(tx, visitId, 'SKIPPED', now, { stepIndex: row.stepIndex });
+      await this.chain.cancelTimers(tx, visitId);
       const meta = {
         hasRemarks: !!remarks?.trim(),
         waitedSeconds: visit.approvalRequestedAt
           ? Math.round((now.getTime() - visit.approvalRequestedAt.getTime()) / 1000)
           : null,
+        stepIndex: row.stepIndex,
       };
-      if (approved) {
-        const admission = await this.admissionData(
-          tx,
-          visit.site,
-          visit.visitorType.maxDurationMinutes,
-          now,
-        );
-        const label = visitAuditLabel(admission.badgeNo);
-        await this.transition(tx, visit, VisitStatus.CHECKED_IN, admission, [
-          {
-            action: 'APPROVAL.APPROVED',
-            entity: 'Visit',
-            entityId: visit.id,
-            entityLabel: label,
-            meta,
-          },
-          {
-            action: 'VISIT.CHECKED_IN',
-            entity: 'Visit',
-            entityId: visit.id,
-            entityLabel: label,
-            meta: { via: 'APPROVAL', badgeNo: admission.badgeNo },
-          },
-        ]);
-      } else {
+      const target = { id: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId };
+      if (!approved) {
         await this.transition(tx, visit, VisitStatus.REJECTED, {}, [
-          {
-            action: 'APPROVAL.REJECTED',
-            entity: 'Visit',
-            entityId: visit.id,
-            entityLabel: visitAuditLabel(null),
-            meta,
-          },
+          { action: 'APPROVAL.REJECTED', entity: 'Visit', entityId: visit.id, entityLabel: visitAuditLabel(null), meta },
         ]);
+        await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ctxOf(target), vars: { decision: 'Rejected' } }, now);
+        status = VisitStatus.REJECTED;
+        return;
       }
+      const chain = await this.chain.loadChain(tx, visitId, visit.siteId);
+      const next = chain ? afterApproval(chain.mode, row.stepIndex, chain.steps.length) : { kind: 'ADMIT' as const };
+      if (next.kind === 'NEXT_STEP' && chain) {
+        await this.audit.record(tx, {
+          action: 'APPROVAL.STEP_APPROVED',
+          entity: 'Visit',
+          entityId: visit.id,
+          entityLabel: visitAuditLabel(null),
+          meta: { ...meta, nextStep: next.stepIndex },
+        });
+        status = await this.continueChain(tx, { ...target, badgeNo: null }, chain, next.stepIndex, now, after);
+        return;
+      }
+      const admission = await this.admissionData(tx, visit.site, flags.maxDurationMinutes, now);
+      const label = visitAuditLabel(admission.badgeNo);
+      await this.transition(tx, visit, VisitStatus.CHECKED_IN, admission, [
+        { action: 'APPROVAL.APPROVED', entity: 'Visit', entityId: visit.id, entityLabel: label, meta },
+        {
+          action: 'VISIT.CHECKED_IN',
+          entity: 'Visit',
+          entityId: visit.id,
+          entityLabel: label,
+          meta: { via: 'APPROVAL', badgeNo: admission.badgeNo },
+        },
+      ]);
+      await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ctxOf(target), vars: { decision: 'Approved' } }, now);
+      await this.notifyArrived(tx, target, now);
+      status = VisitStatus.CHECKED_IN;
     });
+    after.run();
+    this.notify(visit, status);
+    this.sender.kick();
     return this.summary(visit.id);
+  }
+
+  /**
+   * Opens `stepIndex`, skipping steps nobody can be asked for; after the last one the final
+   * action applies.
+   *
+   * @returns The visit status afterwards.
+   */
+  private async continueChain(
+    tx: Tx,
+    visit: ChainVisit,
+    chain: Chain,
+    stepIndex: number,
+    now: Date,
+    after: AfterCommit,
+  ): Promise<VisitStatus> {
+    let i = stepIndex;
+    for (;;) {
+      const { opened } = await this.chain.openStep(tx, visit, chain, i, now, after);
+      if (opened) return VisitStatus.PENDING_APPROVAL;
+      const next = afterSkip(i, chain.steps.length, chain.onFinalTimeout);
+      if (next.kind === 'FINAL') return this.applyFinal(tx, visit, chain, next.action, i, now, 'NO_APPROVER');
+      i = next.stepIndex;
+    }
+  }
+
+  /**
+   * The chain ended without a decision (last step timed out, or nobody could be asked).
+   *
+   * @returns The visit status afterwards.
+   */
+  private async applyFinal(
+    tx: Tx,
+    visit: ChainVisit,
+    chain: Chain,
+    action: Chain['onFinalTimeout'],
+    stepIndex: number,
+    now: Date,
+    cause: 'TIMEOUT' | 'NO_APPROVER',
+  ): Promise<VisitStatus> {
+    const label = visitAuditLabel(null);
+    const ref = ctxOf(visit);
+    const meta = { stepIndex, onFinalTimeout: action, cause, policyId: chain.policy?.id ?? null };
+    if (action === 'WAIT' || action === 'GUARD_OVERRIDE') {
+      // WAIT keeps the last step open (an approver may still answer); GUARD_OVERRIDE closes it
+      // so a gate user may admit (override route).
+      if (action === 'GUARD_OVERRIDE') await this.chain.closeOpen(tx, visit.id, 'TIMED_OUT', now);
+      await this.audit.record(tx, { action: 'APPROVAL.TIMED_OUT', entity: 'Visit', entityId: visit.id, entityLabel: label, meta });
+      await this.router.dispatch(tx, 'APPROVAL_TIMEOUT', { ...ref, stepKey: `final${stepIndex}` }, now);
+      return VisitStatus.PENDING_APPROVAL;
+    }
+    await this.chain.closeOpen(tx, visit.id, 'TIMED_OUT', now);
+    await this.chain.cancelTimers(tx, visit.id);
+    const row = await tx.visit.findFirst({ where: { id: visit.id }, include: { visitorType: true, site: true } });
+    if (!row) throw visitNotFound();
+    if (action === 'AUTO_REJECT') {
+      await this.transition(tx, row, VisitStatus.REJECTED, {}, [
+        { action: 'APPROVAL.AUTO_REJECTED', entity: 'Visit', entityId: visit.id, entityLabel: label, meta },
+      ]);
+      await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ref, vars: { decision: 'Rejected (no answer)' } }, now);
+      return VisitStatus.REJECTED;
+    }
+    const flags = await this.visitFlags(row.visitorType, row.siteId, row.checkInGateId);
+    const admission = await this.admissionData(tx, row.site, flags.maxDurationMinutes, now);
+    const admitted = visitAuditLabel(admission.badgeNo);
+    await this.transition(tx, row, VisitStatus.CHECKED_IN, admission, [
+      { action: 'APPROVAL.AUTO_APPROVED', entity: 'Visit', entityId: visit.id, entityLabel: admitted, meta },
+      {
+        action: 'VISIT.CHECKED_IN',
+        entity: 'Visit',
+        entityId: visit.id,
+        entityLabel: admitted,
+        meta: { via: 'AUTO_APPROVE', badgeNo: admission.badgeNo },
+      },
+    ]);
+    await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ref, vars: { decision: 'Approved (no answer)' } }, now);
+    await this.notifyArrived(tx, row, now);
+    return VisitStatus.CHECKED_IN;
+  }
+
+  /**
+   * APPROVAL_TIMEOUT task: the step's time ran out. ESCALATION moves to the next step; the last
+   * step (or any SEQUENTIAL step) applies the policy's final action. A step already decided or
+   * escalated is ignored (the task is idempotent).
+   *
+   * @param task - Payload `{ visitId, stepIndex }`.
+   * @param now  - Tick time.
+   * @returns Outcome for the task row (codes only).
+   */
+  private async onApprovalTimeout(task: ClaimedTask, now: Date): Promise<Record<string, unknown>> {
+    const visitId = typeof task.payload.visitId === 'string' ? task.payload.visitId : '';
+    const stepIndex = Number(task.payload.stepIndex ?? 0);
+    const after = new AfterCommit();
+    let result: Record<string, unknown> = { skipped: 'NOT_PENDING' };
+    let notifyTarget: { id: string; siteId: string; hostEmployeeId: string; status: VisitStatus } | null = null;
+    await this.db.client.$transaction(async (tx) => {
+      await this.chain.lockVisit(tx, visitId);
+      const visit = await tx.visit.findFirst({
+        where: { id: visitId },
+        select: { id: true, status: true, siteId: true, hostEmployeeId: true, badgeNo: true },
+      });
+      if (!visit || visit.status !== VisitStatus.PENDING_APPROVAL) return;
+      const open = await tx.approval.count({ where: { visitId, status: 'PENDING', stepIndex } });
+      if (open === 0) return;
+      const chain = await this.chain.loadChain(tx, visitId, visit.siteId);
+      if (!chain) return;
+      const cv: ChainVisit = { id: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId, badgeNo: visit.badgeNo };
+      const out = afterTimeout(chain.mode, stepIndex, chain.steps.length, chain.onFinalTimeout);
+      let status: VisitStatus;
+      if (out.kind === 'NEXT_STEP') {
+        await this.chain.closeOpen(tx, visitId, 'TIMED_OUT', now, { stepIndex });
+        await this.chain.cancelTimers(tx, visitId);
+        const label = visitAuditLabel(null);
+        await this.audit.record(tx, { action: 'APPROVAL.TIMED_OUT', entity: 'Visit', entityId: visitId, entityLabel: label, meta: { stepIndex } });
+        await this.audit.record(tx, {
+          action: 'APPROVAL.ESCALATED',
+          entity: 'Visit',
+          entityId: visitId,
+          entityLabel: label,
+          meta: { fromStep: stepIndex, toStep: out.stepIndex, reason: 'TIMEOUT' },
+        });
+        status = await this.continueChain(tx, cv, chain, out.stepIndex, now, after);
+        result = { escalatedTo: out.stepIndex, status };
+      } else {
+        status = await this.applyFinal(tx, cv, chain, out.action, stepIndex, now, 'TIMEOUT');
+        result = { final: out.action, status };
+      }
+      notifyTarget = { ...visit, status };
+    });
+    after.run();
+    const target = notifyTarget as { id: string; siteId: string; hostEmployeeId: string; status: VisitStatus } | null;
+    if (target) this.notify(target, target.status);
+    return result;
+  }
+
+  /**
+   * `GET /approvals/visit/:visitId`: the chain of one visit, for its approvers and for users
+   * who can view the visit (gate countdown, "who is it waiting for").
+   *
+   * @param visitId - Visit id.
+   * @returns Policy, steps and whether a gate user may admit now.
+   * @throws 404 VISIT_NOT_FOUND when the caller may not see the visit.
+   */
+  async chainView(visitId: string): Promise<ApprovalChain> {
+    const principal = requirePrincipal();
+    const me = await this.approverMe();
+    const visit = await this.db.client.visit.findFirst({
+      where: { id: visitId },
+      select: { id: true, status: true, siteId: true, hostEmployeeId: true },
+    });
+    if (!visit) throw visitNotFound();
+    const rows = await this.db.client.approval.findMany({
+      where: { visitId },
+      orderBy: [{ stepIndex: 'asc' }, { createdAt: 'asc' }],
+      include: { approver: { select: { name: true } }, approverUser: { select: { name: true } } },
+    });
+    const sites = principal.permissions.has('visit.view') ? visibleSiteIds() : [];
+    const canView = principal.permissions.has('visit.view') && (sites === null || sites.includes(visit.siteId));
+    const related = (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) || rows.some((r) => canDecideRow(r, me));
+    if (!canView && !related) throw visitNotFound();
+    const chain = await this.chain.loadChain(this.db.client, visitId, visit.siteId);
+    const pending = visit.status === VisitStatus.PENDING_APPROVAL;
+    const steps: ApprovalChainStep[] = rows.map((r) => ({
+      id: r.id,
+      stepIndex: r.stepIndex,
+      approverType: r.approverType as ApprovalChainStep['approverType'],
+      approverLabel:
+        r.approver?.name ?? r.approverUser?.name ?? (r.approverRoleCode ? `Role ${r.approverRoleCode}` : r.approverType),
+      status: r.status as ApprovalChainStep['status'],
+      dueAt: r.dueAt?.toISOString() ?? null,
+      decidedAt: r.decidedAt?.toISOString() ?? null,
+      canDecide: pending && r.status === 'PENDING' && principal.permissions.has('approval.decide') && canDecideRow(r, me),
+    }));
+    return {
+      visitId,
+      policy: chain?.policy ? { ...chain.policy, mode: chain.mode } : null,
+      onFinalTimeout: chain?.onFinalTimeout ?? 'WAIT',
+      // Same test as override() for a caller without visit.override.
+      guardMayAdmit:
+        pending && chain?.onFinalTimeout === 'GUARD_OVERRIDE' && rows.length > 0 && rows.every((r) => r.status !== 'PENDING'),
+      steps,
+    };
   }
 
   /* -------------------------------------------------------------------------------- lists -- */
@@ -876,7 +1526,12 @@ export class VisitsService {
     const tz = await this.timezone();
     const since = startOfLocalDay(addDays(localDate(new Date(), tz), -7), tz);
     const rows = await this.db.client.visit.findMany({
-      where: { hostEmployeeId: employeeId, createdAt: { gte: since } },
+      where: {
+        hostEmployeeId: employeeId,
+        createdAt: { gte: since },
+        // Invited people not yet at the gate are on the host's invite screen instead.
+        status: { notIn: PRE_ARRIVAL_STATUSES },
+      },
       include: SUMMARY_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: SEARCH_LIMIT,
@@ -935,7 +1590,8 @@ export class VisitsService {
       where: {
         ...siteWhere(),
         ...(createdAt ? { createdAt } : {}),
-        ...(query.status ? { status: query.status } : {}),
+        // Invited / cancelled / no-show people never reached the gate: listed only on request.
+        status: query.status ?? { notIn: PRE_ARRIVAL_STATUSES },
         ...(q
           ? {
               OR: [
@@ -989,24 +1645,29 @@ export class VisitsService {
         host: { select: { id: true, name: true, department: true, phone: true } },
         formVersion: { select: { definition: true } },
         approvals: {
-          orderBy: { createdAt: 'asc' },
-          include: { approver: { select: { name: true } } },
+          orderBy: [{ stepIndex: 'asc' }, { createdAt: 'asc' }],
+          include: { approver: { select: { name: true } }, approverUser: { select: { name: true } } },
         },
       },
     });
     if (!row) throw visitNotFound();
-    const [summary] = this.toSummaries([row]);
+    const [summary] = await this.toSummaries([row]);
     if (!summary) throw visitNotFound();
     return {
       ...summary,
       customData: (row.customData ?? {}) as Record<string, unknown>,
       formDefinition: row.formVersion.definition as unknown as FormDefinition,
       approvals: row.approvals.map((a) => ({
-        decision: a.status as 'PENDING' | 'APPROVED' | 'REJECTED',
-        approverName: a.approver.name,
+        decision: a.status as VisitDetail['approvals'][number]['decision'],
+        approverName:
+          a.approver?.name ?? a.approverUser?.name ?? (a.approverRoleCode ? `Role ${a.approverRoleCode}` : null),
         decidedAt: a.decidedAt?.toISOString() ?? null,
         remarks: a.remarks,
+        stepIndex: a.stepIndex,
+        approverType: a.approverType,
+        dueAt: a.dueAt?.toISOString() ?? null,
       })),
+      checkoutUndoUntil: await this.undoUntil(row),
       overrideReason: row.overrideReason,
       // Full number only for gate users (the "Call host" button); lists keep it masked.
       hostPhone: requirePrincipal().permissions.has('visit.checkin') ? row.host.phone : null,
@@ -1014,6 +1675,14 @@ export class VisitsService {
   }
 
   /* ------------------------------------------------------------------------------ helpers -- */
+
+  /** The undo deadline of a checked-out visit, if still open (detail screen button). */
+  private async undoUntil(row: { status: string; checkOutAt: Date | null; siteId: string; checkOutGateId: string | null }): Promise<string | null> {
+    if (row.status !== VisitStatus.CHECKED_OUT) return null;
+    const seconds = await this.config.resolve('visit.checkoutUndoSeconds', { siteId: row.siteId, gateId: row.checkOutGateId });
+    const until = checkoutUndoWindow(row, seconds);
+    return until && until.getTime() > Date.now() ? until.toISOString() : null;
+  }
 
   /**
    * Loads one visit as a summary (after a write).
@@ -1024,15 +1693,20 @@ export class VisitsService {
   async summary(id: string): Promise<VisitSummary> {
     const row = await this.db.client.visit.findFirst({ where: { id }, include: SUMMARY_INCLUDE });
     if (!row) throw visitNotFound();
-    const [summary] = this.toSummaries([row]);
+    const [summary] = await this.toSummaries([row]);
     if (!summary) throw visitNotFound();
     return summary;
   }
 
-  private toSummaries(rows: SummaryRow[]): VisitSummary[] {
+  private async toSummaries(rows: SummaryRow[]): Promise<VisitSummary[]> {
     const includeQr = requirePrincipal().permissions.has('visit.checkin');
     const now = new Date();
-    return rows.map((r) => toVisitSummary(r, includeQr, now));
+    // One (cached) resolve per site in the page, not per row.
+    const grace = new Map<string, number>();
+    for (const siteId of new Set(rows.map((r) => r.siteId))) {
+      grace.set(siteId, await this.config.resolve('visit.overstayGraceMinutes', { siteId }));
+    }
+    return rows.map((r) => toVisitSummary(r, includeQr, now, grace.get(r.siteId) ?? 0));
   }
 
   /**
@@ -1081,4 +1755,13 @@ export class VisitsService {
     });
     return site?.timezone ?? DEFAULT_TIMEZONE;
   }
+}
+
+/** Router context of a visit event. */
+function ctxOf(visit: { id: string; siteId: string; hostEmployeeId: string }): {
+  visitId: string;
+  siteId: string;
+  hostEmployeeId: string;
+} {
+  return { visitId: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId };
 }

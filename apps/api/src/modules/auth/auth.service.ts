@@ -24,18 +24,19 @@ import {
   type PinLoginRequest,
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
-import { RequestContext } from '../../common/context/request-context.js';
+import { Prisma } from '../../generated/prisma/client.js';
+import { PUBLIC_ACTOR, RequestContext } from '../../common/context/request-context.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { ConfigService } from '../config/config.service.js';
 import { type UserWithAccess, UsersService, userAuditLabel } from '../users/users.service.js';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
-  LOCKOUT_POLICY,
+  type LockoutPolicy,
   type LoginMethod,
   REFRESH_REUSE_GRACE_SECONDS,
-  REFRESH_TOKEN_TTL_DAYS,
 } from './auth.constants.js';
 import { PasswordHasher, RefreshTokenCrypto } from './credentials.js';
 import { evaluateFailedAttempt, isLocked, lockRemainingSeconds } from './lockout.js';
@@ -112,7 +113,37 @@ export class AuthService {
     private readonly hasher: PasswordHasher,
     private readonly tokens: RefreshTokenCrypto,
     private readonly jwt: JwtService,
+    private readonly config: ConfigService,
   ) {}
+
+  /**
+   * The tenant's lockout policy (`auth.lockout.maxAttempts`, `auth.lockout.minutes`; defaults
+   * 5 / 15). Resolved with an explicit tenant because login runs before authentication.
+   */
+  private async lockoutPolicy(tenantId: string): Promise<LockoutPolicy> {
+    const [maxAttempts, lockMinutes] = await Promise.all([
+      this.config.resolve('auth.lockout.maxAttempts', { tenantId }),
+      this.config.resolve('auth.lockout.minutes', { tenantId }),
+    ]);
+    return { maxAttempts, lockMinutes };
+  }
+
+  /**
+   * Expiry of a new refresh token: now + `auth.sessionDays` (default 7). Sliding: each rotation
+   * issues a token valid this long again, so a device used at least that often stays signed in.
+   * The key has a ROLE scope: resolved for the user's single role, falling back to the tenant
+   * value or the default. Used by the password and PIN logins and by every refresh rotation.
+   *
+   * @param tenantId - Explicit tenant (login runs before the request has a principal).
+   * @param roleCode - The user's role code (a user has exactly one role).
+   * @param now      - Clock.
+   */
+  private async refreshExpiry(tenantId: string, roleCode: string, now: Date): Promise<Date> {
+    // Explicit scope with the role and no site/gate: the session belongs to the user, not to
+    // the device, so a gate or site override must never change it (the key has no such scope).
+    const days = await this.config.resolve('auth.sessionDays', { tenantId, roleCode });
+    return new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+  }
 
   /**
    * `POST /auth/login`: email + password.
@@ -222,7 +253,7 @@ export class AuthService {
     // Deterministic successor (ADR-019): a replay inside the grace window returns this same
     // token, so concurrent requests all set one identical cookie.
     const next = this.tokens.successorOf(raw);
-    const expiresAt = refreshExpiry(now);
+    const expiresAt = await this.refreshExpiry(token.tenantId, user.role.code, now);
     try {
       await this.db.client.$transaction(async (tx) => {
         const nextId = uuidv7();
@@ -344,7 +375,12 @@ export class AuthService {
 
   /**
    * Checks the secret of one identified account and starts a session or records the failure.
-   * The argon2 verification always runs (also when locked), so timing doesn't reveal the lock.
+   *
+   * Lockout under concurrency (review #2, ADR-030): the attempt is counted BEFORE the secret is
+   * verified ({@link reserveAttempt}), atomically and only while the account is unlocked. So a
+   * parallel burst can't get more than the policy's maxAttempts verifications that may lead to
+   * a session: an attempt numbered above the limit is refused (and locks the account) whatever
+   * its secret. The argon2 verification always runs, so timing doesn't reveal the lock.
    */
   private async authenticate(
     user: LoginCandidate,
@@ -352,25 +388,19 @@ export class AuthService {
     method: LoginMethod,
   ): Promise<IssuedSession> {
     const now = new Date();
+    const slot = await this.reserveAttempt(user, method, now);
     const valid = await this.hasher.verify(
       method === 'PASSWORD' ? user.passwordHash : user.pinHash,
       secret,
     );
 
-    if (user.lockedUntil && isLocked(user.lockedUntil, now)) {
-      await this.audit.recordOutcome({
-        tenantId: user.tenantId,
-        action: 'AUTH.LOGIN_FAILED',
-        outcome: Outcome.DENIED,
-        entity: 'User',
-        entityId: user.id,
-        entityLabel: userAuditLabel(user),
-        meta: { method, reason: 'ACCOUNT_LOCKED' },
-      });
-      throw accountLocked(user.lockedUntil, now);
+    if (slot.lockedUntil) {
+      await this.recordLockedAttempt(user, method);
+      throw accountLocked(slot.lockedUntil, now);
     }
-    if (!valid) {
-      const decision = await this.registerFailure(user, method, now);
+    const policy = await this.lockoutPolicy(user.tenantId);
+    if (!valid || slot.attempt > policy.maxAttempts) {
+      const decision = await this.registerFailure(user, method, slot.attempt, now, policy);
       if (decision.lockedUntil) throw accountLocked(decision.lockedUntil, now);
       throw invalidCredentials(method);
     }
@@ -378,31 +408,103 @@ export class AuthService {
   }
 
   /**
-   * Counts a failed attempt and, at the threshold, locks the account, in one transaction with
-   * the `AUTH.LOGIN_FAILED` (and `AUTH.ACCOUNT_LOCKED`) audit rows. Uses the base client with
-   * an explicit tenantId because the request is not authenticated (no context tenant), and the
-   * ambiguous-email case touches several tenants in one request.
+   * Counts a login attempt before its secret is checked: one atomic
+   * `UPDATE … SET failed_login_count = failed_login_count + 1 … WHERE not locked RETURNING`.
+   * Row-level locking makes concurrent attempts get distinct numbers 1, 2, 3, … A success
+   * resets the counter afterwards (startSession); a failure keeps the count it reserved.
+   *
+   * @returns `attempt` = this attempt's number since the last reset, or the lock end when the
+   *          account is locked (nothing was counted then).
+   */
+  private async reserveAttempt(
+    user: LoginCandidate,
+    method: LoginMethod,
+    now: Date,
+  ): Promise<{ attempt: number; lockedUntil: null } | { attempt: 0; lockedUntil: Date }> {
+    // Two tries: if the lock expires between the refused UPDATE and the SELECT, the second
+    // UPDATE succeeds. A third outcome is only possible for a deleted row.
+    for (let i = 0; i < 2; i++) {
+      // Base client with an explicit tenant_id: the request is not authenticated yet.
+      const [row] = await this.prisma.$queryRaw<Array<{ failed_login_count: number }>>(Prisma.sql`
+        UPDATE users SET failed_login_count = failed_login_count + 1
+         WHERE id = ${user.id}::uuid AND tenant_id = ${user.tenantId}::uuid
+           AND (locked_until IS NULL OR locked_until <= ${now}::timestamptz)
+        RETURNING failed_login_count`);
+      if (row) return { attempt: row.failed_login_count, lockedUntil: null };
+      const current = await this.prisma.user.findFirst({
+        where: { id: user.id, tenantId: user.tenantId },
+        select: { lockedUntil: true },
+      });
+      if (current?.lockedUntil && isLocked(current.lockedUntil, now)) {
+        return { attempt: 0, lockedUntil: current.lockedUntil };
+      }
+      if (!current) break;
+    }
+    // The account vanished mid-request: an ordinary failure, nothing to count.
+    throw invalidCredentials(method);
+  }
+
+  /** Audits an attempt on a locked account (refused whatever the secret was). */
+  private async recordLockedAttempt(user: LoginCandidate, method: LoginMethod): Promise<void> {
+    await this.audit.recordOutcome({
+      tenantId: user.tenantId,
+      action: 'AUTH.LOGIN_FAILED',
+      outcome: Outcome.DENIED,
+      entity: 'User',
+      entityId: user.id,
+      entityLabel: userAuditLabel(user),
+      meta: { method, reason: 'ACCOUNT_LOCKED' },
+    });
+  }
+
+  /**
+   * Records a failed attempt (already counted by {@link reserveAttempt}) and, at the threshold,
+   * locks the account, in one transaction with the `AUTH.LOGIN_FAILED` (and
+   * `AUTH.ACCOUNT_LOCKED`) audit rows. The user row is locked `FOR UPDATE` first, so of several
+   * concurrent attempts at or above the threshold exactly one sets the lock; the others see it
+   * and are recorded as DENIED (ACCOUNT_LOCKED). Uses the base client with an explicit tenantId
+   * because the request is not authenticated (no context tenant), and the ambiguous-email case
+   * touches several tenants in one request.
+   *
+   * @param attempt - The attempt number reserved for this request. Above maxAttempts the
+   *                  attempt fails whatever the secret (`reason: ATTEMPT_LIMIT_EXCEEDED`).
    */
   private async registerFailure(
     user: LoginCandidate,
     method: LoginMethod,
+    attempt: number,
     now: Date,
+    policy: LockoutPolicy,
   ): Promise<{ lockedUntil: Date | null }> {
     return this.prisma.$transaction(async (tx) => {
-      // Atomic increment: concurrent failures can't overwrite each other's count.
-      const { failedLoginCount } = await tx.user.update({
-        where: { id: user.id, tenantId: user.tenantId },
-        data: { failedLoginCount: { increment: 1 } },
-        select: { failedLoginCount: true },
-      });
-      const decision = evaluateFailedAttempt(failedLoginCount, now, LOCKOUT_POLICY);
       const target = { entity: 'User', entityId: user.id, entityLabel: userAuditLabel(user) };
+      const [row] = await tx.$queryRaw<Array<{ locked_until: Date | null }>>(Prisma.sql`
+        SELECT locked_until FROM users
+         WHERE id = ${user.id}::uuid AND tenant_id = ${user.tenantId}::uuid
+         FOR UPDATE`);
+      if (row?.locked_until && isLocked(row.locked_until, now)) {
+        // A concurrent attempt of the same burst locked the account first.
+        await this.audit.record(tx, {
+          tenantId: user.tenantId,
+          action: 'AUTH.LOGIN_FAILED',
+          outcome: Outcome.DENIED,
+          ...target,
+          meta: { method, reason: 'ACCOUNT_LOCKED' },
+        });
+        return { lockedUntil: row.locked_until };
+      }
+      const decision = evaluateFailedAttempt(attempt, now, policy);
       await this.audit.record(tx, {
         tenantId: user.tenantId,
         action: 'AUTH.LOGIN_FAILED',
         outcome: Outcome.FAILED,
         ...target,
-        meta: { method, reason: 'INVALID_CREDENTIALS', failedAttempts: failedLoginCount },
+        meta: {
+          method,
+          reason:
+            attempt > policy.maxAttempts ? 'ATTEMPT_LIMIT_EXCEEDED' : 'INVALID_CREDENTIALS',
+          failedAttempts: attempt,
+        },
       });
       if (decision.lock) {
         await tx.user.update({
@@ -416,8 +518,8 @@ export class AuthService {
           ...target,
           meta: {
             method,
-            failedAttempts: failedLoginCount,
-            lockMinutes: LOCKOUT_POLICY.lockMinutes,
+            failedAttempts: attempt,
+            lockMinutes: policy.lockMinutes,
             lockedUntil: decision.lockedUntil,
           },
         });
@@ -436,38 +538,48 @@ export class AuthService {
    * on a locked account would still answer 409 while wrong ones answer 401, and since failures
    * on locked accounts aren't counted, the lockout would never stop the guessing. Every
    * candidate is still verified, so timing doesn't depend on which accounts are locked.
+   *
+   * Every attempt is counted on every unlocked candidate before verification, as in
+   * {@link authenticate} (review #2). Candidates the password does not match get an ordinary
+   * failure (also when another candidate matches, so guessing across tenants is bounded too).
+   * A matched candidate's attempt stays counted: a 409 is not a session, and the next login
+   * with the organisation code resets the counter. Timing still grows with the number of
+   * candidates (at most MAX_EMAIL_CANDIDATES); ADR-030 records why that is accepted (n1).
    */
   private async ambiguousLogin(
     candidates: LoginCandidate[],
     password: string,
   ): Promise<IssuedSession> {
     const now = new Date();
-    const open: Array<{ candidate: LoginCandidate; valid: boolean }> = [];
-    const locked: LoginCandidate[] = [];
+    const open: Array<{
+      candidate: LoginCandidate;
+      attempt: number;
+      valid: boolean;
+      policy: LockoutPolicy;
+    }> = [];
+    const locked: Array<{ candidate: LoginCandidate; lockedUntil: Date }> = [];
     for (const candidate of candidates) {
+      const slot = await this.reserveAttempt(candidate, 'PASSWORD', now);
       const valid = await this.hasher.verify(candidate.passwordHash, password);
-      if (isLocked(candidate.lockedUntil, now)) locked.push(candidate);
-      else open.push({ candidate, valid });
+      if (slot.lockedUntil) locked.push({ candidate, lockedUntil: slot.lockedUntil });
+      else {
+        // Each candidate is in its own tenant, with its own lockout policy.
+        const policy = await this.lockoutPolicy(candidate.tenantId);
+        open.push({ candidate, attempt: slot.attempt, valid, policy });
+      }
     }
     // Attempts on a locked account are refused and audited whatever the password was.
-    for (const candidate of locked) {
-      await this.audit.recordOutcome({
-        tenantId: candidate.tenantId,
-        action: 'AUTH.LOGIN_FAILED',
-        outcome: Outcome.DENIED,
-        entity: 'User',
-        entityId: candidate.id,
-        entityLabel: userAuditLabel(candidate),
-        meta: { method: 'PASSWORD', reason: 'ACCOUNT_LOCKED' },
-      });
+    for (const { candidate } of locked) await this.recordLockedAttempt(candidate, 'PASSWORD');
+    const lockEnds = locked.map((l) => l.lockedUntil);
+    // An attempt above the limit fails whatever the password (see authenticate()).
+    const isMatch = (o: (typeof open)[number]): boolean =>
+      o.valid && o.attempt <= o.policy.maxAttempts;
+    const matches = open.filter(isMatch).map((o) => o.candidate);
+    for (const o of open.filter((x) => !isMatch(x))) {
+      const decision = await this.registerFailure(o.candidate, 'PASSWORD', o.attempt, now, o.policy);
+      if (decision.lockedUntil) lockEnds.push(decision.lockedUntil);
     }
-    const lockEnds = locked.map((c) => c.lockedUntil).filter((d): d is Date => d !== null);
-    const matches = open.filter((o) => o.valid).map((o) => o.candidate);
     if (matches.length === 0) {
-      for (const { candidate } of open) {
-        const decision = await this.registerFailure(candidate, 'PASSWORD', now);
-        if (decision.lockedUntil) lockEnds.push(decision.lockedUntil);
-      }
       // Every account is locked now: same 423 as a single locked account, with the earliest
       // time one of them becomes usable again.
       if (lockEnds.length === candidates.length) throw accountLocked(earliest(lockEnds), now);
@@ -507,15 +619,22 @@ export class AuthService {
 
     const token = this.tokens.generate();
     const familyId = uuidv7();
-    const expiresAt = refreshExpiry(now);
-    await this.db.client.$transaction(async (tx) => {
-      // Conditional on "not locked": a parallel failing request may have locked the account
-      // after we read it; the lock wins.
+    const expiresAt = await this.refreshExpiry(candidate.tenantId, user.role.code, now);
+    const lockedMeanwhile = await this.db.client.$transaction(async (tx) => {
+      // Conditional on "not locked": a parallel failing request of the same burst may have
+      // locked the account after this attempt was counted; the lock wins.
       const { count } = await tx.user.updateMany({
         where: { id: user.id, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
         data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: now },
       });
-      if (count !== 1) throw accountLocked(new Date(now.getTime() + 60_000), now);
+      if (count !== 1) {
+        const row = await tx.user.findFirst({
+          where: { id: user.id },
+          select: { lockedUntil: true },
+        });
+        // Nothing was written in this transaction, so returning (not throwing) is safe.
+        return { refused: true as const, lockedUntil: row?.lockedUntil ?? null };
+      }
       await tx.refreshToken.create({
         data: {
           id: uuidv7(),
@@ -534,7 +653,18 @@ export class AuthService {
         entityLabel: userAuditLabel(user),
         meta: { method, sessionId: familyId },
       });
+      return { refused: false as const, lockedUntil: null };
     });
+    if (lockedMeanwhile.refused) {
+      // Review #2: this used to be an unaudited 423 with a made-up 60 s. It is now the real
+      // lock end, audited like any attempt on a locked account (as the anonymous caller: no
+      // session was opened).
+      RequestContext.setActor({ ...PUBLIC_ACTOR });
+      const { lockedUntil } = lockedMeanwhile;
+      if (!lockedUntil || !isLocked(lockedUntil, now)) throw invalidCredentials(method);
+      await this.recordLockedAttempt(candidate, method);
+      throw accountLocked(lockedUntil, now);
+    }
     return this.issue(user, familyId, token.raw, expiresAt);
   }
 
@@ -565,13 +695,21 @@ export class AuthService {
     };
   }
 
-  /** Reuse of a rotated token: revoke the family and record a SECURITY event. */
+  /**
+   * Reuse of a rotated token: revoke the family and record a SECURITY event.
+   *
+   * Only when something was revoked (review n2): replaying a token of a family that is already
+   * dead (an earlier reuse, logout, admin revocation) changes nothing and can't be used for
+   * anything, and recording every replay would let a script holding an old cookie flood the
+   * trail. The first reuse, the one that kills the session, is always recorded.
+   */
   private async revokeForReuse(familyId: string, userId: string, now: Date): Promise<void> {
-    await this.db.client.$transaction(async (tx) => {
+    const revoked = await this.db.client.$transaction(async (tx) => {
       const { count } = await tx.refreshToken.updateMany({
         where: { familyId, revokedAt: null },
         data: { revokedAt: now },
       });
+      if (count === 0) return 0;
       await this.audit.record(tx, {
         action: 'SECURITY.REFRESH_TOKEN_REUSED',
         outcome: Outcome.DENIED,
@@ -579,8 +717,13 @@ export class AuthService {
         entityId: userId,
         meta: { sessionId: familyId, revokedTokens: count },
       });
+      return count;
     });
-    this.logger.warn(`Refresh token reuse detected; session ${familyId} revoked`);
+    if (revoked > 0) {
+      this.logger.warn(`Refresh token reuse detected; session ${familyId} revoked`);
+    } else {
+      this.logger.debug(`Replay of a token of the already revoked session ${familyId}`);
+    }
   }
 
   /**
@@ -663,10 +806,6 @@ function clientFacts(): {
 } {
   const ctx = RequestContext.get();
   return { createdIp: ctx.ip, userAgent: ctx.userAgent, deviceId: ctx.deviceId };
-}
-
-function refreshExpiry(now: Date): Date {
-  return new Date(now.getTime() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 }
 
 function invalidCredentials(method: LoginMethod): AppException {

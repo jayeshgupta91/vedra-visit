@@ -25,6 +25,25 @@ describe('parseEnv', () => {
     expect(env.API_PORT).toBe(4100);
     expect(env.NODE_ENV).toBe('development');
     expect(env.DB_POOL_MAX).toBe(10);
+    // Review n7: loopback unless set otherwise.
+    expect(env.API_HOST).toBe('127.0.0.1');
+  });
+
+  it('accepts an API_HOST address and rejects garbage', () => {
+    expect(parseEnv({ ...valid, API_HOST: '0.0.0.0' }).API_HOST).toBe('0.0.0.0');
+    expect(parseEnv({ ...valid, API_HOST: '::' }).API_HOST).toBe('::');
+    expect(() => parseEnv({ ...valid, API_HOST: 'http://x/' })).toThrow(/API_HOST/);
+    expect(() => parseEnv({ ...valid, API_HOST: '' })).toThrow(/API_HOST/);
+  });
+
+  it('defaults and validates the scheduler and archive settings (ADR-034)', () => {
+    const env = parseEnv(valid);
+    expect(env.SCHEDULER_ENABLED).toBe(true);
+    expect(env.SCHEDULER_POLL_SECONDS).toBe(15);
+    expect(env.AUDIT_ARCHIVE_KEY).toBe('');
+    expect(parseEnv({ ...valid, SCHEDULER_ENABLED: 'false' }).SCHEDULER_ENABLED).toBe(false);
+    expect(() => parseEnv({ ...valid, SCHEDULER_POLL_SECONDS: '1' })).toThrow(/SCHEDULER_POLL_SECONDS/);
+    expect(() => parseEnv({ ...valid, AUDIT_ARCHIVE_KEY: 'nothex' })).toThrow(/AUDIT_ARCHIVE_KEY/);
   });
 
   it('coerces the port from a string', () => {

@@ -18,6 +18,7 @@ import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
 import { useCreateRole, usePermissionCatalogue, useUpdateRole } from '@/api/orgAdmin';
 import { FormActions, OrgDrawer } from '@/features/admin/org/OrgDrawer';
+import { WithHistory } from '@/features/audit/EntityHistory';
 import {
   orgFieldOfErrorCode,
   orgServerErrors,
@@ -61,7 +62,9 @@ export function RoleDrawer({ open, role, onClose, ...rest }: RoleDrawerProps) {
         role ? t(role.isLocked ? 'roles.view' : 'roles.edit', { name: role.name }) : t('roles.add')
       }
     >
-      <RoleForm role={role} onClose={onClose} {...rest} />
+      <WithHistory entity="Role" id={role?.id}>
+        <RoleForm role={role} onClose={onClose} {...rest} />
+      </WithHistory>
     </OrgDrawer>
   );
 }

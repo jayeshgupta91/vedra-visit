@@ -46,23 +46,41 @@ model Tenant {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  sites            Site[]
-  gates            Gate[]
-  roles            Role[]
-  rolePermissions  RolePermission[]
-  users            User[]
-  employees        Employee[]
-  refreshTokens    RefreshToken[]
-  auditLogs        AuditLog[]
-  auditCheckpoints AuditCheckpoint[]
-  visitorTypes     VisitorType[]
-  formVersions     FormVersion[]
-  visitors         Visitor[]
-  files            StoredFile[]
-  visits           Visit[]
-  approvals        Approval[]
-  watchlist        WatchlistEntry[]
-  counters         Counter[]
+  sites                 Site[]
+  gates                 Gate[]
+  roles                 Role[]
+  rolePermissions       RolePermission[]
+  users                 User[]
+  employees             Employee[]
+  refreshTokens         RefreshToken[]
+  auditLogs             AuditLog[]
+  auditCheckpoints      AuditCheckpoint[]
+  visitorTypes          VisitorType[]
+  formVersions          FormVersion[]
+  visitors              Visitor[]
+  files                 StoredFile[]
+  visits                Visit[]
+  approvals             Approval[]
+  watchlist             WatchlistEntry[]
+  counters              Counter[]
+  configEntries         ConfigEntry[]
+  configHistory         ConfigHistory[]
+  lookupLists           LookupList[]
+  lookupItems           LookupItem[]
+  labelOverrides        LabelOverride[]
+  forms                 Form[]
+  checkinFlows          CheckinFlow[]
+  badgeTemplates        BadgeTemplate[]
+  approvalPolicies      ApprovalPolicy[]
+  notificationRules     NotificationRule[]
+  notificationTemplates NotificationTemplate[]
+  channelConfigs        ChannelConfig[]
+  notifications         Notification[]
+  pushSubscriptions     PushSubscription[]
+  scheduledTasks        ScheduledTask[]
+  auditArchives         AuditArchive[]
+  savedReports          SavedReport[]
+  invites               Invite[]
 
   @@map("tenants")
 }
@@ -81,11 +99,13 @@ model Site {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  gates     Gate[]
-  employees Employee[]
-  visits    Visit[]
-  counters  Counter[]
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  gates        Gate[]
+  employees    Employee[]
+  visits       Visit[]
+  counters     Counter[]
+  checkinFlows CheckinFlow[]
+  invites      Invite[]
 
   @@unique([tenantId, code])
   @@map("sites")
@@ -103,10 +123,12 @@ model Gate {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  site      Site    @relation(fields: [siteId], references: [id], onDelete: Restrict)
-  checkIns  Visit[] @relation("VisitCheckInGate")
-  checkOuts Visit[] @relation("VisitCheckOutGate")
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site         Site          @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  checkIns     Visit[]       @relation("VisitCheckInGate")
+  checkinFlows CheckinFlow[]
+  checkOuts    Visit[]       @relation("VisitCheckOutGate")
+  invites      Invite[]
 
   @@unique([tenantId, siteId, code])
   @@map("gates")
@@ -183,17 +205,32 @@ model User {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant              Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  role                Role             @relation(fields: [roleId], references: [id], onDelete: Restrict)
-  employee            Employee?        @relation(fields: [employeeId], references: [id], onDelete: SetNull)
-  refreshTokens       RefreshToken[]
-  formVersionsCreated FormVersion[]    @relation("FormVersionCreatedBy")
-  filesCreated        StoredFile[]     @relation("FileCreatedBy")
-  visitsCheckedIn     Visit[]          @relation("VisitCheckInBy")
-  visitsCheckedOut    Visit[]          @relation("VisitCheckOutBy")
-  visitsOverridden    Visit[]          @relation("VisitOverrideBy")
-  approvalsDecided    Approval[]       @relation("ApprovalDecidedBy")
-  watchlistCreated    WatchlistEntry[] @relation("WatchlistCreatedBy")
+  tenant                   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  role                     Role                   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  employee                 Employee?              @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  refreshTokens            RefreshToken[]
+  formVersionsCreated      FormVersion[]          @relation("FormVersionCreatedBy")
+  filesCreated             StoredFile[]           @relation("FileCreatedBy")
+  visitsCheckedIn          Visit[]                @relation("VisitCheckInBy")
+  visitsCheckedOut         Visit[]                @relation("VisitCheckOutBy")
+  visitsOverridden         Visit[]                @relation("VisitOverrideBy")
+  approvalsDecided         Approval[]             @relation("ApprovalDecidedBy")
+  watchlistCreated         WatchlistEntry[]       @relation("WatchlistCreatedBy")
+  configEntriesSet         ConfigEntry[]          @relation("ConfigEntryUpdatedBy")
+  labelOverridesSet        LabelOverride[]        @relation("LabelOverrideUpdatedBy")
+  formDraftsSaved          Form[]                 @relation("FormDraftUpdatedBy")
+  flowsPublished           CheckinFlow[]          @relation("CheckinFlowPublishedBy")
+  badgeTemplatesSet        BadgeTemplate[]        @relation("BadgeTemplateUpdatedBy")
+  approvalsAssigned        Approval[]             @relation("ApprovalApproverUser")
+  policiesPublished        ApprovalPolicy[]       @relation("ApprovalPolicyPublishedBy")
+  notificationRulesSet     NotificationRule[]     @relation("NotificationRuleUpdatedBy")
+  notificationTemplatesSet NotificationTemplate[] @relation("NotificationTemplateUpdatedBy")
+  channelConfigsSet        ChannelConfig[]        @relation("ChannelConfigUpdatedBy")
+  notificationsReceived    Notification[]         @relation("NotificationRecipient")
+  pushSubscriptions        PushSubscription[]
+  savedReports             SavedReport[]          @relation("SavedReportOwner")
+  invitesCreated           Invite[]               @relation("InviteCreatedBy")
+  invitesCancelled         Invite[]               @relation("InviteCancelledBy")
 
   // NULLs never collide in a Postgres unique index, so "unique when present" needs no partial index.
   @@unique([tenantId, email])
@@ -208,36 +245,42 @@ model User {
 
 /// An employee of the tenant who can receive visitors (a host). May or may not have a login.
 model Employee {
-  id         String   @id @db.Uuid
-  tenantId   String   @map("tenant_id") @db.Uuid
+  id               String   @id @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
   /// Employee code (HR id), unique per tenant. Matches users.employee_code for hosts with a PIN login.
-  code       String
-  name       String
-  phone      String?
-  email      String?
-  /// Free text for now.
-  // TODO(step-2): replace with department_item_id → lookup_items (DEPARTMENT list, §7).
-  department String?
-  managerId  String?  @map("manager_id") @db.Uuid
+  code             String
+  name             String
+  phone            String?
+  email            String?
+  /// Free text, still what the API reads and writes (employee admin, CSV import).
+  department       String?
+  /// The DEPARTMENT lookup item (migration config_core). NULL until the employee admin moves
+  /// from the free-text `department` to the lookup list (TODO(step-2), ADR-029); then the text
+  /// column is kept only as a display fallback.
+  departmentItemId String?  @map("department_item_id") @db.Uuid
+  managerId        String?  @map("manager_id") @db.Uuid
   /// Home site; host lists at the gate are filtered by it.
-  siteId     String   @map("site_id") @db.Uuid
-  isActive   Boolean  @default(true) @map("is_active")
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  siteId           String   @map("site_id") @db.Uuid
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  site             Site       @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  tenant           Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site             Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  departmentItem   LookupItem? @relation("EmployeeDepartment", fields: [departmentItemId], references: [id], onDelete: SetNull)
   /// Reporting line; used later by approval escalation ("host's manager", §5.7).
-  manager          Employee?  @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
-  reports          Employee[] @relation("EmployeeManager")
+  manager          Employee?   @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports          Employee[]  @relation("EmployeeManager")
   user             User?
   hostedVisits     Visit[]
   approvals        Approval[]
   visitorsLastHost Visitor[]
+  invitesHosted    Invite[]
 
   @@unique([tenantId, code])
   @@index([tenantId, siteId, isActive])
   @@index([tenantId, managerId])
+  @@index([tenantId, departmentItemId])
   @@map("employees")
 }
 
@@ -358,9 +401,10 @@ model AuditCheckpoint {
 }
 
 // ─── Visitor types, forms & visits (demo track D1, migration visits_core) ──────────────────
-// Simplified for the client demo (docs/DEMO_PLAN.md §5): visitor-type behaviour flags are plain
-// columns until the config core exists (ROADMAP Step 2), forms belong directly to a visitor type
-// (no separate `forms` table), and approvals are single-step (the host).
+// Built simplified for the client demo (docs/DEMO_PLAN.md §5): visitor-type behaviour flags are
+// plain columns, approvals single-step. Migrations forms_flows_badges and
+// approvals_notifications (ADR-029) add the full-design pieces additively: a `forms` row per
+// visitor type (draft), check-in flows, badge templates and multi-step approval columns.
 
 /// A kind of visitor (Guest, Vendor, …) with its badge colour, behaviour flags and the form
 /// version currently shown at check-in. Admins edit it in Config Studio (audited CONFIG).
@@ -380,18 +424,32 @@ model VisitorType {
   isActive               Boolean  @default(true) @map("is_active")
   sortOrder              Int      @default(0) @map("sort_order")
   /// The form version shown at check-in. NULL only while the type is being created.
+  /// Still THE pointer to the published form (forms has no second copy of it, ADR-029).
   publishedFormVersionId String?  @unique @map("published_form_version_id") @db.Uuid
+  /// Badge layout to print; NULL = the tenant default template (badge_templates.is_default).
+  badgeTemplateId        String?  @map("badge_template_id") @db.Uuid
+  /// The approval policy of this type (§5.7, ADR-029 matching order). NULL = only tenant
+  /// policies whose `when` rule matches apply. Until Step 5 the API still reads
+  /// `requires_approval`; the seed links the approval types to the default host policy.
+  approvalPolicyId       String?  @map("approval_policy_id") @db.Uuid
   createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant               Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  publishedFormVersion FormVersion?  @relation("PublishedFormVersion", fields: [publishedFormVersionId], references: [id], onDelete: Restrict)
-  formVersions         FormVersion[] @relation("VisitorTypeFormVersions")
+  tenant               Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  publishedFormVersion FormVersion?    @relation("PublishedFormVersion", fields: [publishedFormVersionId], references: [id], onDelete: Restrict)
+  formVersions         FormVersion[]   @relation("VisitorTypeFormVersions")
   visits               Visit[]
   visitorsLastType     Visitor[]
+  form                 Form?
+  checkinFlows         CheckinFlow[]
+  badgeTemplate        BadgeTemplate?  @relation(fields: [badgeTemplateId], references: [id], onDelete: SetNull)
+  approvalPolicy       ApprovalPolicy? @relation(fields: [approvalPolicyId], references: [id], onDelete: SetNull)
+  invites              Invite[]
 
   @@unique([tenantId, code])
   @@index([tenantId, isActive, sortOrder])
+  @@index([tenantId, badgeTemplateId])
+  @@index([tenantId, approvalPolicyId])
   @@map("visitor_types")
 }
 
@@ -402,6 +460,10 @@ model FormVersion {
   id              String   @id @db.Uuid
   tenantId        String   @map("tenant_id") @db.Uuid
   visitorTypeId   String   @map("visitor_type_id") @db.Uuid
+  /// The form this is a version of (migration forms_flows_badges). Optional in Prisma only so
+  /// existing inserts keep compiling: in the DB a BEFORE INSERT trigger fills it from the
+  /// visitor type (creating the forms row if needed) and a CHECK makes it NOT NULL.
+  formId          String?  @map("form_id") @db.Uuid
   /// 1, 2, 3 … per visitor type.
   version         Int
   /// `{ fields: FormField[], consentText }`, validated by FormDefinitionSchema before insert.
@@ -416,10 +478,12 @@ model FormVersion {
   visitorType   VisitorType  @relation("VisitorTypeFormVersions", fields: [visitorTypeId], references: [id], onDelete: Restrict)
   createdByUser User?        @relation("FormVersionCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   publishedFor  VisitorType? @relation("PublishedFormVersion")
+  form          Form?        @relation(fields: [formId], references: [id], onDelete: Restrict)
   visits        Visit[]
 
   @@unique([visitorTypeId, version])
   @@index([tenantId, visitorTypeId])
+  @@index([tenantId, formId])
   @@map("form_versions")
 }
 
@@ -449,6 +513,9 @@ model Visitor {
   profile            Json      @default("{}")
   lastVisitorTypeId  String?   @map("last_visitor_type_id") @db.Uuid
   lastHostEmployeeId String?   @map("last_host_employee_id") @db.Uuid
+  /// Set by the retention job (§11.4, migration retention_archive): name, mobile, identifier,
+  /// photo and profile are wiped (CHECK); the row stays so old visits keep their FK.
+  anonymisedAt       DateTime? @map("anonymised_at") @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -506,6 +573,13 @@ model Visit {
   formVersionId       String    @map("form_version_id") @db.Uuid
   hostEmployeeId      String    @map("host_employee_id") @db.Uuid
   purpose             String
+  /// The PURPOSE lookup item when the purpose was picked from the list (free text stays in
+  /// `purpose`). NULL until the check-in uses the lookup list.
+  purposeItemId       String?   @map("purpose_item_id") @db.Uuid
+  /// The check-in flow and its version the guard went through (§7). NULL for visits created
+  /// before flows were configurable (the fixed demo-track steps).
+  checkinFlowId       String?   @map("checkin_flow_id") @db.Uuid
+  flowVersion         Int?      @map("flow_version")
   /// VisitStatus code (CHECK in the migration).
   status              String
   /// `<SITE>-<YYMMDD>-<NNNN>` from `counters`, assigned at check-in. Unique per tenant.
@@ -520,8 +594,20 @@ model Visit {
   /// HMAC-SHA256 (ID_HASH_KEY) of the normalised ID number, for watchlist matching.
   idNumberHash        String?   @map("id_number_hash")
   /// Copied from the form version: proof of which consent text the visitor accepted.
-  consentTextHash     String    @map("consent_text_hash")
-  consentAt           DateTime  @map("consent_at") @db.Timestamptz(3)
+  /// NULL only for an invited person who never reached the gate (INVITED / CANCELLED / NO_SHOW
+  /// with invite_id set; CHECK visits_consent_presence_check, migration invites): nobody
+  /// consented yet, so no consent is faked.
+  consentTextHash     String?   @map("consent_text_hash")
+  consentAt           DateTime? @map("consent_at") @db.Timestamptz(3)
+  /// Phase 2 pre-registration (Step 8, ADR-038): the invite this visit was created by. The
+  /// INVITED visit becomes the real check-in at arrival, so the link stays for the whole visit.
+  inviteId            String?   @map("invite_id") @db.Uuid
+  /// What the host typed for this person (the guard's expected list shows it; the visitor row
+  /// keeps its own name for repeat visitors). Personal data: cleared by anonymisation (CHECK).
+  inviteeName         String?   @map("invitee_name")
+  inviteeMobile       String?   @map("invitee_mobile")
+  inviteeCompany      String?   @map("invitee_company")
+  inviteeEmail        String?   @map("invitee_email")
   /// check_in_at + visitor type max duration. Past it while CHECKED_IN = overstay.
   expectedOutAt       DateTime? @map("expected_out_at") @db.Timestamptz(3)
   checkInAt           DateTime? @map("check_in_at") @db.Timestamptz(3)
@@ -532,27 +618,36 @@ model Visit {
   checkOutBy          String?   @map("check_out_by") @db.Uuid
   /// When the host was asked to approve (guard countdown).
   approvalRequestedAt DateTime? @map("approval_requested_at") @db.Timestamptz(3)
+  /// Set by the retention job (retention.visitAnonymiseDays): custom answers, ID mask/hash and
+  /// photo link are wiped (CHECK). Badge, times, gates and host stay for reports and audit.
+  anonymisedAt        DateTime? @map("anonymised_at") @db.Timestamptz(3)
   /// Guard who admitted a PENDING_APPROVAL visit without the host; reason is mandatory (CHECK).
   overrideBy          String?   @map("override_by") @db.Uuid
   overrideReason      String?   @map("override_reason")
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  site         Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
-  visitor      Visitor     @relation(fields: [visitorId], references: [id], onDelete: Restrict)
-  visitorType  VisitorType @relation(fields: [visitorTypeId], references: [id], onDelete: Restrict)
-  formVersion  FormVersion @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
-  host         Employee    @relation(fields: [hostEmployeeId], references: [id], onDelete: Restrict)
-  photoFile    StoredFile? @relation("VisitPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
-  checkInGate  Gate?       @relation("VisitCheckInGate", fields: [checkInGateId], references: [id], onDelete: SetNull)
-  checkOutGate Gate?       @relation("VisitCheckOutGate", fields: [checkOutGateId], references: [id], onDelete: SetNull)
-  checkInUser  User?       @relation("VisitCheckInBy", fields: [checkInBy], references: [id], onDelete: SetNull)
-  checkOutUser User?       @relation("VisitCheckOutBy", fields: [checkOutBy], references: [id], onDelete: SetNull)
-  overrideUser User?       @relation("VisitOverrideBy", fields: [overrideBy], references: [id], onDelete: SetNull)
-  approvals    Approval[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site          Site           @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  visitor       Visitor        @relation(fields: [visitorId], references: [id], onDelete: Restrict)
+  visitorType   VisitorType    @relation(fields: [visitorTypeId], references: [id], onDelete: Restrict)
+  formVersion   FormVersion    @relation(fields: [formVersionId], references: [id], onDelete: Restrict)
+  host          Employee       @relation(fields: [hostEmployeeId], references: [id], onDelete: Restrict)
+  photoFile     StoredFile?    @relation("VisitPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  checkInGate   Gate?          @relation("VisitCheckInGate", fields: [checkInGateId], references: [id], onDelete: SetNull)
+  checkOutGate  Gate?          @relation("VisitCheckOutGate", fields: [checkOutGateId], references: [id], onDelete: SetNull)
+  checkInUser   User?          @relation("VisitCheckInBy", fields: [checkInBy], references: [id], onDelete: SetNull)
+  checkOutUser  User?          @relation("VisitCheckOutBy", fields: [checkOutBy], references: [id], onDelete: SetNull)
+  overrideUser  User?          @relation("VisitOverrideBy", fields: [overrideBy], references: [id], onDelete: SetNull)
+  purposeItem   LookupItem?    @relation("VisitPurpose", fields: [purposeItemId], references: [id], onDelete: SetNull)
+  checkinFlow   CheckinFlow?   @relation(fields: [checkinFlowId], references: [id], onDelete: SetNull)
+  invite        Invite?        @relation(fields: [inviteId], references: [id], onDelete: Restrict)
+  approvals     Approval[]
+  notifications Notification[]
 
   @@unique([tenantId, badgeNo])
+  // The people of an invite (invite detail, status derivation, no-show job).
+  @@index([tenantId, inviteId])
   // Inside now / pending lists.
   @@index([tenantId, siteId, status])
   // Dashboard, reports, today's log.
@@ -566,14 +661,90 @@ model Visit {
   @@map("visits")
 }
 
-/// A host's decision on a visit. Demo track: single step, approver = the visit's host.
+/// A pre-registration (Phase 2 Step 8, ADR-038): a host says "these people come on this day in
+/// this window". Each person is one `visits` row with status INVITED and `invite_id` = this id,
+/// so the arrival at the gate turns that row into the normal check-in. Nothing is sent to the
+/// visitor (no link/token); the guard sees the people on `GET /visits/expected`.
+model Invite {
+  id             String    @id @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  siteId         String    @map("site_id") @db.Uuid
+  /// Optional gate the visitors will use (must belong to the site; API check).
+  gateId         String?   @map("gate_id") @db.Uuid
+  visitorTypeId  String    @map("visitor_type_id") @db.Uuid
+  hostEmployeeId String    @map("host_employee_id") @db.Uuid
+  /// The user who created it (the host, or an admin with invite.manage on the host's behalf).
+  createdBy      String?   @map("created_by") @db.Uuid
+  /// Arrival window (UTC). CHECK: to > from. The gate may use it from `invite.arrivalEarlyMinutes`
+  /// before `expected_from` until `invite.arrivalLateMinutes` after `expected_to`.
+  expectedFrom   DateTime  @map("expected_from") @db.Timestamptz(3)
+  expectedTo     DateTime  @map("expected_to") @db.Timestamptz(3)
+  purpose        String
+  purposeItemId  String?   @map("purpose_item_id") @db.Uuid
+  /// Free-text note for the guard. Cleared by anonymisation once every visit of the invite is.
+  note           String?
+  /// ACTIVE | COMPLETED | EXPIRED | CANCELLED (CHECK; INVITE_STATUSES in @entrygate/shared).
+  status         String    @default("ACTIVE")
+  /// Number of people named at creation (the visits hold the live per-person state).
+  visitorCount   Int       @map("visitor_count")
+  /// Set iff status = CANCELLED by the host (CHECK); the reason is optional free text.
+  cancelledAt    DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  cancelledBy    String?   @map("cancelled_by") @db.Uuid
+  cancelReason   String?   @map("cancel_reason")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site            Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  gate            Gate?       @relation(fields: [gateId], references: [id], onDelete: SetNull)
+  visitorType     VisitorType @relation(fields: [visitorTypeId], references: [id], onDelete: Restrict)
+  host            Employee    @relation(fields: [hostEmployeeId], references: [id], onDelete: Restrict)
+  createdByUser   User?       @relation("InviteCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  cancelledByUser User?       @relation("InviteCancelledBy", fields: [cancelledBy], references: [id], onDelete: SetNull)
+  purposeItem     LookupItem? @relation("InvitePurpose", fields: [purposeItemId], references: [id], onDelete: SetNull)
+  visits          Visit[]
+
+  // The guard's "expected at this site on this day" (window overlap on expected_from/to).
+  @@index([tenantId, siteId, expectedFrom])
+  // "My invites" of a host.
+  @@index([tenantId, hostEmployeeId, expectedFrom])
+  // Invite lists by status (the no-show job uses the partial index invites_active_expected_to_idx).
+  @@index([tenantId, status, expectedTo])
+  @@map("invites")
+}
+
+/// One step of a visit's approval chain (§5.7, §6.4). Demo-track rows are step 0 of an implicit
+/// single-step HOST chain (no policy); the multi-step columns were added additively in migration
+/// approvals_notifications (ADR-029). Since migration approval_chains (ADR-034) one step can
+/// have several PENDING rows (an any-of step: one row per approver; the first answer decides and
+/// the siblings become SKIPPED). The partial unique index allows one PENDING row per visit, step
+/// and approver identity; the engine locks the visit row so only one step is open at a time.
 model Approval {
   id                 String    @id @db.Uuid
   tenantId           String    @map("tenant_id") @db.Uuid
   visitId            String    @map("visit_id") @db.Uuid
-  approverEmployeeId String    @map("approver_employee_id") @db.Uuid
-  /// PENDING | APPROVED | REJECTED (CHECK in the migration).
+  /// The employee who must decide (HOST = the visit's host, HOST_MANAGER = their manager).
+  /// NULL for ROLE / USER steps (migration approval_chains; CHECK: set for HOST/HOST_MANAGER).
+  approverEmployeeId String?   @map("approver_employee_id") @db.Uuid
+  /// The policy that created this chain and its version at the time. NULL for demo-track
+  /// rows (implicit host approval from visitor_types.requires_approval).
+  policyId           String?   @map("policy_id") @db.Uuid
+  policyVersion      Int?      @map("policy_version")
+  /// 0-based position in the policy's `steps` (CHECK ≥ 0).
+  stepIndex          Int       @default(0) @map("step_index")
+  /// HOST | HOST_MANAGER | ROLE | USER (CHECK): who may decide this step.
+  approverType       String    @default("HOST") @map("approver_type")
+  /// For ROLE steps: the role code (any user holding it may decide).
+  approverRoleCode   String?   @map("approver_role_code")
+  /// For USER steps (and resolved HOST/HOST_MANAGER logins, optional): the user who may decide.
+  approverUserId     String?   @map("approver_user_id") @db.Uuid
+  /// When this step times out (created_at + step timeoutMinutes). NULL = no timeout (demo track).
+  /// The timeout itself fires from a scheduled_tasks row (APPROVAL_TIMEOUT), not by polling this.
+  dueAt              DateTime? @map("due_at") @db.Timestamptz(3)
+  /// PENDING | APPROVED | REJECTED | TIMED_OUT | SKIPPED | CANCELLED (CHECK).
+  /// CANCELLED: the visit ended another way (guard override, visit cancelled).
   status             String    @default("PENDING")
+  /// Set exactly when status leaves PENDING (CHECK), whatever the outcome.
   decidedAt          DateTime? @map("decided_at") @db.Timestamptz(3)
   /// The logged-in user who decided (the host's user account).
   decidedByUserId    String?   @map("decided_by_user_id") @db.Uuid
@@ -581,13 +752,19 @@ model Approval {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  visit         Visit    @relation(fields: [visitId], references: [id], onDelete: Cascade)
-  approver      Employee @relation(fields: [approverEmployeeId], references: [id], onDelete: Restrict)
-  decidedByUser User?    @relation("ApprovalDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  visit         Visit           @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  approver      Employee?       @relation(fields: [approverEmployeeId], references: [id], onDelete: Restrict)
+  decidedByUser User?           @relation("ApprovalDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  approverUser  User?           @relation("ApprovalApproverUser", fields: [approverUserId], references: [id], onDelete: SetNull)
+  policy        ApprovalPolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  notifications Notification[]
 
-  @@index([tenantId, visitId])
+  @@index([tenantId, visitId, stepIndex])
   @@index([tenantId, approverEmployeeId, status])
+  // "My approvals" for ROLE / USER steps.
+  @@index([tenantId, approverUserId, status])
+  @@index([tenantId, approverRoleCode, status])
   @@map("approvals")
 }
 
@@ -635,4 +812,581 @@ model Counter {
   @@id([siteId, date])
   @@index([tenantId, siteId])
   @@map("counters")
+}
+
+// ─── Configuration core (ROADMAP Step 2, migration config_core, ADR-029) ───────────────────
+// SYSTEM_DESIGN §5. Registry defaults live in code (@entrygate/shared registry); these tables
+// hold only what an admin has overridden, the history of every change and the admin-managed
+// lists and labels.
+
+/// One overridden registry value at one scope (§5.2). Resolution picks the most specific scope
+/// that has a row; missing rows fall back to the registry default. `scope_id` is NEVER NULL:
+/// for scope TENANT it equals tenant_id (CHECK), so the unique key also works for tenant-level
+/// rows (Postgres treats NULLs as distinct) and Prisma upserts can use it.
+model ConfigEntry {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// Registry key, e.g. `visit.maxDurationMinutes` (dotted camelCase; CHECK in the migration).
+  key         String
+  /// TENANT | SITE | GATE | VISITOR_TYPE | ROLE (CHECK). Which scopes a key allows is the
+  /// registry's business, not the DB's.
+  scopeType   String   @map("scope_type")
+  /// Id of the site / gate / visitor type / role; the tenant id for TENANT. No FK (polymorphic):
+  /// the config service validates it, and deleting a scope object deletes its entries.
+  scopeId     String   @map("scope_id") @db.Uuid
+  /// The value (any JSON the key's Zod schema accepts). NULL only when `is_encrypted`.
+  value       Json?
+  /// True for sensitive keys (registry `sensitive: true`): the value is in `value_enc` instead.
+  isEncrypted Boolean  @default(false) @map("is_encrypted")
+  /// AES-256-GCM ciphertext (iv ‖ tag ‖ data) of the JSON value, key CONFIG_ENCRYPTION_KEY.
+  /// Never returned by the API and never copied into config_history or audit `changes`.
+  valueEnc    Bytes?   @map("value_enc")
+  /// 1 on create, +1 on every change; config_history rows carry the same number.
+  version     Int      @default(1)
+  updatedBy   String?  @map("updated_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  updatedByUser User?  @relation("ConfigEntryUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, key, scopeType, scopeId])
+  // Snapshot building: all entries of a tenant for the scopes of one screen.
+  @@index([tenantId, scopeType, scopeId])
+  @@map("config_entries")
+}
+
+/// APPEND-ONLY history of every configuration change (config entries, forms, flows, policies,
+/// notification rules/templates, channels, badges, lookups, labels): the "History" tab and the
+/// source of one-click rollback (§5.1.4, §5.9). Same protection as audit_logs: a trigger blocks
+/// UPDATE/DELETE/TRUNCATE and entrygate_app has INSERT + SELECT only. Written in the same
+/// transaction as the change (and its CONFIG audit record). No FK to users: the row must outlive
+/// the user, so it keeps the actor's name as it was.
+model ConfigHistory {
+  id            String   @id @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  /// What changed: ConfigEntry | Form | CheckinFlow | BadgeTemplate | ApprovalPolicy |
+  /// NotificationRule | NotificationTemplate | ChannelConfig | LookupList | LookupItem |
+  /// LabelOverride | VisitorType | Bundle (CHECK).
+  entity        String
+  /// Id of the changed row (text: a bundle import has no row id).
+  entityId      String   @map("entity_id")
+  /// For ConfigEntry: the registry key and scope, so "history of this key here" needs no join.
+  configKey     String?  @map("config_key")
+  scopeType     String?  @map("scope_type")
+  scopeId       String?  @map("scope_id") @db.Uuid
+  /// The entity's version AFTER this change (ConfigEntry.version, flow/policy version …).
+  version       Int
+  /// CREATED | UPDATED | DELETED | DRAFT_SAVED | PUBLISHED | ROLLED_BACK | IMPORTED (CHECK).
+  action        String
+  /// Full JSON of the entity before / after (NULL on create / delete). Encrypted values are
+  /// stored as the marker `{"encrypted":true}`, never as plain text or ciphertext.
+  before        Json?
+  after         Json?
+  changedBy     String?  @map("changed_by") @db.Uuid
+  changedByName String?  @map("changed_by_name")
+  /// Mandatory for ROLLED_BACK (audit.reasonRequired); optional otherwise.
+  reason        String?
+  /// Same request id as the CONFIG audit record of the change.
+  requestId     String?  @map("request_id")
+  /// For ROLLED_BACK: the history row whose `before`/`after` was restored.
+  rollbackOfId  String?  @map("rollback_of_id") @db.Uuid
+  at            DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  rollbackOf ConfigHistory?  @relation("ConfigHistoryRollback", fields: [rollbackOfId], references: [id], onDelete: Restrict)
+  rollbacks  ConfigHistory[] @relation("ConfigHistoryRollback")
+
+  // Entity history tab, newest first.
+  @@index([tenantId, entity, entityId, at])
+  // History of one key at one scope.
+  @@index([tenantId, configKey, scopeType, scopeId, at])
+  @@index([tenantId, at])
+  @@map("config_history")
+}
+
+/// An admin-managed list used by forms (select options) and reports: DEPARTMENT, PURPOSE,
+/// ID_TYPE, VEHICLE_TYPE, MATERIAL … (§5.4).
+model LookupList {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// UPPER_SNAKE code, unique per tenant (CHECK). Forms reference a list by this code.
+  code        String
+  name        String
+  description String?
+  /// Built-in list the product relies on (e.g. DEPARTMENT): it can be edited, not deleted.
+  isSystem    Boolean  @default(false) @map("is_system")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  items  LookupItem[]
+
+  @@unique([tenantId, code])
+  @@map("lookup_lists")
+}
+
+/// One option of a lookup list. Deactivate rather than delete once used (stored answers keep
+/// the code; reports resolve it to the label).
+model LookupItem {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  listId    String   @map("list_id") @db.Uuid
+  /// Stable code stored in answers, unique per list (UPPER_SNAKE or digits; CHECK).
+  code      String
+  /// Display text in the tenant's default language; translations go in label_overrides
+  /// (key `lookup.<LIST>.<CODE>`).
+  label     String
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  /// Optional extra data (e.g. `{ "color": "#…" }`, an ID type's regex). Always an object.
+  meta      Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  list      LookupList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  employees Employee[] @relation("EmployeeDepartment")
+  visits    Visit[]    @relation("VisitPurpose")
+  invites   Invite[]   @relation("InvitePurpose")
+
+  @@unique([listId, code])
+  // Options of one list in display order.
+  @@index([tenantId, listId, isActive, sortOrder])
+  @@map("lookup_items")
+}
+
+/// A tenant's replacement for one UI label in one language ("Visitor" → "Guest", Hindi text).
+/// The built-in dictionaries (apps/web/src/i18n) are the defaults; only overrides are stored.
+model LabelOverride {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// BCP-47 language, `en` or `hi`, optionally with a region (`en-IN`) (CHECK).
+  locale    String
+  /// Label key as used by useLabel(), e.g. `visitor.singular`, `lookup.PURPOSE.INTERVIEW`.
+  key       String
+  text      String
+  updatedBy String?  @map("updated_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  updatedByUser User?  @relation("LabelOverrideUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, locale, key])
+  @@map("label_overrides")
+}
+
+// ─── Forms, check-in flows, badges (ROADMAP Step 3, migration forms_flows_badges, ADR-029) ──
+
+/// The form of one visitor type (1:1) and its unpublished DRAFT (§5.9 Draft → Publish).
+/// Published versions are the immutable form_versions rows; which one is live stays
+/// visitor_types.published_form_version_id (single source of truth). Created automatically by
+/// the form_versions insert trigger for types that have none, so existing code keeps working.
+model Form {
+  id              String    @id @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  visitorTypeId   String    @unique @map("visitor_type_id") @db.Uuid
+  name            String
+  /// Work in progress (FormDefinition JSON). NULL = no draft; publishing inserts a
+  /// form_versions row from it and clears it.
+  draftDefinition Json?     @map("draft_definition")
+  draftUpdatedBy  String?   @map("draft_updated_by") @db.Uuid
+  draftUpdatedAt  DateTime? @map("draft_updated_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant             Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  visitorType        VisitorType   @relation(fields: [visitorTypeId], references: [id], onDelete: Restrict)
+  draftUpdatedByUser User?         @relation("FormDraftUpdatedBy", fields: [draftUpdatedBy], references: [id], onDelete: SetNull)
+  versions           FormVersion[]
+
+  @@index([tenantId, visitorTypeId])
+  @@map("forms")
+}
+
+/// The ordered check-in steps (§5.6) for a scope: tenant default (no type/site/gate), a visitor
+/// type, and optionally narrowed to a site or a gate. The most specific ACTIVE match wins
+/// (type+gate > type+site > type > gate > site > tenant default); at most one active flow per
+/// scope (partial unique index). `definition` is the PUBLISHED flow; every publish bumps
+/// `version` and writes the previous definition to config_history (ADR-029), so
+/// visits.flow_version can always be looked up.
+model CheckinFlow {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  /// NULL = every visitor type.
+  visitorTypeId   String?  @map("visitor_type_id") @db.Uuid
+  /// NULL = every site.
+  siteId          String?  @map("site_id") @db.Uuid
+  /// NULL = every gate of the site; set only together with site_id (CHECK).
+  gateId          String?  @map("gate_id") @db.Uuid
+  /// `{ steps: [{ id: MOBILE|OTP|TYPE|PHOTO|FORM|ID_PROOF|HOST|CONSENT|REVIEW|…, required?,
+  /// skippable?, enabledIf? }] }`. Must contain MOBILE and REVIEW (guardrail §5.11, checked by
+  /// the API; the DB only checks the shape).
+  definition      Json
+  /// Published version number, ≥ 1.
+  version         Int      @default(1)
+  /// Unpublished edits; NULL = none.
+  draftDefinition Json?    @map("draft_definition")
+  isActive        Boolean  @default(true) @map("is_active")
+  publishedAt     DateTime @default(now()) @map("published_at") @db.Timestamptz(3)
+  publishedBy     String?  @map("published_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  visitorType     VisitorType? @relation(fields: [visitorTypeId], references: [id], onDelete: Cascade)
+  site            Site?        @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  gate            Gate?        @relation(fields: [gateId], references: [id], onDelete: Cascade)
+  publishedByUser User?        @relation("CheckinFlowPublishedBy", fields: [publishedBy], references: [id], onDelete: SetNull)
+  visits          Visit[]
+
+  // Flow lookup at check-in.
+  @@index([tenantId, visitorTypeId, isActive])
+  @@map("checkin_flows")
+}
+
+/// A printable badge layout (§5.4 Badge Designer). Exactly one default per tenant (partial
+/// unique index); visitor_types.badge_template_id overrides it per type.
+model BadgeTemplate {
+  id         String   @id @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  /// Unique per tenant (the seed's natural key).
+  name       String
+  /// THERMAL_58 | THERMAL_80 | A6 | A4 (CHECK).
+  paper      String   @default("A6")
+  /// Copies printed per check-in, 1–5 (CHECK).
+  copies     Int      @default(1)
+  /// `{ blocks: [{ type: TYPE_BAND|LOGO|PHOTO|NAME|COMPANY|HOST|BADGE_NO|VALID_UNTIL|QR|ORG_NAME|TEXT,
+  /// … }], colors?: {…} }`. Blocks print values of the visit at print time; nothing is stored.
+  definition Json
+  isDefault  Boolean  @default(false) @map("is_default")
+  isActive   Boolean  @default(true) @map("is_active")
+  /// +1 on every save (history in config_history).
+  version    Int      @default(1)
+  updatedBy  String?  @map("updated_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  updatedByUser User?         @relation("BadgeTemplateUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+  visitorTypes  VisitorType[]
+
+  @@unique([tenantId, name])
+  @@map("badge_templates")
+}
+
+// ─── Approvals & notifications (ROADMAP Step 5, migration approvals_notifications, ADR-029) ─
+
+/// When a visit needs approval and by whom (§5.7). Matching order (ADR-029): the visitor
+/// type's linked policy (visitor_types.approval_policy_id) if any, else the first ACTIVE policy
+/// by `priority` (lower first) whose `when` rule is non-null and true; no match = no approval.
+/// `definition` is the PUBLISHED policy; each publish bumps `version` and writes the previous one
+/// to config_history, and approvals.policy_version records the version a chain ran with.
+model ApprovalPolicy {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  /// Unique per tenant.
+  name            String
+  /// Lower = evaluated first among rule-matched policies.
+  priority        Int      @default(100)
+  /// `{ when?: JsonLogic|null, autoApproveIf?: JsonLogic|null,
+  ///    steps: [{ approver: "HOST"|"HOST_MANAGER"|"ROLE:<CODE>"|"USER:<uuid>", timeoutMinutes }] }`.
+  /// `when` NULL = the policy applies only where a visitor type links it.
+  definition      Json
+  /// WAIT | GUARD_OVERRIDE | AUTO_APPROVE | AUTO_REJECT (CHECK): what happens when the last step
+  /// times out (guardrail §5.11: a chain always ends in a defined action).
+  onFinalTimeout  String   @default("WAIT") @map("on_final_timeout")
+  isActive        Boolean  @default(true) @map("is_active")
+  version         Int      @default(1)
+  /// Unpublished edits; NULL = none.
+  draftDefinition Json?    @map("draft_definition")
+  publishedBy     String?  @map("published_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  publishedByUser User?         @relation("ApprovalPolicyPublishedBy", fields: [publishedBy], references: [id], onDelete: SetNull)
+  visitorTypes    VisitorType[]
+  approvals       Approval[]
+
+  @@unique([tenantId, name])
+  // Matching: active policies in priority order.
+  @@index([tenantId, isActive, priority])
+  @@map("approval_policies")
+}
+
+/// Who is notified of an event, on which channels and with which escalation ladder (§5.8).
+/// Versioned like approval policies (history in config_history).
+model NotificationRule {
+  id         String   @id @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  /// Unique per tenant (admin label and the seed's natural key).
+  name       String
+  /// VISITOR_ARRIVED | APPROVAL_REQUESTED | APPROVAL_DECIDED | VISITOR_CHECKED_OUT | OVERSTAY |
+  /// WATCHLIST_HIT | APPROVAL_TIMEOUT | DAILY_SUMMARY (CHECK).
+  event      String
+  /// HOST | HOST_MANAGER | CURRENT_APPROVER | GATE_GUARDS | ROLE:<CODE> | USER:<uuid> (CHECK).
+  recipient  String
+  /// `{ ladder: [{ afterMinutes, channels?: Channel[], action?: "SHOW_CALL_HOST_TO_GUARD",
+  /// skipIfChannelOff? }], stopWhen?: Event, quietHours?: { from: "HH:mm", to: "HH:mm" } | null }`.
+  definition Json
+  isActive   Boolean  @default(true) @map("is_active")
+  version    Int      @default(1)
+  updatedBy  String?  @map("updated_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  updatedByUser User?          @relation("NotificationRuleUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+  notifications Notification[]
+
+  @@unique([tenantId, name])
+  // The router: active rules of one event.
+  @@index([tenantId, event, isActive])
+  @@map("notification_rules")
+}
+
+/// Message text per event, channel and language (§5.4 "templates"; named notification_templates
+/// here, ADR-029). Placeholders `{{…}}` are filled at send time from a whitelist. PUSH and
+/// IN_APP templates must not use personal-data placeholders (visitor name, mobile): the
+/// notification opens the app, which loads the details after login (CLAUDE.md rule 5).
+model NotificationTemplate {
+  id        String   @id @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// Same code list as notification_rules.event (CHECK).
+  event     String
+  /// Same code list as channel_configs.channel (CHECK).
+  channel   String
+  /// `en`, `hi`, … (CHECK, like label_overrides).
+  locale    String
+  title     String
+  body      String
+  isActive  Boolean  @default(true) @map("is_active")
+  version   Int      @default(1)
+  updatedBy String?  @map("updated_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  updatedByUser User?          @relation("NotificationTemplateUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+  notifications Notification[]
+
+  @@unique([tenantId, event, channel, locale])
+  @@map("notification_templates")
+}
+
+/// A delivery channel of a tenant (§6.1): on/off, non-secret settings and encrypted provider
+/// credentials. A channel is used only when enabled (and, for paid channels, configured).
+model ChannelConfig {
+  id           String   @id @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  /// PUSH | IN_APP_RING | IN_APP | GUARD_CALL | CONSOLE | EMAIL | SMS | WHATSAPP | VOICE (CHECK).
+  channel      String
+  isEnabled    Boolean  @default(false) @map("is_enabled")
+  /// Non-secret settings (sender id, SMTP host, provider name …). Always an object.
+  settings     Json     @default("{}")
+  /// AES-256-GCM ciphertext (iv ‖ tag ‖ data) of the credentials JSON, key CONFIG_ENCRYPTION_KEY.
+  /// Never returned by the API, never logged, never in audit `changes` or config_history.
+  secretsEnc   Bytes?   @map("secrets_enc")
+  /// Which encryption key version produced secrets_enc (key rotation). NULL when no secrets.
+  secretsKeyId String?  @map("secrets_key_id")
+  version      Int      @default(1)
+  updatedBy    String?  @map("updated_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  updatedByUser User?  @relation("ChannelConfigUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, channel])
+  @@map("channel_configs")
+}
+
+/// Notification OUTBOX + in-app inbox (§6). One row per (recipient, channel, ladder step).
+/// The router inserts rows in the transaction of the triggering change; a sender picks due rows
+/// (`FOR UPDATE SKIP LOCKED` on status + next_attempt_at) and delivers them with retries.
+/// PRIVACY BY DESIGN: there is no column for a phone number, email or message text. `payload`
+/// holds ids and codes only (CHECK refuses common personal-data keys); the sender renders the
+/// template and resolves the address at send time, and nothing personal is persisted here.
+model Notification {
+  id              String    @id @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  /// Event code (as notification_rules.event, CHECK).
+  event           String
+  /// Channel code (as channel_configs.channel, CHECK).
+  channel         String
+  /// The user to notify. NULL only for role/guard broadcasts that resolve at send time.
+  recipientUserId String?   @map("recipient_user_id") @db.Uuid
+  ruleId          String?   @map("rule_id") @db.Uuid
+  /// Index in the rule's ladder; NULL for notifications not sent by a rule (test alert).
+  ladderStep      Int?      @map("ladder_step")
+  templateId      String?   @map("template_id") @db.Uuid
+  visitId         String?   @map("visit_id") @db.Uuid
+  approvalId      String?   @map("approval_id") @db.Uuid
+  /// Ids/codes for rendering (visitId, approvalId, visitorTypeCode, gateId, badgeNo …). NO
+  /// personal data: names, mobiles, emails and ID numbers are refused by a CHECK.
+  payload         Json      @default("{}")
+  /// PENDING | SENDING | SENT | DELIVERED | FAILED | SKIPPED | CANCELLED (CHECK).
+  /// SKIPPED: channel off / quiet hours; CANCELLED: the ladder's stopWhen happened first.
+  status          String    @default("PENDING")
+  attempts        Int       @default(0)
+  maxAttempts     Int       @default(5) @map("max_attempts")
+  /// When the sender may (re)try; ladder steps are inserted with a future time.
+  nextAttemptAt   DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  /// Provider error of the last failed attempt (no personal data, truncated by the API).
+  lastError       String?   @map("last_error")
+  sentAt          DateTime? @map("sent_at") @db.Timestamptz(3)
+  /// IN_APP inbox: when the recipient opened it.
+  readAt          DateTime? @map("read_at") @db.Timestamptz(3)
+  /// Idempotency key, e.g. `<approvalId>:<ruleId>:<step>:<channel>:<userId>`; unique per tenant
+  /// when present, so a re-run of the router never doubles a message.
+  dedupeKey       String?   @map("dedupe_key")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  recipient User?                 @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: SetNull)
+  rule      NotificationRule?     @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  template  NotificationTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  visit     Visit?                @relation(fields: [visitId], references: [id], onDelete: SetNull)
+  approval  Approval?             @relation(fields: [approvalId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, dedupeKey])
+  // In-app inbox and badge counter of one user.
+  @@index([tenantId, recipientUserId, createdAt])
+  // Visit timeline (§11.7) and ladder cancellation.
+  @@index([tenantId, visitId])
+  @@index([tenantId, approvalId, status])
+  @@map("notifications")
+}
+
+/// A browser/device registered for Web Push (§6.3). The endpoint is globally unique: the same
+/// browser re-subscribing under another login moves the row to that user.
+model PushSubscription {
+  id          String    @id @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  /// Push service URL (the subscription's identity).
+  endpoint    String    @unique
+  /// Subscription keys (base64url) from PushSubscription.toJSON().keys.
+  p256dh      String
+  auth        String
+  userAgent   String?   @map("user_agent")
+  /// Installed-PWA device id, when the client sends one (same as refresh_tokens.device_id).
+  deviceId    String?   @map("device_id")
+  /// Last time the app confirmed this subscription (login / app open).
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  /// Last successful delivery ("Push ready" on the admin screen).
+  lastOkAt    DateTime? @map("last_ok_at") @db.Timestamptz(3)
+  /// Consecutive failures; the sender deletes the row on 404/410 from the push service.
+  failedCount Int       @default(0) @map("failed_count")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@map("push_subscriptions")
+}
+
+/// Durable timers (§6.5): approval step timeouts, ladder steps, overstay checks, retention and
+/// audit jobs. A 15 s poller claims due rows with
+///   UPDATE … SET status='RUNNING', locked_at=now(), locked_by=$1 WHERE id IN (SELECT id FROM
+///   scheduled_tasks WHERE status='PENDING' AND run_at <= now() ORDER BY run_at
+///   FOR UPDATE SKIP LOCKED LIMIT n) RETURNING …
+/// so it survives restarts. A RUNNING row whose locked_at is stale (crash) is reclaimed.
+model ScheduledTask {
+  id          String    @id @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  /// UPPER_SNAKE task type, e.g. APPROVAL_TIMEOUT, NOTIFY_LADDER_STEP, OVERSTAY_CHECK,
+  /// RETENTION_PURGE, AUDIT_VERIFY, AUDIT_ARCHIVE (CHECK on the format; the list is in code).
+  type        String
+  runAt       DateTime  @map("run_at") @db.Timestamptz(3)
+  /// Ids and codes only (no personal data), always an object.
+  payload     Json      @default("{}")
+  /// PENDING | RUNNING | DONE | FAILED | CANCELLED (CHECK).
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5) @map("max_attempts")
+  /// Set while RUNNING (CHECK): when and by which worker (`<hostname>:<pid>`).
+  lockedAt    DateTime? @map("locked_at") @db.Timestamptz(3)
+  lockedBy    String?   @map("locked_by")
+  lastError   String?   @map("last_error")
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
+  /// Idempotency key (e.g. `APPROVAL_TIMEOUT:<approvalId>`); unique per tenant when present.
+  dedupeKey   String?   @map("dedupe_key")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, dedupeKey])
+  // The poller (all tenants): due PENDING rows in run_at order. Also a partial index in SQL.
+  @@index([status, runAt])
+  @@index([tenantId, type, status])
+  @@map("scheduled_tasks")
+}
+
+// ─── Retention, audit archive, reports (ROADMAP Step 6, migration retention_archive, ADR-029) ─
+// Retention periods are registry keys (retention.imageDays, retention.visitAnonymiseDays,
+// audit.retentionDays; per tenant / visitor type), not tables (§5.4 "Data retention").
+
+/// APPEND-ONLY record of one exported audit archive file (§11.4): a contiguous seq range of one
+/// tenant's chain written to a compressed, signed file. It is the anchor that lets chain
+/// verification continue after archived rows are removed: `last_hash` is the hash at `to_seq`.
+/// Removing archived rows from audit_logs is NOT done by the app (the append-only trigger stays
+/// on); it is a reviewed, owner-run maintenance step (ADR-029).
+model AuditArchive {
+  id         String   @id @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  /// Inclusive seq range of audit_logs in the file; contiguous with the previous archive.
+  fromSeq    BigInt   @map("from_seq")
+  toSeq      BigInt   @map("to_seq")
+  fromAt     DateTime @map("from_at") @db.Timestamptz(3)
+  toAt       DateTime @map("to_at") @db.Timestamptz(3)
+  rowCount   Int      @map("row_count")
+  /// Hash of the audit record at to_seq (chain anchor for the remaining rows).
+  lastHash   String   @map("last_hash")
+  /// Path relative to the archive directory (never absolute).
+  filePath   String   @map("file_path")
+  /// SHA-256 hex of the archive file bytes.
+  fileSha256 String   @map("file_sha256")
+  fileBytes  BigInt   @map("file_bytes")
+  /// HMAC-SHA256 hex of the manifest (tenant, range, hashes) with the archive key: proves the
+  /// file came from this system.
+  signature  String
+  /// Admin (or NULL = the scheduled job) who ran the export. No FK: the row is evidence.
+  createdBy  String?  @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, fromSeq])
+  @@index([tenantId, toSeq])
+  @@map("audit_archives")
+}
+
+/// A saved report definition (columns, filters, grouping) for the Reports screen (§5.4).
+model SavedReport {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// NULL = a tenant-wide report managed by admins; otherwise the user's own.
+  ownerUserId String?  @map("owner_user_id") @db.Uuid
+  name        String
+  /// `{ report: "VISITS"|…, columns: [...], filters: {...}, groupBy?: ... }`. Always an object.
+  definition  Json
+  /// Visible to every user with report access (owner's report shared with others).
+  isShared    Boolean  @default(false) @map("is_shared")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  owner  User?  @relation("SavedReportOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, ownerUserId])
+  @@map("saved_reports")
 }

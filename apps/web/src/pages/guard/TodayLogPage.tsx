@@ -9,10 +9,9 @@
  * Governing permission: visit.view (route).
  */
 import { useEffect, useState } from 'react';
-import { Alert, Flex, Input, Typography } from 'antd';
+import { Flex, Input, Typography } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { VISIT_STATUSES, type VisitSummary } from '@entrygate/shared';
-import { errorLabelKey } from '@/api/errors';
 import { useVisitList } from '@/api/visits';
 import { ChoiceFilter } from '@/components/ChoiceFilter';
 import { ResponsiveList } from '@/components/ResponsiveList';
@@ -72,18 +71,13 @@ export default function TodayLogPage() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </Flex>
-      {query.isError && (
-        <Alert
-          type="error"
-          showIcon
-          title={t(errorLabelKey(query.error))}
-          style={{ marginBottom: 12 }}
-        />
-      )}
       <ResponsiveList<VisitSummary>
         rows={query.isLoading ? undefined : (query.data ?? [])}
         loading={query.isLoading}
+        error={query.isError ? query.error : undefined}
+        onRetry={() => void query.refetch()}
         emptyText={t('log.empty')}
+        emptyHint={t('log.empty.hint')}
         pageSize={25}
         scrollX={760}
         onRowClick={(v) => setOpenId(v.id)}

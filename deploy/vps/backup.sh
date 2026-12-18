@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Daily backup for Entry Gate: pg_dump (gzip) of the `vedravisit` database + a tar of visitor photos, kept 14 days.
+# Daily backup for Entry Gate: pg_dump (gzip) of the `vedravisit` database + a tar of visitor photos
+# + a tar of the signed audit archive files, kept 14 days.
 # Installed as /usr/local/bin/entrygate-backup by setup-server.sh; run by cron (04:00) as ROOT, and by
 # deploy.sh before every migration (the restore point if a release must be undone).
 # Runs as root via the local `postgres` superuser (peer auth, no password): the backup never needs the
@@ -12,6 +13,7 @@ umask 077   # visitor names, mobiles and photos are personal data: owner-only
 
 BACKUP_DIR=/var/backups/entrygate
 UPLOADS=/var/lib/entrygate/uploads
+AUDIT_ARCHIVE=/var/lib/entrygate/audit-archive
 KEEP_DAYS=14
 STAMP=$(date +%Y%m%d-%H%M%S)
 
@@ -24,5 +26,11 @@ mv "$BACKUP_DIR/db-$STAMP.sql.gz.part" "$BACKUP_DIR/db-$STAMP.sql.gz"
 tar -czf "$BACKUP_DIR/uploads-$STAMP.tar.gz.part" -C "$UPLOADS" . || [ $? -eq 1 ]
 mv "$BACKUP_DIR/uploads-$STAMP.tar.gz.part" "$BACKUP_DIR/uploads-$STAMP.tar.gz"
 
-find "$BACKUP_DIR" \( -name 'db-*.sql.gz' -o -name 'uploads-*.tar.gz' \) -mtime +"$KEEP_DAYS" -delete
+# Audit archive files: the DB keeps their manifests (audit_archives), the files are only here.
+if [ -d "$AUDIT_ARCHIVE" ]; then
+  tar -czf "$BACKUP_DIR/audit-archive-$STAMP.tar.gz.part" -C "$AUDIT_ARCHIVE" . || [ $? -eq 1 ]
+  mv "$BACKUP_DIR/audit-archive-$STAMP.tar.gz.part" "$BACKUP_DIR/audit-archive-$STAMP.tar.gz"
+fi
+
+find "$BACKUP_DIR" \( -name 'db-*.sql.gz' -o -name 'uploads-*.tar.gz' -o -name 'audit-archive-*.tar.gz' \) -mtime +"$KEEP_DAYS" -delete
 echo "entrygate backup $STAMP ok"

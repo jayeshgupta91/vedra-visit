@@ -6,18 +6,22 @@
  *   - record() writes inside the caller's transaction: a failure after record() rolls back both
  *     the change and the audit row; a failing record() aborts the change;
  *   - concurrent appends to one tenant produce a gap-free, correctly linked chain;
- *   - batched access records are chained too;
+ *   - batched access records are chained too, with the real access time in meta.accessedAt;
+ *   - lone surrogates / NUL are stored as U+FFFD and the chain still verifies (review #7);
+ *   - `POST /audit/integrity/verify` is rate-limited per tenant (review n3);
  *   - verifyChain() writes an OK checkpoint for an intact chain, and detects tampering:
  *       (a) in memory: rows read from the DB, one field changed in a copy;
  *       (b) in the DB: a forged row INSERTed by the app role with a wrong hash (the only kind of
  *           tampering the app role can do, since UPDATE/DELETE are revoked and trigger-blocked);
  *   - the app role cannot UPDATE or DELETE audit rows.
  */
+import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RequestContext, createContextStore } from '../src/common/context/request-context.js';
 import { ChainVerifier } from '../src/modules/audit/audit-chain.js';
 import {
+  FIXTURE_PASSWORD,
   type TenantFixture,
   type TestApp,
   auditRows,
@@ -160,8 +164,90 @@ describe('AuditService.record (same transaction)', () => {
       ip: '10.1.2.3',
       actorType: 'PUBLIC',
     });
-    // The redaction safety net masked the secret-looking meta key.
-    expect(rows.at(-1)?.meta).toEqual({ token: '[redacted]' });
+    // The redaction safety net masked the secret-looking meta key; the real access time is kept
+    // in meta.accessedAt (review n4), since `at` is the (later) flush time.
+    const meta = rows.at(-1)?.meta as { token: string; accessedAt: string };
+    expect(meta).toEqual({ token: '[redacted]', accessedAt: expect.any(String) });
+    expect(new Date(meta.accessedAt).toISOString()).toBe(meta.accessedAt);
+    expect(new Date(meta.accessedAt).getTime()).toBeLessThanOrEqual(rows.at(-1)?.at.getTime() ?? 0);
+  });
+
+  // Review #7: a lone surrogate used to be stored as U+FFFD but hashed as itself (a false BROKEN
+  // chain, permanently), and NUL made the jsonb insert fail.
+  it('stores lone surrogates and NUL as U+FFFD and the chain still verifies', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      await RequestContext.run(
+        createContextStore({
+          tenantId: f.tenantId,
+          userAgent: 'UA\u0000\ud800',
+          deviceId: 'd\udc00',
+        }),
+        () =>
+          t.audit.recordOutcome({
+            action: 'SECURITY.RATE_LIMITED',
+            outcome: 'DENIED',
+            entityLabel: 'Label\ud83d',
+            reason: 'why\u0000',
+            meta: { q: 'x\ud800\u0000y', ['k\u0000']: ['\udfff'] },
+          }),
+      );
+      const [row] = await auditRows(t.prisma, f.tenantId);
+      expect(row).toMatchObject({
+        userAgent: 'UA\uFFFD\uFFFD',
+        deviceId: 'd\uFFFD',
+        entityLabel: 'Label\uFFFD',
+        reason: 'why\uFFFD',
+        meta: { q: 'x\uFFFD\uFFFDy', 'k\uFFFD': ['\uFFFD'] },
+      });
+      const result = await asSystem(() => t.audit.verifyChain(f.tenantId), f.tenantId);
+      expect(result).toMatchObject({ status: 'OK', uptoSeq: '1' });
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+});
+
+describe('POST /audit/integrity/verify rate limit (review n3)', () => {
+  it('allows 3 verifications per tenant per minute, then 429 RATE_LIMITED, audited once', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      const login = await request(t.http)
+        .post('/api/v1/auth/login')
+        .send({ email: f.admin.email, password: FIXTURE_PASSWORD })
+        .expect(200);
+      const token = (login.body as { accessToken: string }).accessToken;
+      const verify = () =>
+        request(t.http)
+          .post('/api/v1/audit/integrity/verify')
+          .set('Authorization', `Bearer ${token}`);
+      for (let i = 0; i < 3; i++) await verify().expect(200);
+      const refused = await verify();
+      expect(refused.status).toBe(429);
+      expect(refused.body.code).toBe('RATE_LIMITED');
+      expect(refused.body.details.retryAfterSeconds).toBeGreaterThan(0);
+      expect(refused.headers['retry-after']).toBe(String(refused.body.details.retryAfterSeconds));
+      expect((await verify()).status).toBe(429);
+
+      const rows = await auditRows(t.prisma, f.tenantId);
+      expect(rows.filter((r) => r.action === 'SYSTEM.AUDIT_CHAIN_VERIFIED')).toHaveLength(3);
+      const limited = rows.filter((r) => r.action === 'SECURITY.RATE_LIMITED');
+      expect(limited).toHaveLength(1);
+      expect(limited[0]).toMatchObject({ outcome: 'DENIED', actorUserId: f.admin.id });
+      expect(limited[0]?.meta).toMatchObject({ handler: 'AuditController.verify', limit: 3 });
+
+      // Another tenant has its own budget.
+      const other = await request(t.http)
+        .post('/api/v1/auth/login')
+        .send({ email: tenant.admin.email, password: FIXTURE_PASSWORD })
+        .expect(200);
+      await request(t.http)
+        .post('/api/v1/audit/integrity/verify')
+        .set('Authorization', `Bearer ${(other.body as { accessToken: string }).accessToken}`)
+        .expect(200);
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
   });
 });
 

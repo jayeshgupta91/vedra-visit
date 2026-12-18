@@ -1,0 +1,44 @@
+/**
+ * @file i18n/hiRegistry.ts
+ * @module web/i18n
+ *
+ * Hindi names of the configuration registry keys shown on the generated settings page of Config
+ * Studio (`config.<key>.label`, the `labelKey` of each registry entry). The English names and the
+ * longer help texts live in the registry itself (packages/shared); a tenant can rename any of them
+ * through the label overrides. Loaded together with the other Hindi dictionaries by
+ * `loadLanguage('hi')`, so it never reaches the guard route's first download.
+ */
+export const hiRegistry: Readonly<Record<string, string>> = {
+  'config.visit.requiresApproval.label': 'होस्ट की मंज़ूरी ज़रूरी',
+  'config.visit.photoRequired.label': 'विज़िटर की फ़ोटो ज़रूरी',
+  'config.visit.maxDurationMinutes.label': 'विज़िट की अधिकतम अवधि',
+  'config.visit.overstayGraceMinutes.label': 'ज़्यादा रुकने की छूट',
+  'config.visit.checkoutUndoSeconds.label': 'चेक-आउट वापस करने का समय',
+  'config.visit.offlineCheckoutMaxHours.label': 'ऑफ़लाइन चेक-आउट कितने घंटे तक मान्य',
+  'config.visitor.identifier.label': 'विज़िटर पहचान',
+  'config.approval.callHostAfterSeconds.label': '"होस्ट को कॉल करें" कब दिखे',
+  'config.approval.policyId.label': 'मंज़ूरी नीति',
+  'config.approval.fallbackApprover.label': 'वैकल्पिक मंज़ूरीकर्ता',
+  'config.approval.defaultTimeoutMinutes.label': 'होस्ट के जवाब का समय (नीति के बिना)',
+  'config.badge.numberFormat.label': 'बैज नंबर का फ़ॉर्मैट',
+  'config.live.sseEnabled.label': 'स्क्रीन का तुरंत अपडेट',
+  'config.live.pollSeconds.label': 'रिफ़्रेश अंतराल',
+  'config.auth.lockout.maxAttempts.label': 'लॉक होने से पहले गलत साइन-इन',
+  'config.auth.lockout.minutes.label': 'लॉक की अवधि',
+  'config.auth.sessionDays.label': 'साइन-इन कितने दिन रहे',
+  'config.auth.password.minLength.label': 'पासवर्ड की न्यूनतम लंबाई',
+  'config.retention.imageDays.label': 'विज़िटर फ़ोटो कितने दिन रखें',
+  'config.retention.visitAnonymiseDays.label': 'विज़िट कितने दिन बाद गुमनाम करें',
+  'config.audit.retentionDays.label': 'ऑडिट रिकॉर्ड कितने दिन रखें',
+  'config.notify.retentionDays.label': 'ऐप नोटिफ़िकेशन कितने दिन रखें',
+  'config.branding.appName.label': 'ऐप का नाम',
+  'config.branding.logoUrl.label': 'लोगो',
+  'config.branding.primaryColor.label': 'ब्रांड का रंग',
+  'config.branding.shortName.label': 'ऐप का छोटा नाम',
+  'config.branding.backgroundColor.label': 'ऐप शुरू होने की स्क्रीन का रंग',
+  'config.i18n.defaultLocale.label': 'डिफ़ॉल्ट भाषा',
+  'config.i18n.enabledLocales.label': 'उपलब्ध भाषाएँ',
+  'config.pwa.guardAutoUpdateIdleMinutes.label': 'निष्क्रिय गार्ड टैबलेट का ऑटो-अपडेट',
+  'config.maintenance.nightlyHour.label': 'रात के रखरखाव का समय',
+  'config.integrations.webhookSigningSecret.label': 'वेबहुक साइनिंग सीक्रेट',
+};

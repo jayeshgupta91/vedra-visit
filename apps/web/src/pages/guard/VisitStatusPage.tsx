@@ -2,13 +2,20 @@
  * @file pages/guard/VisitStatusPage.tsx
  * @module web/pages/guard
  *
- * `/guard/visit/:visitId`: where a check-in lands. It polls the visit every 3 s and shows:
- *   - PENDING_APPROVAL: the waiting screen with a live countdown, a "Call host" `tel:` link after
- *     60 s and (with `visit.override`) an Override button that asks for a reason;
+ * `/guard/visit/:visitId`: where a check-in lands. It keeps the visit current (live stream, else
+ * every `live.pollSeconds`) and shows:
+ *   - PENDING_APPROVAL: the waiting screen with a live countdown to the open approval step's due
+ *     time (the chain's `dueAt`, else `approval.defaultTimeoutMinutes`, else a count-up), the
+ *     approval chain (who, due time, decisions), a "Call host" `tel:` link after
+ *     `approval.callHostAfterSeconds` (config snapshot, default 60) or at once when the server
+ *     raises `approval.callHost`, and an Override button that asks for a reason: always with
+ *     `visit.override`, and with `visit.checkin` once the chain's final timeout was GUARD_OVERRIDE
+ *     (`ApprovalChain.guardMayAdmit`, ADR-034);
  *   - approved: a green confirmation, then the printable badge with its Print button;
- *   - REJECTED / BLOCKED: a red screen with the host's remarks.
+ *   - REJECTED / BLOCKED: a red screen with the host's remarks and who answered.
  * Reload-proof: everything comes from the server state of the visit.
- * Governing permission: visit.checkin (route); the Override button needs visit.override.
+ * Governing permission: visit.checkin (route); the Override button needs visit.override, or
+ * visit.checkin after a GUARD_OVERRIDE final timeout.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Flex, Input, Modal, Skeleton, Typography } from 'antd';
@@ -22,19 +29,24 @@ import {
 } from '@ant-design/icons';
 import { Link, useParams } from 'react-router';
 import type { VisitDetail } from '@entrygate/shared';
-import { Can } from '@/auth/Can';
-import { useAuth } from '@/auth/authContext';
+import { useAuth, useCan } from '@/auth/authContext';
+import { useApprovalChain } from '@/api/approvals';
 import { errorLabelKey } from '@/api/errors';
+import { ErrorState } from '@/components/ErrorState';
+import { useConfig } from '@/config/appConfig';
 import { useEmployees, useOverride, useVisit } from '@/api/visits';
+import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
+import {
+  currentStep,
+  groupChainSteps,
+  secondsUntil,
+  waitingDeadline,
+} from '@/features/approvals/approvalChainModel';
 import { BadgeCard } from '@/features/visit/BadgeCard';
 import { useLabels } from '@/i18n/labels';
+import { useCallHostRequested } from '@/live/gatePrompts';
 import { formatClock } from '@/lib/format';
 import { playTone } from '@/lib/sound';
-
-/** How long the host has to answer before the screen says "no response" (TODO(step-5): config). */
-const HOST_TIMEOUT_SECONDS = 300;
-/** Seconds before the "Call host" link appears. */
-const CALL_AFTER_SECONDS = 60;
 
 function useElapsedSeconds(sinceIso: string | null): number {
   const [now, setNow] = useState(() => Date.now());
@@ -93,9 +105,37 @@ function OverrideModal({
 
 function PendingScreen({ visit }: { visit: VisitDetail }) {
   const t = useLabels();
+  // `approval.callHostAfterSeconds` (config snapshot): when the "Call host" link appears.
+  const { callHostAfterSeconds, approvalDefaultTimeoutMinutes } = useConfig();
   const [overrideOpen, setOverrideOpen] = useState(false);
   const elapsed = useElapsedSeconds(visit.approvalRequestedAt ?? visit.createdAt);
-  const remaining = HOST_TIMEOUT_SECONDS - elapsed;
+  // The server may ask the gate to call the host before the timer above runs out (ladder action).
+  const callRequested = useCallHostRequested(visit.id);
+  const showCall = elapsed >= callHostAfterSeconds || callRequested;
+
+  // The countdown follows the approval chain (the open step's due time), not a constant.
+  const chain = useApprovalChain(visit.id);
+  const steps = chain.data ? groupChainSteps(chain.data) : [];
+  const deadline = waitingDeadline(
+    currentStep(steps)?.dueAt ?? null,
+    visit,
+    approvalDefaultTimeoutMinutes,
+  );
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!deadline) return undefined;
+    const id = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [deadline]);
+  const remaining = secondsUntil(deadline, tick);
+  const timedOut = remaining !== null && remaining <= 0;
+
+  // Admit without the host: a supervisor (visit.override) any time; a plain guard (visit.checkin)
+  // only after the chain ended with GUARD_OVERRIDE. The server enforces the same rule (403).
+  const canOverride = useCan('visit.override');
+  const guardMayAdmit = chain.data?.guardMayAdmit === true;
+  const mayAdmit = canOverride || guardMayAdmit;
+
   // The detail carries the host's full dialable phone for guards (`hostPhone`). An older API
   // without it falls back to the host picker, whose phone may be masked (then it is only shown).
   const hosts = useEmployees(visit.host.name, !visit.hostPhone);
@@ -111,6 +151,15 @@ function PendingScreen({ visit }: { visit: VisitDetail }) {
       <Typography.Text type="secondary" style={{ fontSize: 18 }}>
         {t('pending.visitor', { name: visit.visitor.fullName })}
       </Typography.Text>
+      {guardMayAdmit && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ textAlign: 'start', maxWidth: 560 }}
+          title={t('pending.guardMayAdmit')}
+          description={t('pending.guardMayAdmit.hint')}
+        />
+      )}
       <div
         role="timer"
         aria-live="off"
@@ -118,16 +167,20 @@ function PendingScreen({ visit }: { visit: VisitDetail }) {
           fontSize: 'clamp(48px, 18vw, 88px)',
           fontWeight: 800,
           fontVariantNumeric: 'tabular-nums',
-          color: remaining > 0 ? undefined : '#cf1322',
+          color: timedOut ? '#cf1322' : undefined,
         }}
       >
-        {remaining > 0 ? formatClock(remaining) : t('pending.noResponse')}
+        {timedOut ? t('pending.noResponse') : formatClock(remaining ?? elapsed)}
       </div>
       <Typography.Text type="secondary">
-        {remaining > 0 ? t('pending.waitHint') : t('pending.noResponse.hint')}
+        {timedOut
+          ? t('pending.noResponse.hint')
+          : remaining === null
+            ? t('pending.waitingFor.elapsed')
+            : t('pending.waitHint')}
       </Typography.Text>
       <Flex gap={12} wrap justify="center">
-        {elapsed >= CALL_AFTER_SECONDS &&
+        {showCall &&
           (dialable ? (
             <Button
               size="large"
@@ -142,14 +195,7 @@ function PendingScreen({ visit }: { visit: VisitDetail }) {
               <PhoneOutlined /> {t('pending.callHost', { name: visit.host.name })} {phone ?? ''}
             </Typography.Text>
           ))}
-        <Can
-          permission="visit.override"
-          fallback={
-            elapsed >= CALL_AFTER_SECONDS ? (
-              <Typography.Text type="secondary">{t('pending.override.ask')}</Typography.Text>
-            ) : null
-          }
-        >
+        {mayAdmit ? (
           <Button
             danger
             size="large"
@@ -159,8 +205,15 @@ function PendingScreen({ visit }: { visit: VisitDetail }) {
           >
             {t('pending.override')}
           </Button>
-        </Can>
+        ) : (
+          showCall && (
+            <Typography.Text type="secondary">{t('pending.override.ask')}</Typography.Text>
+          )
+        )}
       </Flex>
+      <div style={{ width: '100%', maxWidth: 560, textAlign: 'start' }}>
+        <ApprovalChainView visitId={visit.id} />
+      </div>
       <OverrideModal
         visitId={visit.id}
         open={overrideOpen}
@@ -174,31 +227,39 @@ function RejectedScreen({ visit }: { visit: VisitDetail }) {
   const t = useLabels();
   const remarks = visit.approvals.find((a) => a.decision === 'REJECTED')?.remarks;
   return (
-    <Flex
-      vertical
-      align="center"
-      gap={16}
-      style={{
-        background: '#fff1f0',
-        border: '3px solid #cf1322',
-        borderRadius: 20,
-        padding: 'clamp(16px, 5vw, 32px)',
-        textAlign: 'center',
-        color: '#111',
-      }}
-    >
-      <CloseCircleFilled style={{ fontSize: 96, color: '#cf1322' }} />
-      <Typography.Title level={2} style={{ margin: 0, color: '#a8071a' }}>
-        {t('rejected.title')}
-      </Typography.Title>
-      <Typography.Text style={{ fontSize: 18, color: '#111' }}>
-        {remarks ? t('rejected.remarks', { remarks }) : t('rejected.noRemarks')}
-      </Typography.Text>
-      <Link to="/guard">
-        <Button type="primary" size="large" style={{ minHeight: 64 }}>
-          {t('badge.done')}
-        </Button>
-      </Link>
+    <Flex vertical align="center" gap={16}>
+      <Flex
+        vertical
+        align="center"
+        gap={16}
+        style={{
+          background: '#fff1f0',
+          border: '3px solid #cf1322',
+          borderRadius: 20,
+          padding: 'clamp(16px, 5vw, 32px)',
+          textAlign: 'center',
+          color: '#111',
+          width: '100%',
+        }}
+      >
+        <CloseCircleFilled style={{ fontSize: 96, color: '#cf1322' }} />
+        <Typography.Title level={2} style={{ margin: 0, color: '#a8071a' }}>
+          {t('rejected.title')}
+        </Typography.Title>
+        <Typography.Text style={{ fontSize: 18, color: '#111' }}>
+          {remarks ? t('rejected.remarks', { remarks }) : t('rejected.noRemarks')}
+        </Typography.Text>
+        <Link to="/guard">
+          <Button type="primary" size="large" style={{ minHeight: 64 }}>
+            {t('badge.done')}
+          </Button>
+        </Link>
+      </Flex>
+      {visit.status === 'REJECTED' && (
+        <div style={{ width: '100%', maxWidth: 560 }}>
+          <ApprovalChainView visitId={visit.id} compact />
+        </div>
+      )}
     </Flex>
   );
 }
@@ -208,7 +269,7 @@ export default function VisitStatusPage() {
   const { visitId } = useParams();
   const t = useLabels();
   const { user } = useAuth();
-  const visitQuery = useVisit(visitId, 3000);
+  const visitQuery = useVisit(visitId, true);
   const visit = visitQuery.data;
   const status = visit?.status;
   const sawPending = useRef(false);
@@ -230,11 +291,10 @@ export default function VisitStatusPage() {
   if (visitQuery.isLoading) return <Skeleton active paragraph={{ rows: 6 }} />;
   if (visitQuery.isError || !visit) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        title={t(errorLabelKey(visitQuery.error))}
-        action={<Button onClick={() => void visitQuery.refetch()}>{t('common.retry')}</Button>}
+      <ErrorState
+        error={visitQuery.error}
+        retrying={visitQuery.isFetching}
+        onRetry={() => void visitQuery.refetch()}
       />
     );
   }

@@ -3,14 +3,18 @@
  * @module web/features/ring
  *
  * A row card for one visit in the host's lists: photo, name, type chip, purpose and time. With
- * `actions` it also shows Approve / Reject buttons (the approvals list); without, a status chip
- * (the decided list). Governing permission: approval.decide (host area).
+ * `actions` it also shows Approve / Reject buttons (the approvals list) and a "Who has to approve"
+ * toggle that opens the approval chain (steps, due times, decisions); without, a status chip
+ * (the decided list). `highlight` marks the card a notification pointed at (`?visit=<id>`) and
+ * `startRejecting` opens it on the reject form (a notification's Reject action).
+ * Governing permission: approval.decide (host area).
  */
-import { useState } from 'react';
-import { Button, Card, Flex, Input, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Card, Flex, Input, Tag, Typography } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { useDecide } from '@/api/visits';
+import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
@@ -21,16 +25,34 @@ export interface PendingCardProps {
   visit: VisitSummary;
   /** Show Approve / Reject buttons. */
   actions?: boolean;
+  /** Draw attention to this card and scroll it into view (opened from a notification). */
+  highlight?: boolean;
+  /** Open on the reject form (the notification's Reject action asked for it). */
+  startRejecting?: boolean;
 }
 
 /** One visit card for the host. */
-export function PendingCard({ visit, actions }: PendingCardProps) {
+export function PendingCard({ visit, actions, highlight, startRejecting }: PendingCardProps) {
   const t = useLabels();
   const decide = useDecide();
-  const [rejecting, setRejecting] = useState(false);
+  const [rejecting, setRejecting] = useState(startRejecting === true);
   const [remarks, setRemarks] = useState('');
+  const [showSteps, setShowSteps] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (highlight) ref.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, [highlight]);
   return (
-    <Card styles={{ body: { padding: 14 } }} style={{ marginBottom: 12 }}>
+    <Card
+      ref={ref}
+      styles={{ body: { padding: 14 } }}
+      style={{
+        marginBottom: 12,
+        ...(highlight
+          ? { border: '3px solid #1677ff', boxShadow: '0 0 0 3px rgba(22,119,255,0.2)' }
+          : {}),
+      }}
+    >
       <Flex gap={14} align="center">
         <VisitorAvatar fileId={visit.visitor.photoFileId} name={visit.visitor.fullName} size={64} />
         <Flex vertical flex={1} gap={2}>
@@ -39,13 +61,32 @@ export function PendingCard({ visit, actions }: PendingCardProps) {
           </Typography.Text>
           <Flex gap={6} wrap align="center">
             <TypeTag type={visit.visitorType} />
-            {!actions && <StatusTag status={visit.status} />}
+            {!actions &&
+              (visit.status === 'PENDING_APPROVAL' ? (
+                <Tag color="processing">{t('approval.sentToNext.short')}</Tag>
+              ) : (
+                <StatusTag status={visit.status} />
+              ))}
           </Flex>
           <Typography.Text type="secondary">
             {visit.purpose} · {formatTime(visit.createdAt)}
           </Typography.Text>
         </Flex>
       </Flex>
+      {actions && (
+        <div style={{ marginTop: 10 }}>
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 0, minHeight: 32 }}
+            aria-expanded={showSteps}
+            onClick={() => setShowSteps((v) => !v)}
+          >
+            {showSteps ? t('chain.hide') : t('chain.show')}
+          </Button>
+          {showSteps && <ApprovalChainView visitId={visit.id} compact />}
+        </div>
+      )}
       {actions &&
         (rejecting ? (
           <Flex vertical gap={8} style={{ marginTop: 12 }}>

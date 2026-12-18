@@ -35,9 +35,31 @@ describe('visit state machine', () => {
   });
 
   it('final states allow nothing', () => {
-    for (const from of [VisitStatus.CHECKED_OUT, VisitStatus.REJECTED, VisitStatus.BLOCKED]) {
+    for (const from of [
+      VisitStatus.CHECKED_OUT,
+      VisitStatus.REJECTED,
+      VisitStatus.BLOCKED,
+      VisitStatus.CANCELLED,
+      VisitStatus.NO_SHOW,
+    ]) {
       for (const to of VISIT_STATUSES) expect(canTransition(from, to)).toBe(false);
     }
+  });
+
+  it('invited → arrival (pending / checked in / blocked), cancelled or no-show only', () => {
+    const allowed = new Set<string>([
+      VisitStatus.PENDING_APPROVAL,
+      VisitStatus.CHECKED_IN,
+      VisitStatus.BLOCKED,
+      VisitStatus.CANCELLED,
+      VisitStatus.NO_SHOW,
+    ]);
+    for (const to of VISIT_STATUSES) {
+      expect(canTransition(VisitStatus.INVITED, to)).toBe(allowed.has(to));
+    }
+    // A walk-in can never start cancelled / no-show: those exist only for invited people.
+    expect(canTransition(null, VisitStatus.CANCELLED)).toBe(false);
+    expect(canTransition(null, VisitStatus.NO_SHOW)).toBe(false);
   });
 
   it('assertTransition throws InvalidTransitionError', () => {

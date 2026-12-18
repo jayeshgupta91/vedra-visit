@@ -52,8 +52,9 @@ function refreshRoles(qc: QueryClient): void {
 /* ----------------------------------------------------------------------- sites & gates -- */
 
 /** Every site with its gates, inactive ones included (`GET /admin/sites/tree`). */
-export function useSiteTree() {
+export function useSiteTree(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [...SITES_KEY, 'tree'],
     queryFn: ({ signal }) => apiRequest<SiteTreeResponse>('/admin/sites/tree', { signal }),
     select: (data) => data.items,
@@ -123,8 +124,9 @@ export function useSetGateActive() {
 /* ------------------------------------------------------------------ roles & permissions -- */
 
 /** Every role including system ones, with permissions and user counts (`GET /admin/roles/all`). */
-export function useRoleList() {
+export function useRoleList(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [...ROLES_KEY, 'all'],
     queryFn: async ({ signal }) =>
       unwrapList(await apiRequest<RoleAdminListResponse>('/admin/roles/all', { signal })),
@@ -181,7 +183,13 @@ export function useImportEmployees() {
   return useMutation({
     gcTime: 0,
     mutationFn: (body: EmployeeImportRequest) =>
-      apiRequest<EmployeeImportResult>('/admin/employees/import', { method: 'POST', body }),
+      // A large import can take close to a minute on a slow server (ADR-027), so it gets a longer
+      // time limit than ordinary calls; the proxy allows 180 s for this route.
+      apiRequest<EmployeeImportResult>('/admin/employees/import', {
+        method: 'POST',
+        body,
+        timeoutMs: 150_000,
+      }),
     onSuccess: (result) => {
       if (!result.applied) return;
       void qc.invalidateQueries({ queryKey: ['admin', 'employees'] });

@@ -143,7 +143,16 @@ describe('check-in step logic', () => {
       canProceed(at('host', { host: { id: id(11), name: 'X' }, purpose: 'Meeting' }), vendor),
     ).toBe(true);
     expect(canProceed(at('review'), vendor)).toBe(false);
-    expect(canProceed(at('review', { consent: true }), vendor)).toBe(true);
+    const answered = { company: 'ABC' };
+    expect(canProceed(at('review', { consent: true, customData: answered }), vendor)).toBe(true);
+    // The review re-checks the details: a required answer that is missing blocks check-in.
+    expect(canProceed(at('review', { consent: true }), vendor)).toBe(false);
+    // With the consent on its own screen the review does not need the checkbox.
+    expect(
+      canProceed(at('review', { customData: answered }), vendor, undefined, {
+        consentOnReview: false,
+      }),
+    ).toBe(true);
   });
 
   it('moves through the steps in order', () => {

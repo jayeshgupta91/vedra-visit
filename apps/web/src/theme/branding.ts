@@ -2,13 +2,16 @@
  * @file theme/branding.ts
  * @module web/theme
  *
- * The tenant's branding: app name, brand colour, logo. Today a static default; SYSTEM_DESIGN
- * §9.1 "Branded" requires each client to see its own colours and name, so everything that
- * shows branding reads this object (via `useBranding()`), never a hard-coded colour.
- * TODO(step-2): replace the default with `branding.*` from the config snapshot
- * (and TODO(step-7) the per-tenant manifest + icons).
+ * The tenant's branding: app name, brand colour, logo. SYSTEM_DESIGN §9.1 "Branded" requires each
+ * client to see its own colours and name, so everything that shows branding reads this object (via
+ * `useBranding()`), never a hard-coded colour. The values come from the config snapshot
+ * (`branding.appName`, `branding.logoUrl`, `branding.primaryColor`, resolved for the user's site);
+ * until a snapshot exists, and on the login page, the Vedra Visit defaults apply.
+ * TODO(step-7): the per-tenant manifest + icons.
  */
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useMemo } from 'react';
+import { deriveAppConfig } from '@/config/appConfig';
+import { useSnapshot } from '@/config/snapshotStore';
 
 /** Per-tenant branding values. */
 export interface Branding {
@@ -31,12 +34,25 @@ export const DEFAULT_BRANDING: Branding = {
   logoUrl: '/brand/vedra-mark.svg',
 };
 
-const BrandingContext = createContext<Branding>(DEFAULT_BRANDING);
+/** Lets tests pin the branding instead of the snapshot. */
+const BrandingContext = createContext<Branding | null>(null);
 
-/** Provides branding to the theme and the layouts. */
+/** Provides fixed branding to a subtree (tests). The app itself reads the snapshot store. */
 export const BrandingProvider = BrandingContext.Provider;
 
-/** Reads the tenant branding. */
+/** Reads the tenant branding (snapshot values over the defaults). */
 export function useBranding(): Branding {
-  return useContext(BrandingContext);
+  const pinned = useContext(BrandingContext);
+  const snapshot = useSnapshot();
+  return useMemo(() => {
+    if (pinned) return pinned;
+    const config = deriveAppConfig(snapshot);
+    return {
+      ...DEFAULT_BRANDING,
+      appName: config.brandAppName ?? DEFAULT_BRANDING.appName,
+      primaryColor: config.brandPrimaryColor ?? DEFAULT_BRANDING.primaryColor,
+      // `null` in the snapshot means "no custom logo": keep the product logo.
+      logoUrl: config.brandLogoUrl ?? DEFAULT_BRANDING.logoUrl,
+    };
+  }, [pinned, snapshot]);
 }

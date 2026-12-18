@@ -25,7 +25,15 @@ const AREAS = {
   login: ['LoginPage', 'AccountButton'],
   guard: ['GuardLayout', 'GuardHomePage', 'navConfig', 'AccountButton'],
   host: ['HostLayout', 'MyVisitorsPage', 'navConfig'],
-  admin: ['AdminLayout', 'AdminHomePage', 'DashboardPage', 'navConfig', 'AccountButton', 'menu', 'layout'],
+  admin: [
+    'AdminLayout',
+    'AdminHomePage',
+    'DashboardPage',
+    'navConfig',
+    'AccountButton',
+    'menu',
+    'layout',
+  ],
   auditor: ['AuditorLayout', 'AuditLogPage', 'navConfig', 'AccountButton', 'menu', 'layout'],
 };
 
@@ -66,7 +74,9 @@ for (const [area, prefixes] of Object.entries(AREAS)) {
   const over = kb > BUDGET_KB;
   failed ||= over && ENFORCED.has(area);
   if (process.env.VERBOSE) {
-    for (const f of [...files].sort((a, b) => inspect(b).gz - inspect(a).gz).slice(0, 14)) {
+    for (const f of [...files]
+      .sort((a, b) => inspect(b).gz - inspect(a).gz)
+      .slice(0, Number(process.env.VERBOSE_N ?? 14))) {
       console.log(`    ${(inspect(f).gz / 1024).toFixed(1).padStart(6)} KB  ${f}`);
     }
   }

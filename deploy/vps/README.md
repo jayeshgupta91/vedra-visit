@@ -15,7 +15,8 @@ The pattern follows `C:\D_drive\Wedding\deploy\vps` (releases + `current` symlin
 | Migration secret | (same file) | **`/srv/entrygate/shared/migrate.env`** (600 **root**: the API user can't read the schema-owner password) |
 | Database | `cozyinvites_prod` … | **`vedravisit`** (PostgreSQL 16 on the server; checked 2026-12-17 with migrations, seed and all integration tests on 16.16): roles `entrygate_owner` (migrations) + `entrygate_app` (runtime, can't alter schema or audit history); CONNECT revoked from everyone else |
 | Uploads (visitor photos) | `/var/www/cozyprod-uploads` (public) | **`/var/lib/entrygate/uploads`** (700, **never** served by Nginx; streamed by the API after an auth check, audited) |
-| Backups | `/var/backups/cozyprod` | **`/var/backups/entrygate`** (root, 14 days, DB + photos, 04:00) |
+| Audit archive files | (none) | **`/var/lib/entrygate/audit-archive`** (700, `AUDIT_ARCHIVE_DIR` in api.env, added by setup-server.sh when missing; outside the releases so deploys never delete it; in the daily backup) |
+| Backups | `/var/backups/cozyprod` | **`/var/backups/entrygate`** (root, 14 days, DB + photos + audit archive, 04:00) |
 | Nginx site | `cozy-prod`, `cozy-staging` (default_server) | **`entrygate`** (`server_name <DOMAIN>`) |
 
 **Shared:** Nginx, the Postgres server, CPU and RAM, and cozy's `/etc/nginx/conf.d/cozy-common.conf` (real visitor IP + `$cozy_proto`).
@@ -91,5 +92,5 @@ runuser -l entrygate -c 'pm2 start entrygate-api'
 - **Not yet deployed or tested on the server.** First run: watch the setup output (Node ≥ 22 check, Postgres version, `cozy-common.conf` present).
 - **Off-server backup copy:** not configured (same gap as cozyinvites). Losing the box loses data and backups together.
 - **Disk:** 20 GB shared with cozyinvites. Photos are ~50 KB each; watch `df -h /`.
-- **Firewall:** the API listens on all interfaces at port 4100 (review nit n7). It must not be reachable from outside; only 80/3000 through the provider. Verify with the provider, or set `API_HOST` once n7 is implemented.
+- **Firewall:** the API listens on `127.0.0.1:4100` only (`API_HOST`, default loopback since review nit n7 / ADR-030), so it is reachable through nginx only. Keep it that way: don't set `API_HOST=0.0.0.0` in api.env.
 - **Web Push:** VAPID keys are empty (the demo track uses an in-app ring). Generate them with `npx web-push generate-vapid-keys` and fill in api.env for Step 5.

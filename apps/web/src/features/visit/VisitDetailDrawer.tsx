@@ -7,7 +7,10 @@
  * `audit.view` get a second tab with the visit's audit timeline (DEMO_PLAN scene 9).
  * Props: `visitId` (null = closed), `onClose`. Governing permission: visit.view for the data,
  * audit.view for the timeline tab, visit.edit for the "Edit visit" button (shown only while the
- * visit is PENDING_APPROVAL or CHECKED_IN; opens EditVisitDrawer to correct it or extend the stay).
+ * visit is PENDING_APPROVAL or CHECKED_IN; opens EditVisitDrawer to correct it or extend the stay),
+ * visit.checkout for "Undo check-out" (a CHECKED_OUT visit whose `checkoutUndoUntil` has not
+ * passed; asks for a reason). The approval chain (who, due times, decisions) is shown while the
+ * visit has approval steps.
  */
 import { useState } from 'react';
 import {
@@ -30,6 +33,8 @@ import { useVisit } from '@/api/visits';
 import { AuditTimeline } from '@/features/audit/AuditViews';
 import { EditVisitDrawer } from '@/features/security/EditVisitDrawer';
 import { isVisitEditable } from '@/features/security/editVisitModel';
+import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
+import { UndoCheckoutButton } from '@/features/visit/UndoCheckout';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
@@ -82,6 +87,16 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
           <Typography.Text type="secondary">{v.visitor.mobileMasked}</Typography.Text>
         </Flex>
       </Flex>
+      {v.status === 'CHECKED_OUT' && v.checkoutUndoUntil && (
+        <Can permission="visit.checkout">
+          <UndoCheckoutButton
+            visitId={v.id}
+            visitorName={v.visitor.fullName}
+            until={v.checkoutUndoUntil}
+            onUndone={() => void messageApi.success(t('undo.done', { name: v.visitor.fullName }))}
+          />
+        </Can>
+      )}
       {isVisitEditable(v.status) && (
         <Can permission="visit.edit">
           <Button size="large" icon={<EditOutlined />} onClick={() => setEditing(true)}>
@@ -120,6 +135,7 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
           <Descriptions.Item label={t('detail.override')}>{v.overrideReason}</Descriptions.Item>
         )}
       </Descriptions>
+      {v.approvals.length > 0 && <ApprovalChainView visitId={v.id} />}
       {v.approvals.length > 0 && (
         <Descriptions column={1} size="small" bordered title={t('detail.approvals')}>
           {v.approvals.map((a, i) => (

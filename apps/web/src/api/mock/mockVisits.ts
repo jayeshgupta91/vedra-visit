@@ -17,6 +17,7 @@ import {
   maskVisitorIdentifier,
   normalizeVisitorIdentifier,
   VisitorIdentifierConfigSchema,
+  type AuditIntegrity,
   type AuditLogItem,
   type FormDefinition,
   type VisitDetail,
@@ -35,12 +36,12 @@ const minutesAgo = (m: number) => iso(new Date(Date.now() - m * 60_000));
 const CONSENT =
   'I agree that Demo Company may record my name, photo and visit details for security and safety, and keep them as per its privacy policy.';
 
-const GATES = [
+export const GATES = [
   { id: uuid(401), name: 'Main Gate' },
   { id: uuid(402), name: 'Gate 2 (Goods)' },
 ];
 
-const EMPLOYEES = [
+export const EMPLOYEES = [
   {
     id: uuid(301),
     code: 'E001',
@@ -188,6 +189,10 @@ export interface MockState {
   nextBadge: number;
   /** The visitor-identifier setting (ADR-024); absent in older saved state. */
   identifierCfg?: VisitorIdentifierConfig;
+  /** The latest integrity checkpoint (`GET /audit/integrity`); absent = never verified. */
+  integrity?: AuditIntegrity;
+  /** Times (ms) of the accepted integrity verifications, for the 3-per-minute limit. */
+  verifyHits?: number[];
 }
 
 function token(): string {
@@ -293,7 +298,8 @@ export function save(s: MockState): void {
 
 const maskMobile = (m: string) => `${m.slice(0, 2)}xxxxxx${m.slice(-2)}`;
 
-function summary(s: MockState, x: MockVisit): VisitSummary {
+/** One visit shaped like a `VisitSummary` (shared with mockLive.ts). */
+export function summary(s: MockState, x: MockVisit): VisitSummary {
   const type = s.types.find((t) => t.id === x.typeId) as VisitorType;
   const host = EMPLOYEES.find((e) => e.id === x.hostId) ?? {
     id: x.hostId,
@@ -859,20 +865,41 @@ export function handleVisitsApi(req: MockRequest): Response | null {
   }
   const timeline = m(/^\/audit\/entity\/(\w+)\/([\w-]+)$/);
   if (method === 'GET' && timeline) {
+    // The real API stores PascalCase entity names (`WatchlistEntry`); the mock's older records
+    // use snake/lower case (`watchlist_entry`), so compare without case and underscores.
+    const norm = (e: string | null) => (e ?? '').toLowerCase().replaceAll('_', '');
     return json(200, {
-      items: s.audit.filter((a) => a.entity === timeline[1] && a.entityId === timeline[2]),
+      items: s.audit.filter(
+        (a) => norm(a.entity) === norm(timeline[1] ?? '') && a.entityId === timeline[2],
+      ),
       nextCursor: null,
     });
   }
+  if (method === 'GET' && path === '/audit/integrity') return json(200, s.integrity ?? null);
   if (method === 'POST' && path === '/audit/integrity/verify') {
-    return json(200, {
+    // Same rule as the real API (IntegrityVerifyThrottleGuard): 3 runs per minute, then 429 with
+    // details.retryAfterSeconds.
+    const now = Date.now();
+    const recent = (s.verifyHits ?? []).filter((t) => t > now - 60_000);
+    const oldest = recent[0];
+    if (recent.length >= 3 && oldest !== undefined) {
+      return json(429, {
+        code: 'RATE_LIMITED',
+        message: 'The integrity check was run several times just now.',
+        details: { retryAfterSeconds: Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000)) },
+      });
+    }
+    s.verifyHits = [...recent, now];
+    s.integrity = {
       id: uuid(990),
       status: 'OK',
       uptoSeq: String(s.audit.length),
       hash: token() + token(),
       brokenAtSeq: null,
       verifiedAt: iso(new Date()),
-    });
+    };
+    save(s);
+    return json(200, s.integrity);
   }
 
   return null;

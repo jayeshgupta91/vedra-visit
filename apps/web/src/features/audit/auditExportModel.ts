@@ -22,6 +22,8 @@ export interface ExportFilters {
   category?: string;
   action?: string;
   q?: string;
+  /** Only records made by this user (user activity view, ADR-037). */
+  actorId?: string;
 }
 
 /** State of the dialog. */
@@ -86,9 +88,10 @@ export function buildExportRequest(
     category: filters.category || undefined,
     action: filters.action || undefined,
     q: filters.q || undefined,
+    actorId: filters.actorId || undefined,
   });
   if (!parsed.success) return { ok: false, error: 'auditExport.err.range' };
-  const { from, to, format, category, action, q } = parsed.data;
+  const { from, to, format, category, action, q, actorId } = parsed.data;
   return {
     ok: true,
     data: {
@@ -98,6 +101,7 @@ export function buildExportRequest(
       ...(category ? { category } : {}),
       ...(action ? { action } : {}),
       ...(q ? { q } : {}),
+      ...(actorId ? { actorId } : {}),
     },
   };
 }

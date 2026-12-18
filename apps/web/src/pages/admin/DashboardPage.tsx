@@ -6,7 +6,7 @@
  * waiting for approval, overstaying) refreshed every 15 s, and a 7-day bar chart of visits.
  * Governing permission: report.view (route + AdminHomePage). Data: `GET /dashboard/today`.
  */
-import { Alert, Card, Col, Row, Skeleton, Statistic, Typography } from 'antd';
+import { Card, Col, Row, Skeleton, Statistic, Typography } from 'antd';
 import {
   ClockCircleOutlined,
   LoginOutlined,
@@ -14,7 +14,7 @@ import {
   TeamOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import { errorLabelKey } from '@/api/errors';
+import { ErrorState } from '@/components/ErrorState';
 import { useDashboard } from '@/api/visits';
 import { BarChart } from '@/components/charts';
 import { useLabels } from '@/i18n/labels';
@@ -80,10 +80,10 @@ export default function DashboardPage() {
         {t('admin.dashboard.title')}
       </Typography.Title>
       {query.isError && (
-        <Alert
-          type="error"
-          showIcon
-          title={t(errorLabelKey(query.error))}
+        <ErrorState
+          error={query.error}
+          retrying={query.isFetching}
+          onRetry={() => void query.refetch()}
           style={{ marginBottom: 16 }}
         />
       )}

@@ -21,6 +21,7 @@ import {
 } from '@/api/adminUsers';
 import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
+import { WithHistory } from '@/features/audit/EntityHistory';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { Field, PinField } from './fields';
@@ -57,7 +58,9 @@ export function EmployeeDrawer({ open, employee, onClose, ...rest }: EmployeeDra
       size={520}
       title={employee ? t('users.emp.edit', { name: employee.name }) : t('users.emp.add')}
     >
-      <EmployeeForm employee={employee} onClose={onClose} {...rest} />
+      <WithHistory entity="Employee" id={employee?.id}>
+        <EmployeeForm employee={employee} onClose={onClose} {...rest} />
+      </WithHistory>
     </Drawer>
   );
 }

@@ -25,6 +25,17 @@ const postgresUrl = z
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
+  /**
+   * Interface the API listens on (review n7, ADR-030). Loopback by default: in production nginx
+   * on the same host is the only client, and in development the Vite proxy is. Set `0.0.0.0`
+   * (or `::`) only to reach the API directly from another machine.
+   */
+  API_HOST: z
+    .string()
+    .trim()
+    .min(1)
+    .regex(/^[0-9A-Za-z.:-]+$/, 'must be an IP address or host name')
+    .default('127.0.0.1'),
   /** The only browser origin allowed by CORS (credentials are sent, so no wildcard). */
   WEB_ORIGIN: z.url(),
   /** Base URL used in links inside notifications. */
@@ -43,10 +54,38 @@ export const EnvSchema = z.object({
   /** AES-256-GCM key for channel secrets stored in the DB. */
   CONFIG_ENCRYPTION_KEY: hexKey,
   UPLOAD_DIR: z.string().min(1).default('./var/uploads'),
-  // Web Push is configured in step 5; empty values are allowed until then.
-  VAPID_PUBLIC_KEY: z.string().optional().default(''),
-  VAPID_PRIVATE_KEY: z.string().optional().default(''),
-  VAPID_SUBJECT: z.string().optional().default(''),
+  /**
+   * Web Push (VAPID, ADR-034). Generate with `npx web-push generate-vapid-keys`. All three empty
+   * = push is switched off: PUSH notifications are recorded as SKIPPED (PUSH_NOT_CONFIGURED) and
+   * the in-app channels still work.
+   */
+  VAPID_PUBLIC_KEY: z.string().trim().optional().default(''),
+  VAPID_PRIVATE_KEY: z.string().trim().optional().default(''),
+  /** `mailto:` or `https:` contact the push services can reach (required by VAPID). */
+  VAPID_SUBJECT: z.string().trim().optional().default(''),
+  /**
+   * The in-process job poller (scheduled_tasks, ADR-034). `false` on extra API instances so only
+   * one process runs jobs (claims are SKIP LOCKED, so two pollers are safe, just wasteful).
+   * Integration tests never start it (main.ts starts it, tests build the app themselves).
+   */
+  SCHEDULER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Seconds between poller ticks (due approval timeouts fire at most this late). */
+  SCHEDULER_POLL_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
+  /** Where audit archive files are written (§11.4); relative to the API's working directory. */
+  AUDIT_ARCHIVE_DIR: z.string().min(1).default('./var/audit-archive'),
+  /**
+   * HMAC key (64 hex) that signs audit archive manifests. Optional: when empty a key is derived
+   * from CONFIG_ENCRYPTION_KEY (HKDF, label "audit-archive"), so archives are still signed.
+   */
+  AUDIT_ARCHIVE_KEY: z
+    .string()
+    .trim()
+    .regex(/^([0-9a-fA-F]{64})?$/, 'must be 64 hex characters or empty')
+    .optional()
+    .default(''),
 });
 
 /** The validated, typed environment. */

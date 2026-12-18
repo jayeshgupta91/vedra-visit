@@ -126,6 +126,18 @@ function cleanField(f: FormField): FormField {
   if (f.helpText?.trim()) out.helpText = f.helpText.trim();
   if (f.maxLength) out.maxLength = f.maxLength;
   if (f.sensitive && f.type === 'text') out.sensitive = f.sensitive;
+  // Constraints and the show-if rule are edited elsewhere (or kept as published): never drop them,
+  // or opening and publishing a form would silently remove a rule an admin set earlier.
+  if (f.minLength) out.minLength = f.minLength;
+  if (f.pattern && f.type === 'text') {
+    out.pattern = f.pattern;
+    if (f.patternMessage?.trim()) out.patternMessage = f.patternMessage.trim();
+  }
+  if (f.type === 'number') {
+    if (f.min !== undefined) out.min = f.min;
+    if (f.max !== undefined) out.max = f.max;
+  }
+  if (f.showIf !== undefined && f.showIf !== null) out.showIf = f.showIf;
   return out;
 }
 

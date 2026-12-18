@@ -10,6 +10,7 @@ import { cleanup, configure } from '@testing-library/react';
 import { afterEach, expect, vi } from 'vitest';
 // The lazy screen labels are registered by routes in the app; component tests need them too.
 import '@/i18n/screens';
+import '@/i18n/admin7';
 
 // Registered explicitly (not via '@testing-library/jest-dom/vitest') so the matchers attach to
 // the same `expect` instance the tests use. Types come from tsconfig "types".

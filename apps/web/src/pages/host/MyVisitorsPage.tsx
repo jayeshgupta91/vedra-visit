@@ -8,9 +8,11 @@
  * yet (404) only this session's decisions show.
  * Governing permission: none beyond the host area; deciding needs approval.decide.
  */
-import { Alert, Button, Card, Empty, Flex, Typography } from 'antd';
+import { Button, Card, Flex, Typography } from 'antd';
 import { BellFilled, BellOutlined } from '@ant-design/icons';
 import { useApprovalsMine, useDecidedVisits, useMyVisits } from '@/api/visits';
+import { EmptyState } from '@/components/EmptyState';
+import { ErrorState } from '@/components/ErrorState';
 import { PendingCard } from '@/features/ring/PendingCard';
 import { setAlertsEnabled, useAlertsEnabled } from '@/features/ring/alertsStore';
 import { useLabels } from '@/i18n/labels';
@@ -66,8 +68,19 @@ export default function MyVisitorsPage() {
       <Typography.Title level={4} style={{ margin: 0 }}>
         {t('host.waiting')}
       </Typography.Title>
-      {pending.isError && <Alert type="warning" showIcon title={t('error.NETWORK_ERROR')} />}
-      {pending.data?.length === 0 && <Empty description={t('host.approvals.empty')} />}
+      {pending.isError && (
+        <ErrorState
+          error={pending.error}
+          retrying={pending.isFetching}
+          onRetry={() => void pending.refetch()}
+        />
+      )}
+      {pending.data?.length === 0 && (
+        <EmptyState
+          title={t('host.approvals.empty')}
+          description={t('host.approvals.empty.hint')}
+        />
+      )}
       {pending.data?.map((v) => (
         <PendingCard key={v.id} visit={v} actions />
       ))}

@@ -113,6 +113,8 @@ export interface AuditExportRequest {
   category?: string;
   action?: string;
   q?: string;
+  /** Only records made by this user (ADR-037). */
+  actorId?: string;
 }
 
 /**
@@ -133,6 +135,7 @@ export async function downloadAuditExport(request: AuditExportRequest): Promise<
       category: request.category,
       action: request.action,
       q: request.q,
+      actorId: request.actorId,
       format: request.format,
     })}`,
     { responseType: 'blob', onHeaders: (h) => (header = h.get('Content-Disposition')) },

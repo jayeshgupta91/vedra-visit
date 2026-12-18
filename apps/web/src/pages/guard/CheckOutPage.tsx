@@ -7,28 +7,58 @@
  * the token into the focused box and presses Enter), or find the visitor by name / mobile / badge
  * number and tap "Check out". Success plays a tone, vibrates and shows the visitor card.
  * Governing permission: visit.checkout (route). Uses `POST /visits/checkout`.
+ *
+ * Undo (ADR-034): the visitor card shows an "Undo check-out (mm:ss)" button until
+ * `VisitDetail.checkoutUndoUntil` (`visit.checkoutUndoSeconds` after the check-out; the card stays
+ * on screen that long). Undo asks for a reason and restores the visit and its badge.
+ *
+ * Offline (SYSTEM_DESIGN §9.2): when the call fails with a connection error (OFFLINE, TIMEOUT,
+ * NETWORK_ERROR) the check-out is kept in the offline queue (offline/offlineSync.ts) and the guard
+ * is told it is saved and will be sent by itself. The visitor card is NOT shown (nothing is
+ * confirmed yet). While the search cannot reach the server it filters the saved "Inside now"
+ * copy by name or badge number, so a visitor can still be chosen and queued.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Empty, Flex, Input, Typography } from 'antd';
 import { CheckCircleFilled, ScanOutlined, SearchOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
-import { ApiRequestError } from '@/api/client';
-import { useCheckout, useVisitList } from '@/api/visits';
+import { ApiRequestError, isConnectionError } from '@/api/client';
+import { useCheckout, useVisit, useVisitList } from '@/api/visits';
+import { useConfig } from '@/config/appConfig';
+import { UndoCheckoutButton } from '@/features/visit/UndoCheckout';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
-import { formatElapsed } from '@/lib/format';
+import { formatDateTime, formatElapsed } from '@/lib/format';
+import { queueCheckout, useCheckoutQueue, useInsideCopy } from '@/offline/offlineSync';
 import { playTone, unlockAudio } from '@/lib/sound';
 
 const READER_ID = 'eg-qr-reader';
+
+/** How long the visitor card stays at least (ms), and at most while an undo window is open. */
+const CARD_MIN_MS = 6000;
+const CARD_MAX_MS = 10 * 60_000;
 
 /** The check-out page. */
 export default function CheckOutPage() {
   const t = useLabels();
   const checkout = useCheckout();
   const [done, setDone] = useState<VisitSummary | null>(null);
+  // Set after a successful undo: the card is replaced by a confirmation.
+  const [undone, setUndone] = useState<VisitSummary | null>(null);
+  const { checkoutUndoSeconds, offlineCheckoutMaxHours } = useConfig();
+  // The authoritative end of the undo window comes from the visit detail; until it arrives (or when
+  // the user cannot read it) it is computed from the check-out time and `visit.checkoutUndoSeconds`.
+  const doneDetail = useVisit(done?.id);
+  const computedUntil =
+    done?.checkOutAt && checkoutUndoSeconds > 0
+      ? new Date(new Date(done.checkOutAt).getTime() + checkoutUndoSeconds * 1000).toISOString()
+      : null;
+  const undoUntil = doneDetail.data ? (doneDetail.data.checkoutUndoUntil ?? null) : computedUntil;
   const [errorText, setErrorText] = useState<string | null>(null);
+  // Set when the last check-out was saved on this device instead of being sent.
+  const [queuedText, setQueuedText] = useState<string | null>(null);
   const [cameraFailed, setCameraFailed] = useState(false);
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -41,20 +71,47 @@ export default function CheckOutPage() {
     return () => clearTimeout(id);
   }, [search]);
   const results = useVisitList({ status: 'CHECKED_IN', q }, q.length >= 2);
+  // Search cannot reach the server: look in the saved "Inside now" copy instead (names + badge only).
+  const savedCopy = useInsideCopy();
+  const queue = useCheckoutQueue();
+  const searchOffline = q.length >= 2 && results.isError && isConnectionError(results.error);
+  const offlineMatches = useMemo(() => {
+    if (!searchOffline || !savedCopy) return [];
+    const needle = q.toLowerCase();
+    // Someone already queued for check-out is no longer "inside" from the guard's point of view.
+    const queued = new Set(queue.items.filter((i) => i.kind === 'visit').map((i) => i.ref));
+    return savedCopy.rows.filter(
+      (r) =>
+        !queued.has(r.id) &&
+        (r.fullName.toLowerCase().includes(needle) || (r.badgeNo ?? '').toLowerCase() === needle),
+    );
+  }, [searchOffline, savedCopy, q, queue.items]);
 
   const run = useCallback(
-    (body: { qrToken: string } | { visitId: string }) => {
+    (body: { qrToken: string } | { visitId: string }, badgeNo?: string | null) => {
       if (busy.current) return;
       busy.current = true;
       setErrorText(null);
+      setQueuedText(null);
       checkout.mutate(body, {
         onSuccess: (visit) => {
           playTone('success');
+          setUndone(null);
           setDone(visit);
         },
         onError: (error) => {
-          playTone('error');
           setDone(null);
+          // No answer from the server: keep the check-out on this device and send it later. A
+          // timeout may have gone through; the later send then gets "already checked out", which
+          // the queue treats as success.
+          if (isConnectionError(error)) {
+            void queueCheckout({ body, badgeNo }).then(({ pending }) => {
+              playTone('success');
+              setQueuedText(t('checkout.queued', { count: pending }));
+            });
+            return;
+          }
+          playTone('error');
           setErrorText(
             error instanceof ApiRequestError && error.code === 'VISIT_NOT_FOUND'
               ? t('checkout.unknownBadge')
@@ -111,12 +168,24 @@ export default function CheckOutPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Clear the result card after a few seconds so the guard sees the scanner ready again.
+  // Clear the result card after a few seconds so the guard sees the scanner ready again; while an
+  // undo window is open it stays, so the Undo button does not vanish under the guard's finger.
   useEffect(() => {
     if (!done) return;
-    const id = setTimeout(() => setDone(null), 6000);
+    const windowMs = undoUntil ? new Date(undoUntil).getTime() - Date.now() : 0;
+    const id = setTimeout(
+      () => setDone(null),
+      Math.min(CARD_MAX_MS, Math.max(CARD_MIN_MS, windowMs)),
+    );
     return () => clearTimeout(id);
-  }, [done]);
+  }, [done, undoUntil]);
+
+  // A new check-out replaces the "undone" confirmation after a while.
+  useEffect(() => {
+    if (!undone) return;
+    const id = setTimeout(() => setUndone(null), 10_000);
+    return () => clearTimeout(id);
+  }, [undone]);
 
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }} onPointerDown={() => void unlockAudio()}>
@@ -185,7 +254,35 @@ export default function CheckOutPage() {
                   </Typography.Text>
                 </Flex>
               </Flex>
+              <div style={{ marginTop: 12 }}>
+                <UndoCheckoutButton
+                  visitId={done.id}
+                  visitorName={done.visitor.fullName}
+                  until={undoUntil}
+                  onUndone={(visit) => {
+                    setDone(null);
+                    setUndone(visit);
+                  }}
+                />
+              </div>
             </Card>
+          )}
+          {undone && (
+            <Alert
+              type="success"
+              showIcon
+              role="status"
+              title={t('undo.done', { name: undone.visitor.fullName })}
+            />
+          )}
+          {queuedText && (
+            <Alert
+              type="warning"
+              showIcon
+              role="status"
+              title={queuedText}
+              description={t('checkout.queued.time', { hours: offlineCheckoutMaxHours })}
+            />
           )}
           {errorText && <Alert type="error" showIcon title={errorText} />}
 
@@ -201,10 +298,43 @@ export default function CheckOutPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {q.length >= 2 && results.data?.length === 0 && (
+          {searchOffline && (
+            <Alert
+              type="warning"
+              showIcon
+              title={
+                savedCopy
+                  ? t('checkout.offlineList', { time: formatDateTime(savedCopy.savedAt) })
+                  : t(errorLabelKey(results.error))
+              }
+            />
+          )}
+          {searchOffline &&
+            offlineMatches.map((r) => (
+              <Flex
+                key={r.id}
+                gap={12}
+                align="center"
+                style={{ padding: '8px 0', borderBottom: '1px solid rgba(128,128,128,0.25)' }}
+              >
+                <Flex vertical flex={1}>
+                  <strong style={{ fontSize: 18 }}>{r.fullName}</strong>
+                  <Typography.Text type="secondary">{`${r.typeName} · ${r.hostName}${r.badgeNo ? ` · #${r.badgeNo}` : ''}`}</Typography.Text>
+                </Flex>
+                <Button
+                  type="primary"
+                  size="large"
+                  onClick={() => run({ visitId: r.id }, r.badgeNo)}
+                  style={{ minHeight: 56 }}
+                >
+                  {t('checkout.action')}
+                </Button>
+              </Flex>
+            ))}
+          {!searchOffline && q.length >= 2 && results.data?.length === 0 && (
             <Empty description={t('checkout.noMatch')} />
           )}
-          {(q.length >= 2 ? (results.data ?? []) : []).map((v) => (
+          {(q.length >= 2 && !searchOffline ? (results.data ?? []) : []).map((v) => (
             <Flex
               key={v.id}
               gap={12}
@@ -226,7 +356,7 @@ export default function CheckOutPage() {
                   'visitId' in checkout.variables &&
                   checkout.variables.visitId === v.id
                 }
-                onClick={() => run({ visitId: v.id })}
+                onClick={() => run({ visitId: v.id }, v.badgeNo)}
                 style={{ minHeight: 56 }}
               >
                 {t('checkout.action')}

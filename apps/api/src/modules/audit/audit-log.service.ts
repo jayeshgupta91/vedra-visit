@@ -53,6 +53,8 @@ export interface AuditLogFilters {
   to?: string;
   category?: string;
   action?: string;
+  /** Only records made by this user (`GET /audit/logs?actorId=`, ADR-034). */
+  actorId?: string;
   q?: string;
   cursor?: string;
   limit: number;
@@ -61,7 +63,7 @@ export interface AuditLogFilters {
 type Row = Prisma.AuditLogGetPayload<object>;
 
 /** The viewer/export filters that shape the WHERE clause. */
-type FilterInput = Pick<AuditLogFilters, 'from' | 'to' | 'category' | 'action' | 'q'>;
+type FilterInput = Pick<AuditLogFilters, 'from' | 'to' | 'category' | 'action' | 'actorId' | 'q'>;
 
 /** Audit log viewer queries. */
 @Injectable()
@@ -108,6 +110,7 @@ export class AuditLogService {
           to: f.to ?? null,
           category: f.category ?? null,
           action: f.action ?? null,
+          actorId: f.actorId ?? null,
           hasQuery: !!q,
         },
       });
@@ -188,6 +191,7 @@ export class AuditLogService {
         to: f.to,
         category: f.category ?? null,
         action: f.action ?? null,
+        actorId: f.actorId ?? null,
         // The search text may be a name or a mobile number: record only that there was one.
         hasQuery: !!f.q?.trim(),
         rowCount,
@@ -309,6 +313,8 @@ export class AuditLogService {
     return {
       ...(f.category ? { category: f.category } : {}),
       ...(f.action ? { action: f.action } : {}),
+      // Uses the (tenant_id, actor_user_id, at) index.
+      ...(f.actorId ? { actorUserId: f.actorId } : {}),
       ...(f.from || f.to
         ? {
             at: {

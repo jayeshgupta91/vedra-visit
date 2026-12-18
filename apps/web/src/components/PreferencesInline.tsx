@@ -9,7 +9,7 @@
  */
 import { Flex, Segmented, Typography } from 'antd';
 import { BulbOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons';
-import { LANGUAGES, useLabel, useLanguage } from '@/i18n/labels';
+import { useLabel, useLanguage } from '@/i18n/labels';
 import { useThemeMode } from '@/theme/themeContext';
 import { THEME_MODES, type ThemeMode } from '@/theme/themes';
 import type { LabelKey } from '@/i18n/en';
@@ -29,7 +29,8 @@ const MODE_ICON: Record<ThemeMode, React.ReactNode> = {
 /** Inline theme + language controls. */
 export function PreferencesPanel() {
   const { mode, setMode } = useThemeMode();
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, enabledLanguages } = useLanguage();
+  const languageTitle = useLabel('prefs.language');
   const labels = {
     light: useLabel(MODE_LABEL.light),
     dark: useLabel(MODE_LABEL.dark),
@@ -52,17 +53,19 @@ export function PreferencesPanel() {
           style={{ marginTop: 8 }}
         />
       </div>
-      <div>
-        <Typography.Text strong>{useLabel('prefs.language')}</Typography.Text>
-        <Segmented
-          block
-          size="large"
-          value={language}
-          onChange={setLanguage}
-          options={LANGUAGES.map((l) => ({ value: l, label: labels[l] }))}
-          style={{ marginTop: 8 }}
-        />
-      </div>
+      {enabledLanguages.length > 1 && (
+        <div>
+          <Typography.Text strong>{languageTitle}</Typography.Text>
+          <Segmented
+            block
+            size="large"
+            value={language}
+            onChange={setLanguage}
+            options={enabledLanguages.map((l) => ({ value: l, label: labels[l] }))}
+            style={{ marginTop: 8 }}
+          />
+        </div>
+      )}
     </Flex>
   );
 }

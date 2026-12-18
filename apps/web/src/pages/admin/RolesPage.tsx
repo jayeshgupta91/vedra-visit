@@ -136,7 +136,12 @@ export default function RolesPage() {
             loading={list.isFetching && !list.isLoading}
             onClick={() => void list.refetch()}
           />
-          <Button type="primary" size="large" icon={<PlusOutlined aria-hidden />} onClick={() => setDrawer({})}>
+          <Button
+            type="primary"
+            size="large"
+            icon={<PlusOutlined aria-hidden />}
+            onClick={() => setDrawer({})}
+          >
             {t('roles.add')}
           </Button>
         </Flex>
@@ -147,9 +152,15 @@ export default function RolesPage() {
         rows={list.data}
         columns={columns}
         loading={list.isLoading}
-        errorText={list.isError ? t(errorLabelKey(list.error)) : undefined}
+        error={list.isError ? list.error : undefined}
         onRetry={() => void list.refetch()}
         emptyText={t('roles.empty')}
+        emptyHint={t('roles.empty.hint')}
+        emptyAction={{
+          label: t('roles.add'),
+          icon: <PlusOutlined />,
+          onClick: () => setDrawer({}),
+        }}
         renderCard={(r) => (
           <Flex vertical gap={8}>
             <Flex justify="space-between" align="start" gap={8}>

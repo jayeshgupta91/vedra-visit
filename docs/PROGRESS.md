@@ -9,7 +9,7 @@
 |---|---|
 | **Build step** | Step 1 of 7: foundation (in progress) |
 | **State** | Step 1 waves 1–3 done. Wave 3 (backend-dev, 2026-12-17): RequestContext, AuditService (hash chain, verify), auth (password/PIN, JWT + rotating refresh cookie, lockout, rate limit), global JWT + permission guards, `/me`, audit integrity endpoints; 85 unit + 28 integration tests green. Next: wave 4 review/verification |
-| **Last updated** | 2026-12-17 |
+| **Last updated** | 2026-12-18 (offline/connection-error handling, ADR-028; local only) |
 | **Goal** | Working MVP demo for the client (SYSTEM_DESIGN §16, step 7) |
 
 ## 🎯 CLIENT DEMO: 2026-12-18 at 13:00. The DEMO TRACK has priority
@@ -37,7 +37,18 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 3. Run `npm run build && npm run test:e2e`; make `two-tabs.spec.ts` assert no logout.
 4. Update the review file statuses, then this file; mark Step 1 done; start Step 2 (ROADMAP §3).
 
-## Next task
+## ⚠ INTERRUPTED 2026-12-18 (usage limit): read first
+
+"Complete all pending development" with subagents, local only (no deploy, no commit). **Done and verified:** wave A. db-engineer: migrations `20261218*` (config core, forms/flows/badges, approvals/notifications, retention/archive), `prisma/seed-config.ts`, ADR-029. backend-dev: Step-1 review items, ADR-030. frontend-dev: offline check-out queue, offline evacuation list, idle auto-update, full Hindi, ADR-031.
+**Stopped mid-way, unverified, may not compile:**
+1. backend-dev Step 2+3 backend: shared contracts (`packages/shared/src/config/*`, `contracts/{config,rules,flows,lookups,labels,badges}.ts`), config module, SSE, rules, forms draft, flows, badges, lookups, label overrides (ADR-032 maybe partial).
+2. frontend-dev wave B: history tabs, integrity page, command palette, empty states, tours, README (ADR-033 maybe partial).
+**Resume:** `git status`, then `npm run typecheck`, lint and tests. Finish or revert those two pieces, then run the remaining waves: Step 5+6+7 backend (scheduler, approval chains, web-push, overstay/integrity/retention jobs, presets, config export/import) ‖ Config Studio UI, then Step 5–7 UI, then test ‖ review → fixes → docs.
+
+
+**2026-12-18 (supersedes the wave-4 note below, which is stale):** the user asked to complete the project locally (no server deploys). Offline messages are done (ADR-028). Next, in order: (1) real-browser check of the offline paths (DevTools "Offline" on a check-in, a list and a reload); (2) ROADMAP Step 4 **offline check-out queue** (IndexedDB + retry on reconnect, `sw.ts` / `utils/clearLocalData.ts` TODO(step-4)) and the offline "Inside now" emergency list; (3) ROADMAP Step 2 Config Core (registry, resolver, SSE), then Step 5 Web Push approvals. Tick the Step 2–7 checklist against what the demo track already built before starting.
+
+**Older note:**
 
 **Step 1, wave 4: `test-engineer` ‖ `code-reviewer`** (ROADMAP §3 Step 1).
 - **test-engineer:** run `npm run test:unit` and `npm run test:int` (needs local Postgres; integration tests use fresh tenants in `entrygate_test`, re-runnable). Add what's missing: cross-tenant attempts through more routes, expired access token (clock mocking), refresh of an expired token, deactivated user mid-session, recordAccess re-queue on DB failure. Then log in through the real web app (`npm run dev`, demo accounts SETUP §4) as admin/guard/host and check the role layouts, reload (refresh cookie) and logout.
@@ -111,6 +122,8 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 - When upgrading a dependency that has an install script, update root `allowScripts`, or its native build won't run (ADR-013).
 
 ## Session log (newest first)
+
+- **2026-12-18: Offline messages + connection-error handling (web, ADR-028). Local only, not deployed, not committed.** `api/client.ts`: offline pre-check (`OFFLINE`, nothing sent), per-request time limit `timeoutMs` (default 20 s → `TIMEOUT`; employee import 150 s in `api/orgAdmin.ts`), caller cancel rethrown unchanged, `isConnectionError()`. `api/errors.ts` + `i18n/en.ts`/`hi.ts`: separate OFFLINE / TIMEOUT / NETWORK_ERROR messages (the last two say "check the list before trying again"). `api/queryClient.ts`: `networkMode: 'always'` (no silent pause), exported `shouldRetry` (OFFLINE and 4xx not retried). `auth/AuthProvider.tsx`: a connection failure at startup shows `ConnectionProblemPage` (`components/StatusPages.tsx`, lazy in `LazyStatusPages.tsx`) with Try again + auto-retry on `online`, instead of the login form. `components/OfflineBanner.tsx`: clearer text + 4 s "Back online". New tests `api/connection.spec.ts` (6), `components/OfflineBanner.spec.tsx` (3). Verified: web typecheck OK, eslint on changed files clean, prettier applied, `vitest --project web` 262/262 (a first full run had 1 load-timing failure in `LoginPage.spec.tsx` that passed alone and on the rerun). Not run: e2e, real-browser offline click-test, api tests (no api change). Hindi missing `error.TIMEOUT` and `connection.*` (English fallback).
 
 - **2026-12-17 night: D2e-B mobile compliance (frontend-dev).** All existing screens now work at 390 px portrait: admin sider -> hamburger Drawer (compact header, name + Log out in the drawer), guard/auditor/host headers compact, tables -> tappable cards (`components/ResponsiveList`, audit log + today's log + users + watchlist), filter bars stack (`eg-toolbar`/`eg-filters`), `ChoiceFilter` (Segmented -> Select), Config Studio type Select, form builder Edit/Preview tabs, scrollable charts, full-width drawers/modals via `styles.css`, 44 px action buttons, sticky check-in bar with solid background (it covered the consent checkbox on a phone: real bug found by the test), vertical Field layout in reset dialogs, ring overlay/badge/status screens scaled. New: `lib/useMediaQuery.ts`, `test/viewport.ts`, `e2e/mobile.spec.ts` + `mobile` Playwright project (12 tests, all roles, drawers, guard+host story, 390x844 touch, overflow assert against the device width because Chrome widens innerWidth). Web unit 248, lint 0 errors, build ok; eslint now ignores playwright-report/test-results. Not covered: real-device iOS Safari (safe-area only checked by CSS), landscape phone.
 

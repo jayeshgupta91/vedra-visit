@@ -13,7 +13,8 @@
  * auth.int-spec.ts / audit.int-spec.ts (login, pin-login, logout, integrity/verify) and
  * visits.int-spec.ts (visitor types, files, visits, approvals), admin-users.int-spec.ts (people
  * administration), security-features.int-spec.ts (watchlist, visit edit, audit export),
- * org-admin.int-spec.ts (sites, gates, roles, employee import); this file is the safety net
+ * org-admin.int-spec.ts (sites, gates, roles, employee import), config.int-spec.ts and
+ * config-studio.int-spec.ts (Config Core, SSE, Config Studio); this file is the safety net
  * that stops a new route from slipping through. A dry-run import writes nothing and records
  * nothing; only an applied import records ADMIN.EMPLOYEES_IMPORTED.
  */
@@ -38,7 +39,9 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'POST /auth/refresh': {
     none: 'token rotation is deliberately not audited (ADR-017); reuse is: SECURITY.REFRESH_TOKEN_REUSED',
   },
-  'POST /audit/integrity/verify': { actions: ['SYSTEM.AUDIT_CHAIN_VERIFIED'] },
+  'POST /audit/integrity/verify': {
+    actions: ['SYSTEM.AUDIT_CHAIN_VERIFIED', 'SECURITY.RATE_LIMITED'],
+  },
   // Demo track (DEMO_PLAN §3); behaviour proven in visits.int-spec.ts.
   'POST /admin/visitor-types': {
     actions: ['CONFIG.VISITOR_TYPE_CREATED', 'CONFIG.FORM_PUBLISHED'],
@@ -47,13 +50,23 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'PUT /admin/visitor-types/:id/form': { actions: ['CONFIG.FORM_PUBLISHED'] },
   'POST /files': { actions: ['VISIT.PHOTO_UPLOADED'] },
   'POST /visits': {
-    actions: ['VISIT.CHECKED_IN', 'VISIT.APPROVAL_REQUESTED', 'VISIT.BLOCKED', 'WATCHLIST.MATCHED'],
+    // + the arrival of an invited person (ADR-038): auto-approval and the invite's status change.
+    actions: [
+      'VISIT.CHECKED_IN',
+      'VISIT.APPROVAL_REQUESTED',
+      'VISIT.BLOCKED',
+      'WATCHLIST.MATCHED',
+      'APPROVAL.AUTO_APPROVED',
+      'INVITE.COMPLETED',
+    ],
   },
   'POST /visits/checkout': { actions: ['VISIT.CHECKED_OUT'] },
   'PUT /admin/settings/visitor-identifier': { actions: ['CONFIG.VISITOR_IDENTIFIER_CHANGED'] },
-  'POST /visits/:id/override': { actions: ['VISIT.OVERRIDDEN', 'VISIT.CHECKED_IN'] },
+  'POST /visits/:id/override': {
+    actions: ['VISIT.OVERRIDDEN', 'VISIT.CHECKED_IN', 'APPROVAL.CANCELLED'],
+  },
   'POST /approvals/:visitId/decision': {
-    actions: ['APPROVAL.APPROVED', 'APPROVAL.REJECTED', 'VISIT.CHECKED_IN'],
+    actions: ['APPROVAL.APPROVED', 'APPROVAL.REJECTED', 'APPROVAL.STEP_APPROVED', 'VISIT.CHECKED_IN'],
   },
   // People administration (ADR-025); behaviour proven in admin-users.int-spec.ts.
   'POST /admin/users': { actions: ['ADMIN.USER_CREATED'] },
@@ -103,6 +116,78 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'DELETE /admin/roles/:id': { actions: ['ADMIN.ROLE_DELETED'] },
   'POST /admin/employees/import': {
     actions: ['ADMIN.EMPLOYEES_IMPORTED'],
+  },
+  // Config Core + Config Studio (ADR-032); behaviour proven in config.int-spec.ts and
+  // config-studio.int-spec.ts.
+  'PUT /admin/config/:key': {
+    actions: ['CONFIG.SETTING_CHANGED', 'CONFIG.VISITOR_IDENTIFIER_CHANGED'],
+  },
+  'POST /admin/config/:key/reset': { actions: ['CONFIG.SETTING_RESET'] },
+  'POST /admin/config/rollback': { actions: ['CONFIG.ROLLED_BACK'] },
+  'POST /admin/rules/test': {
+    none: 'pure evaluation of a rule against sample data: no state change, no personal data read',
+  },
+  'POST /events/ticket': {
+    none: 'issues a 30-second in-memory stream ticket: no stored state; the stream itself is read-only',
+  },
+  'PUT /admin/forms/:visitorTypeId/draft': { actions: ['CONFIG.FORM_DRAFT_SAVED'] },
+  'DELETE /admin/forms/:visitorTypeId/draft': { actions: ['CONFIG.FORM_DRAFT_DISCARDED'] },
+  'POST /admin/forms/:visitorTypeId/publish': { actions: ['CONFIG.FORM_PUBLISHED'] },
+  'POST /admin/checkin-flows': { actions: ['CONFIG.FLOW_CREATED'] },
+  'PUT /admin/checkin-flows/:id/draft': { actions: ['CONFIG.FLOW_DRAFT_SAVED'] },
+  'DELETE /admin/checkin-flows/:id/draft': { actions: ['CONFIG.FLOW_DRAFT_DISCARDED'] },
+  'POST /admin/checkin-flows/:id/publish': { actions: ['CONFIG.FLOW_PUBLISHED'] },
+  'POST /admin/checkin-flows/:id/status': {
+    actions: ['CONFIG.FLOW_ACTIVATED', 'CONFIG.FLOW_DEACTIVATED'],
+  },
+  'POST /admin/badge-templates': { actions: ['CONFIG.BADGE_TEMPLATE_CREATED'] },
+  'PUT /admin/badge-templates/:id': { actions: ['CONFIG.BADGE_TEMPLATE_UPDATED'] },
+  'POST /admin/badge-templates/:id/default': { actions: ['CONFIG.BADGE_TEMPLATE_DEFAULT_CHANGED'] },
+  'POST /admin/badge-templates/:id/status': {
+    actions: ['CONFIG.BADGE_TEMPLATE_ACTIVATED', 'CONFIG.BADGE_TEMPLATE_DEACTIVATED'],
+  },
+  'POST /admin/lookups': { actions: ['CONFIG.LOOKUP_LIST_CREATED'] },
+  'PUT /admin/lookups/:id': { actions: ['CONFIG.LOOKUP_LIST_UPDATED'] },
+  'POST /admin/lookups/:id/items': { actions: ['CONFIG.LOOKUP_ITEM_CREATED'] },
+  'PUT /admin/lookups/:id/items/:itemId': { actions: ['CONFIG.LOOKUP_ITEM_UPDATED'] },
+  'PUT /admin/labels': { actions: ['CONFIG.LABEL_SET'] },
+  'DELETE /admin/labels/:locale/:key': { actions: ['CONFIG.LABEL_RESET'] },
+  // ROADMAP Steps 5–7 (ADR-034). Behaviour proven in approvals.int-spec.ts,
+  // notifications.int-spec.ts, jobs.int-spec.ts and bundles.int-spec.ts.
+  'POST /visits/:id/checkout/undo': { actions: ['VISIT.CHECKOUT_UNDONE'] },
+  'POST /admin/approval-policies': { actions: ['CONFIG.POLICY_CREATED'] },
+  'PUT /admin/approval-policies/:id': { actions: ['CONFIG.POLICY_PUBLISHED'] },
+  'POST /admin/approval-policies/:id/status': {
+    actions: ['CONFIG.POLICY_ACTIVATED', 'CONFIG.POLICY_DEACTIVATED'],
+  },
+  'PUT /admin/visitor-types/:id/approval-policy': { actions: ['CONFIG.VISITOR_TYPE_POLICY_LINKED'] },
+  'POST /admin/notification-rules': { actions: ['CONFIG.NOTIFICATION_RULE_CREATED'] },
+  'PUT /admin/notification-rules/:id': { actions: ['CONFIG.NOTIFICATION_RULE_UPDATED'] },
+  'POST /admin/notification-rules/:id/status': {
+    actions: ['CONFIG.NOTIFICATION_RULE_ACTIVATED', 'CONFIG.NOTIFICATION_RULE_DEACTIVATED'],
+  },
+  'PUT /admin/notification-templates': { actions: ['CONFIG.NOTIFICATION_TEMPLATE_SET'] },
+  'DELETE /admin/notification-templates/:id': { actions: ['CONFIG.NOTIFICATION_TEMPLATE_RESET'] },
+  'PUT /admin/channels/:channel': { actions: ['CONFIG.CHANNEL_UPDATED'] },
+  'POST /notifications/:id/read': { actions: ['NOTIFY.MARKED_READ'] },
+  'POST /notifications/read-all': { actions: ['NOTIFY.MARKED_READ'] },
+  'POST /push/subscriptions': { actions: ['NOTIFY.DEVICE_SUBSCRIBED'] },
+  'DELETE /push/subscriptions': { actions: ['NOTIFY.DEVICE_UNSUBSCRIBED'] },
+  'POST /push/test': { actions: ['NOTIFY.TEST_REQUESTED'] },
+  'POST /admin/jobs/:type/run': { actions: ['SYSTEM.JOB_REQUESTED'] },
+  'POST /admin/config/import': {
+    actions: ['CONFIG.BUNDLE_IMPORTED', 'CONFIG.FORM_PUBLISHED'],
+  },
+  'POST /admin/presets/:code/apply': { actions: ['CONFIG.PRESET_APPLIED', 'CONFIG.FORM_PUBLISHED'] },
+  'POST /reports/saved': { actions: ['ADMIN.SAVED_REPORT_CREATED'] },
+  'PUT /reports/saved/:id': { actions: ['ADMIN.SAVED_REPORT_UPDATED'] },
+  'DELETE /reports/saved/:id': { actions: ['ADMIN.SAVED_REPORT_DELETED'] },
+  // Pre-registration (Phase 2 Step 8, ADR-038); behaviour proven in invites.int-spec.ts.
+  'POST /invites': { actions: ['INVITE.CREATED'] },
+  'PUT /invites/:id': { actions: ['INVITE.UPDATED'] },
+  'POST /invites/:id/cancel': { actions: ['INVITE.CANCELLED', 'INVITE.VISITOR_CANCELLED'] },
+  'POST /invites/:id/visitors/:visitId/cancel': {
+    actions: ['INVITE.VISITOR_CANCELLED', 'INVITE.COMPLETED', 'INVITE.CANCELLED'],
   },
 };
 
@@ -185,13 +270,25 @@ describe('every write route has an audit expectation', () => {
     }
   });
 
-  it('only auth routes and health are public: every other route needs a token', () => {
+  it('only auth routes, health, the SSE stream and the PWA manifest are public', () => {
     const publicRoutes = discoverRoutes(t)
       .filter((r) => r.isPublic)
       .map((r) => r.path)
       .sort();
+    // `/events` (SSE, ADR-032): EventSource cannot send an Authorization header, so the stream
+    // authenticates with a single-use 30-second ticket from the authenticated POST /events/ticket
+    // (and re-checks the user and session itself); it carries ids and statuses only.
+    // `/pwa/manifest.webmanifest` (ADR-034): browsers fetch it before sign-in; branding only.
     expect(publicRoutes).toEqual(
-      ['/auth/login', '/auth/logout', '/auth/pin-login', '/auth/refresh', '/health'].sort(),
+      [
+        '/auth/login',
+        '/auth/logout',
+        '/auth/pin-login',
+        '/auth/refresh',
+        '/events',
+        '/health',
+        '/pwa/manifest.webmanifest',
+      ].sort(),
     );
   });
 });

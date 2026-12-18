@@ -5,28 +5,35 @@
  * The pure logic of the guard check-in stepper (no React): which steps apply, whether the guard
  * may continue, the repeat-visitor shortcut ("same as last time": about 3 taps) and the request
  * body for `POST /visits`. Kept separate from the screens so it can be unit tested
- * (checkinFlow.spec.ts) and so a later flow editor (SYSTEM_DESIGN §5.4) can replace `stepsFor`
- * with configured flows without touching the UI.
+ * (checkinFlow.spec.ts). Which steps run, and in which order, is decided by the configured
+ * check-in flow (`flowPlan.ts`, SYSTEM_DESIGN §5.6); `STEP_ORDER` below is the built-in default
+ * (the flow every tenant had before flows existed).
  *
- * Steps: mobile → type → photo → details → host → review. The consent text and checkbox are on
- * the review screen (one screen less to tap through).
+ * Default steps: mobile → type → photo → details → host → review. The consent text and checkbox
+ * are on the review screen (one screen less to tap through) unless the flow asks for the consent
+ * on a screen of its own.
  */
 import {
   DEFAULT_VISITOR_IDENTIFIER,
+  type FormRuleContext,
   MobileSchema,
   normalizeVisitorIdentifier,
   type CreateVisit,
   type EmployeeSummary,
+  type ExpectedVisit,
   type VisitorIdentifierConfig,
   type VisitorLookupResponse,
   type VisitorType,
 } from '@entrygate/shared';
 import { initialCustomData, validateCustomData } from '@/lib/customData';
 
-/** The check-in steps, in order. */
-export type StepId = 'mobile' | 'type' | 'photo' | 'details' | 'host' | 'review';
+/**
+ * The check-in screens. `details` is the flow's FORM step; `consent` is a screen of its own and
+ * only exists when the flow places CONSENT away from REVIEW (normally the consent sits on review).
+ */
+export type StepId = 'mobile' | 'type' | 'photo' | 'details' | 'host' | 'consent' | 'review';
 
-/** All steps in order (every step applies today; kept as a function for the future flow editor). */
+/** The built-in step order: what runs when the configured flow is not available. */
 export const STEP_ORDER: readonly StepId[] = [
   'mobile',
   'type',
@@ -56,6 +63,8 @@ export interface CheckInState {
   customData: Record<string, unknown>;
   host: HostChoice | null;
   purpose: string;
+  /** The PURPOSE lookup item the purpose was picked from (sent as `purposeItemId`); null for free text. */
+  purposeItemId: string | null;
   consent: boolean;
   /** True after the repeat-visitor shortcut ("Same as last time"): the photo step then returns to review. */
   quick: boolean;
@@ -73,6 +82,7 @@ export const EMPTY_CHECKIN: CheckInState = {
   customData: {},
   host: null,
   purpose: '',
+  purposeItemId: null,
   consent: false,
   quick: false,
 };
@@ -96,9 +106,14 @@ export function identifierInputProps(cfg: VisitorIdentifierConfig): {
   return { inputMode: 'text', autoCapitalize: caps ? 'characters' : 'none', type: 'text' };
 }
 
-/** The steps that apply for this visit (all of them today). */
-export function stepsFor(): readonly StepId[] {
-  return STEP_ORDER;
+/** What the flow and the config add to the plain per-step checks. */
+export interface StepRules {
+  /** The consent checkbox is on the review screen (the default); otherwise the consent screen has it. */
+  consentOnReview?: boolean;
+  /** Visit facts for `visit.*` show-if rules (same values the API uses). */
+  context?: FormRuleContext;
+  /** Is a photo required for this type here (type column with the site/gate override applied)? */
+  photoRequired?: boolean;
 }
 
 /**
@@ -106,6 +121,8 @@ export function stepsFor(): readonly StepId[] {
  *
  * @param state - Current entries.
  * @param type - The chosen visitor type (undefined until chosen).
+ * @param cfg - The visitor identifier setting.
+ * @param rules - Flow and config facts (defaults: consent on review, type's own photo flag).
  * @returns `true` when the step's requirements are met. The photo step passes without a photo
  *   only when the type does not require one.
  */
@@ -113,7 +130,9 @@ export function canProceed(
   state: CheckInState,
   type: VisitorType | undefined,
   cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
+  rules: StepRules = {},
 ): boolean {
+  const photoRequired = rules.photoRequired ?? type?.photoRequired ?? false;
   switch (state.step) {
     case 'mobile':
       return (
@@ -124,32 +143,50 @@ export function canProceed(
     case 'type':
       return !!type;
     case 'photo':
-      return !!state.photoFileId || (!!type && !type.photoRequired);
+      return !!state.photoFileId || (!!type && !photoRequired);
     case 'details':
       return (
         state.fullName.trim().length >= 2 &&
         // With a non-mobile identifier the details step also collects the mobile number.
         (cfg.type === 'MOBILE' || isValidMobile(state.mobile)) &&
         !!type &&
-        validateCustomData(type.form.definition, state.customData).ok
+        validateCustomData(type.form.definition, state.customData, rules.context).ok
       );
     case 'host':
       return !!state.host && state.purpose.trim().length > 0;
+    case 'consent':
+      return state.consent;
     case 'review':
-      return state.consent && !!type;
+      // The answers are checked once more with the full visit context (the purpose is known now):
+      // a show-if rule on `visit.purpose` can reveal a required field after the details step.
+      return (
+        !!type &&
+        (rules.consentOnReview === false || state.consent) &&
+        validateCustomData(type.form.definition, state.customData, rules.context).ok
+      );
   }
 }
 
-/** The step after `step`, or the same step at the end. */
-export function nextStep(step: StepId): StepId {
-  const i = STEP_ORDER.indexOf(step);
-  return STEP_ORDER[Math.min(i + 1, STEP_ORDER.length - 1)] as StepId;
+/**
+ * The screen after `step`, or the same screen at the end.
+ *
+ * @param step - Current screen.
+ * @param order - The screens that apply (default: the built-in order).
+ */
+export function nextStep(step: StepId, order: readonly StepId[] = STEP_ORDER): StepId {
+  const i = order.indexOf(step);
+  return order[Math.min(i + 1, order.length - 1)] ?? step;
 }
 
-/** The step before `step`, or the same step at the start. */
-export function prevStep(step: StepId): StepId {
-  const i = STEP_ORDER.indexOf(step);
-  return STEP_ORDER[Math.max(i - 1, 0)] as StepId;
+/**
+ * The screen before `step`, or the same screen at the start.
+ *
+ * @param step - Current screen.
+ * @param order - The screens that apply (default: the built-in order).
+ */
+export function prevStep(step: StepId, order: readonly StepId[] = STEP_ORDER): StepId {
+  const i = order.indexOf(step);
+  return order[Math.max(i - 1, 0)] ?? step;
 }
 
 /**
@@ -206,17 +243,36 @@ export function quickNext(
   state: CheckInState,
   type: VisitorType | undefined,
   cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
+  rules: StepRules & { screens?: readonly StepId[] } = {},
 ): StepId {
   if (!type) return 'type';
-  if (type.photoRequired && !state.photoFileId) return 'photo';
-  if (
-    state.fullName.trim().length < 2 ||
-    (cfg.type !== 'MOBILE' && !isValidMobile(state.mobile)) ||
-    !validateCustomData(type.form.definition, state.customData).ok
-  ) {
-    return 'details';
+  const photoRequired = rules.photoRequired ?? type.photoRequired;
+  const screens = rules.screens ?? STEP_ORDER;
+  // The first screen after the identifier that still needs the guard; the review is the end.
+  for (const screen of screens) {
+    switch (screen) {
+      case 'photo':
+        if (photoRequired && !state.photoFileId) return 'photo';
+        break;
+      case 'details':
+        if (
+          state.fullName.trim().length < 2 ||
+          (cfg.type !== 'MOBILE' && !isValidMobile(state.mobile)) ||
+          !validateCustomData(type.form.definition, state.customData, rules.context).ok
+        ) {
+          return 'details';
+        }
+        break;
+      case 'host':
+        if (!state.host) return 'host';
+        break;
+      case 'consent':
+        return 'consent';
+      default:
+        break;
+    }
   }
-  return state.host ? 'review' : 'host';
+  return 'review';
 }
 
 /** Builds the `POST /visits` body. Call only when the state is complete (review step). */
@@ -224,8 +280,11 @@ export function buildCreateVisit(
   state: CheckInState,
   type: VisitorType,
   cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
+  context?: FormRuleContext,
 ): CreateVisit {
-  const result = validateCustomData(type.form.definition, state.customData);
+  // Same visit context as the server uses, so fields hidden by a show-if rule are dropped here
+  // exactly as there (client = server parity, contracts/forms.ts).
+  const result = validateCustomData(type.form.definition, state.customData, context);
   return {
     visitorTypeId: type.id,
     mobile: state.mobile,
@@ -235,8 +294,42 @@ export function buildCreateVisit(
     ...(state.photoFileId ? { photoFileId: state.photoFileId } : {}),
     hostEmployeeId: (state.host as HostChoice).id,
     purpose: state.purpose.trim(),
+    ...(state.purposeItemId ? { purposeItemId: state.purposeItemId } : {}),
     customData: result.ok ? result.data : {},
     formVersionId: type.form.versionId,
     consent: true,
   };
+}
+
+/**
+ * The starting state of the check-in of a pre-invited person (ADR-038, ADR-039): name, mobile,
+ * visitor type, host, purpose and the form's empty answers come from the host's invite, so the guard
+ * goes straight to the photo (the first screen after the identifier and type) and then to details.
+ * When the tenant identifies visitors by something other than the mobile number, the identifier
+ * cannot be known from the invite, so the guard still starts at the identifier screen (name and
+ * mobile stay pre-filled) and the type screen is shown too.
+ *
+ * @param invite - The expected person from `GET /visits/expected`.
+ * @param types - Active visitor types (the invited type must be among them).
+ * @param cfg - The visitor identifier setting.
+ * @returns The state to start the runner with.
+ */
+export function prefillFromInvite(
+  invite: ExpectedVisit,
+  types: readonly VisitorType[],
+  cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
+): CheckInState {
+  const type = types.find((t) => t.id === invite.visitorType.id);
+  const base: CheckInState = {
+    ...EMPTY_CHECKIN,
+    mobile: invite.mobile,
+    fullName: invite.name,
+    typeId: type?.id ?? null,
+    customData: type ? initialCustomData(type.form.definition, undefined) : {},
+    host: { id: invite.host.id, name: invite.host.name, department: invite.host.department },
+    purpose: invite.purpose,
+    purposeItemId: invite.purposeItemId,
+  };
+  if (cfg.type !== 'MOBILE' || !type) return base;
+  return { ...base, identifier: invite.mobile, step: 'photo' };
 }

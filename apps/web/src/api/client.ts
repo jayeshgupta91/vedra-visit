@@ -19,6 +19,12 @@
  *
  * Errors are normalised into `ApiRequestError` carrying the contract `code`; UI text is chosen
  * from the code, never from the server message (see `errorLabelKey`).
+ *
+ * Connection failures all have `status` 0 and one of three codes (see `isConnectionError`):
+ *   - `OFFLINE`: the browser knows it has no network. Nothing is sent, so nothing was saved.
+ *   - `TIMEOUT`: no answer within the time limit. The request may or may not have reached the server.
+ *   - `NETWORK_ERROR`: the request failed in transport (server down, connection dropped mid-way).
+ * Requests never hang forever: every call has a time limit (`timeoutMs`).
  */
 import type { AuthTokenResponse } from '@entrygate/shared';
 import { validateResponse } from './contracts';
@@ -31,7 +37,7 @@ export const API_BASE = '/api/v1';
 export class ApiRequestError extends Error {
   /** HTTP status, or 0 when the server could not be reached. */
   readonly status: number;
-  /** Contract error code, e.g. `INVALID_CREDENTIALS`; `NETWORK_ERROR` for transport failures. */
+  /** Contract error code, e.g. `INVALID_CREDENTIALS`; `OFFLINE`, `TIMEOUT`, `NETWORK_ERROR` for connection failures. */
   readonly code: string;
   /** Optional structured detail (validation issues). */
   readonly details?: unknown;
@@ -111,11 +117,52 @@ export interface ApiRequestOptions {
   validate?: 'AuthTokenResponseSchema' | 'AuthUserSchema';
   /** Abort signal from TanStack Query. */
   signal?: AbortSignal;
+  /** Time limit for the response headers, in ms; default {@link DEFAULT_TIMEOUT_MS}. */
+  timeoutMs?: number;
   /** Called with the response headers of a successful call (e.g. `Content-Disposition` of a download). */
   onHeaders?: (headers: Headers) => void;
+  /**
+   * Treat `304 Not Modified` as success and resolve with `undefined` (conditional GETs such as the
+   * config snapshot, which sends `If-None-Match` itself). Without it a 304 is an error.
+   */
+  allowNotModified?: boolean;
 }
 
+/**
+ * Default time limit for a request to get its response headers. Long jobs (CSV import, exports)
+ * pass a larger `timeoutMs`; the nginx proxy limits are in deploy/vps/nginx-entrygate.conf.
+ */
+export const DEFAULT_TIMEOUT_MS = 20_000;
+
+/**
+ * True for failures where no real answer came from the server: the device is offline, the server
+ * is unreachable or it did not answer in time. Screens show a connection message for these and
+ * the startup check offers a retry instead of the login form.
+ *
+ * @param error - Anything thrown by an API call.
+ * @returns True for `OFFLINE`, `TIMEOUT` and `NETWORK_ERROR`.
+ */
+export function isConnectionError(error: unknown): error is ApiRequestError {
+  return error instanceof ApiRequestError && error.status === 0;
+}
+
+/**
+ * Sends one HTTP request. Fails fast when the browser reports no network, so a check-in is never
+ * left pending with no message. The time limit and the caller's cancel signal both abort the fetch.
+ *
+ * @param path - Path below `/api/v1`.
+ * @param opts - Request options.
+ * @returns The raw response (its body is still unread).
+ * @throws ApiRequestError with status 0 and code OFFLINE, TIMEOUT or NETWORK_ERROR; the caller's
+ *   AbortError is rethrown unchanged when the caller cancelled.
+ */
 async function send(path: string, opts: ApiRequestOptions): Promise<Response> {
+  // navigator.onLine is only a hint (Wi-Fi without internet still says "online"), but "offline" is
+  // reliable: nothing can leave the device, so do not even try.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new ApiRequestError(0, 'OFFLINE', 'The device is offline');
+  }
+
   const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
   const headers: Record<string, string> = {
     Accept: opts.responseType === 'blob' ? '*/*' : 'application/json',
@@ -124,6 +171,18 @@ async function send(path: string, opts: ApiRequestOptions): Promise<Response> {
   if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   const token = accessToken;
   if (opts.auth !== false && token) headers['Authorization'] = `Bearer ${token}`;
+
+  // One controller for both the time limit and the caller's cancel signal, so a hung connection
+  // cannot keep a spinner (or a check-in button) busy forever.
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const forwardCancel = (): void => controller.abort();
+  opts.signal?.addEventListener('abort', forwardCancel, { once: true });
+
   try {
     return await fetchImpl(`${API_BASE}${path}`, {
       method: opts.method ?? 'GET',
@@ -136,11 +195,17 @@ async function send(path: string, opts: ApiRequestOptions): Promise<Response> {
             : JSON.stringify(opts.body),
       // Same-origin (proxy) so the httpOnly refresh cookie is sent and set.
       credentials: 'same-origin',
-      signal: opts.signal,
+      signal: controller.signal,
     });
   } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+    // The caller (TanStack Query) cancelled: let it see its own AbortError, not a network error.
+    if (opts.signal?.aborted) throw cause;
+    if (timedOut) throw new ApiRequestError(0, 'TIMEOUT', 'The server did not answer in time');
     throw new ApiRequestError(0, 'NETWORK_ERROR', 'Cannot reach the server');
+  } finally {
+    // Cleared once headers arrive: the body of a download is read without a time limit.
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', forwardCancel);
   }
 }
 
@@ -236,6 +301,7 @@ export async function apiRequest<T = unknown>(
     response = await send(path, opts);
   }
 
+  if (response.status === 304 && opts.allowNotModified) return undefined as T;
   if (!response.ok) throw await toError(response);
   opts.onHeaders?.(response.headers);
   if (response.status === 204) return undefined as T;

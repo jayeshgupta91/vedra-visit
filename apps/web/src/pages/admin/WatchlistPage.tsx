@@ -15,7 +15,6 @@ import { Button, Flex, Input, Select, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { WatchlistActionType, WatchlistEntry } from '@entrygate/shared';
-import { errorLabelKey } from '@/api/errors';
 import { useWatchlist } from '@/api/security';
 import { ActionButton, ActiveTag, ResponsiveList } from '@/features/admin/users/listParts';
 import { WatchlistActionTag } from '@/features/security/WatchlistActionTag';
@@ -167,9 +166,15 @@ export default function WatchlistPage() {
           rows={list.data}
           columns={columns}
           loading={list.isLoading}
-          errorText={list.isError ? t(errorLabelKey(list.error)) : undefined}
+          error={list.isError ? list.error : undefined}
           onRetry={() => void list.refetch()}
           emptyText={hasFilters ? t('watchlist.empty.filtered') : t('watchlist.empty')}
+          emptyHint={hasFilters ? t('empty.tryOther') : t('watchlist.empty.hint')}
+          emptyAction={
+            hasFilters
+              ? undefined
+              : { label: t('watchlist.add'), icon: <PlusOutlined />, onClick: () => setDrawer({}) }
+          }
           renderCard={(e) => (
             <Flex vertical gap={8}>
               <Flex justify="space-between" align="start" gap={8}>

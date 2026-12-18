@@ -6,12 +6,11 @@
  * behind them. The provider component lives in `LabelProvider.tsx` (react-refresh wants
  * component files to export only components).
  *
- * Resolution order for a key: tenant override (TODO(step-2)) → selected language → English →
- * the key itself (so a missing label is visible but never crashes the screen).
+ * Resolution order for a key: tenant override (label_overrides, from the config snapshot) →
+ * selected language → English → the key itself (so a missing label is visible but never crashes the screen).
  */
 import { createContext, useCallback, useContext } from 'react';
 import { en, type LabelDictionary, type LabelKey } from './en';
-import { hi } from './hi';
 
 /** Languages the app can show. */
 export type Language = 'en' | 'hi';
@@ -19,9 +18,14 @@ export type Language = 'en' | 'hi';
 /** All supported languages, in display order. */
 export const LANGUAGES: readonly Language[] = ['en', 'hi'];
 
-const DICTIONARIES: Record<Language, LabelDictionary> = { en, hi };
+/**
+ * The built-in dictionary per language. Hindi is NOT bundled here: it is a separate chunk loaded by
+ * {@link loadLanguage} when Hindi is selected, so English-only tablets do not download it and the
+ * guard route stays within its size budget (CONVENTIONS §7).
+ */
+const DICTIONARIES: Record<Language, LabelDictionary> = { en, hi: {} };
 
-/** Lazy-loaded label groups (see screens.ts); consulted after the core dictionaries. */
+/** Lazy-loaded label groups (see screens.ts, loadLanguage); consulted after the core dictionaries. */
 const EXTRA: Record<Language, Record<string, string>> = { en: {}, hi: {} };
 
 /**
@@ -35,6 +39,37 @@ export function registerLabels(
   dictionary: Readonly<Record<string, string>>,
 ): void {
   Object.assign(EXTRA[language], dictionary);
+}
+
+let hindiLoading: Promise<void> | null = null;
+
+/**
+ * Makes sure the labels of a language are available. English is always bundled; Hindi (core and
+ * screens, `hi.ts` + `hiScreens.ts`) is fetched once on first use. Until it arrives the resolver
+ * falls back to English, so a screen is never blank.
+ *
+ * @param language - The language about to be shown.
+ */
+export function loadLanguage(language: Language): Promise<void> {
+  if (language !== 'hi') return Promise.resolve();
+  hindiLoading ??= Promise.all([
+    import('./hi'),
+    import('./hiScreens'),
+    import('./hiRegistry'),
+    import('./hiAdmin7'),
+  ])
+    .then(([core, screens, registry, admin7]) => {
+      registerLabels('hi', core.hi);
+      registerLabels('hi', screens.hiScreens);
+      registerLabels('hi', registry.hiRegistry);
+      registerLabels('hi', admin7.hiAdmin7);
+    })
+    .catch((error: unknown) => {
+      // Offline at that moment: allow a later attempt, keep showing English.
+      hindiLoading = null;
+      throw error;
+    });
+  return hindiLoading;
 }
 
 /** Values for `{placeholder}` markers inside a label. */
@@ -75,12 +110,18 @@ export interface LabelContextValue {
   language: Language;
   /** Switches the language and remembers it on this device. */
   setLanguage: (language: Language) => void;
+  /** Tenant label overrides for the selected language (config snapshot); win over every dictionary. */
+  overrides: LabelDictionary;
+  /** Languages the tenant offers (`i18n.enabledLocales`); the switcher shows only these. */
+  enabledLanguages: readonly Language[];
 }
 
 /** Defaults to English with a no-op setter, so components render without a provider (tests). */
 export const LabelContext = createContext<LabelContextValue>({
   language: 'en',
   setLanguage: () => undefined,
+  overrides: {},
+  enabledLanguages: LANGUAGES,
 });
 
 /**
@@ -90,8 +131,8 @@ export const LabelContext = createContext<LabelContextValue>({
  * @param vars - Optional placeholder values.
  */
 export function useLabel(key: LabelKey, vars?: LabelVars): string {
-  const { language } = useContext(LabelContext);
-  return resolveLabel(language, key, vars);
+  const { language, overrides } = useContext(LabelContext);
+  return resolveLabel(language, key, vars, overrides);
 }
 
 /**
@@ -99,11 +140,14 @@ export function useLabel(key: LabelKey, vars?: LabelVars): string {
  * from config, error code lookups). Hooks cannot be called in loops, this can.
  */
 export function useLabels(): (key: LabelKey, vars?: LabelVars) => string {
-  const { language } = useContext(LabelContext);
-  return useCallback((key, vars) => resolveLabel(language, key, vars), [language]);
+  const { language, overrides } = useContext(LabelContext);
+  return useCallback(
+    (key, vars) => resolveLabel(language, key, vars, overrides),
+    [language, overrides],
+  );
 }
 
-/** The selected language and its setter (language switcher, dayjs/antd locale). */
+/** The selected language, its setter, the tenant overrides and the offered languages. */
 export function useLanguage(): LabelContextValue {
   return useContext(LabelContext);
 }

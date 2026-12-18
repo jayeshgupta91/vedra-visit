@@ -3,9 +3,13 @@
  * @module auth
  *
  * Pure lockout rules (SYSTEM_DESIGN §10), separated from the DB code so they are unit-tested:
- *   - a failed login increments `users.failed_login_count` (atomically, in SQL);
- *   - when the count reaches `maxAttempts`, `locked_until = now + lockMinutes` and the counter
- *     restarts at 0, so after the lock expires the user gets a fresh set of attempts;
+ *   - every login attempt on an unlocked account increments `users.failed_login_count`
+ *     atomically in SQL BEFORE the secret is verified (AuthService.reserveAttempt, review #2), so
+ *     concurrent attempts get distinct numbers; `failedCount` below is that number;
+ *   - when a failed attempt's number reaches `maxAttempts`, `locked_until = now + lockMinutes`
+ *     and the counter restarts at 0, so after the lock expires the user gets a fresh set of
+ *     attempts; an attempt numbered above `maxAttempts` (a parallel burst) fails and locks
+ *     whatever its secret;
  *   - while `locked_until` is in the future every login is refused with 423 ACCOUNT_LOCKED,
  *     even with the right password;
  *   - a successful login resets the counter and clears the lock.

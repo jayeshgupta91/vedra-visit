@@ -38,10 +38,10 @@ const EmployeeImportModal = lazy(() =>
 type ActiveFilter = 'all' | 'true' | 'false';
 
 /** Employees (hosts) tab. */
-export function EmployeesTab() {
+export function EmployeesTab({ initialSearch = '' }: { initialSearch?: string }) {
   const t = useLabels();
   const [messageApi, holder] = message.useMessage();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [siteId, setSiteId] = useState<string | undefined>();
   const [active, setActive] = useState<ActiveFilter>('all');
   const [drawer, setDrawer] = useState<{ employee?: EmployeeAdmin } | null>(null);
@@ -210,9 +210,15 @@ export function EmployeesTab() {
         rows={list.data}
         columns={columns}
         loading={list.isLoading}
-        errorText={list.isError ? t(errorLabelKey(list.error)) : undefined}
+        error={list.isError ? list.error : undefined}
         onRetry={() => void list.refetch()}
         emptyText={hasFilters ? t('users.empty.filtered') : t('users.empty.emp')}
+        emptyHint={hasFilters ? t('empty.tryOther') : t('users.empty.emp.hint')}
+        emptyAction={
+          hasFilters
+            ? undefined
+            : { label: t('users.emp.add'), icon: <PlusOutlined />, onClick: () => setDrawer({}) }
+        }
         renderCard={(e) => (
           <Flex vertical gap={8}>
             <Flex justify="space-between" align="start" gap={8}>

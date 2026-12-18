@@ -27,7 +27,12 @@ import {
   type RoleCode,
 } from '@entrygate/shared';
 import { API_BASE } from '../client';
+import { handleAdmin7Api } from './mockAdmin7';
 import { handleAdminUsersApi } from './mockAdminUsers';
+import { handleConfigApi } from './mockConfig';
+import { handleInvitesApi } from './mockInvites';
+import { afterMockRequest, handleLiveApi } from './mockLive';
+import { emitMockEvent } from './mockEvents';
 import { handleOrgAdminApi } from './mockOrgAdmin';
 import { handleSecurityApi } from './mockSecurity';
 import { handleVisitsApi } from './mockVisits';
@@ -84,6 +89,35 @@ function writeSession(id: string | null): void {
     else sessionStorage.removeItem(SESSION_KEY);
   } catch {
     // sessionStorage unavailable: the session just won't survive a reload.
+  }
+}
+
+/**
+ * Tells the other tabs what changed, like the real server's event stream (live/LiveSync.tsx): a
+ * successful write to configuration sends `config.changed`, one to a visit or approval sends
+ * `visit.updated`. Payloads carry ids only; the placeholder ids are enough for the screens, which
+ * refetch what they show.
+ */
+function broadcastChange(method: string, path: string, status: number): void {
+  if (method === 'GET' || status >= 300) return;
+  const site = MOCK_SITES[0]?.id ?? null;
+  if (
+    /^\/admin\/(config|forms|checkin-flows|badge-templates|lookups|labels|visitor-types|approval-policies|notification-rules|notification-templates|channels|presets)/.test(
+      path,
+    )
+  ) {
+    emitMockEvent('config.changed', { version: Date.now(), siteId: null });
+  } else if (path.startsWith('/invites')) {
+    emitMockEvent('invite.updated', {
+      inviteId: '00000000-0000-4000-8000-000000000000',
+      siteId: site,
+    });
+  } else if (path.startsWith('/visits') || path.startsWith('/approvals')) {
+    emitMockEvent('visit.updated', {
+      visitId: '00000000-0000-4000-8000-000000000000',
+      siteId: site,
+      status: 'UPDATED',
+    });
   }
 }
 
@@ -213,12 +247,21 @@ export function createMockFetch(options: MockFetchOptions = {}) {
       const request = { method, path, query, headers, body, account };
       // Org set-up first (sites, roles, import, the gate list), then people admin (it also answers
       // the host picker from the same employee state).
+      // Invites first: `/visits/expected` and the invited arrival must not fall into the visit-id routes.
       const response =
+        handleInvitesApi(request) ??
+        handleAdmin7Api(request) ??
+        handleConfigApi(request) ??
         handleOrgAdminApi(request) ??
         handleAdminUsersApi(request) ??
         handleSecurityApi(request) ??
+        handleLiveApi(request) ??
         handleVisitsApi(request);
-      if (response) return response;
+      if (response) {
+        // Notifications a real server's router would create (host asked, guards told).
+        afterMockRequest(request, response.status);
+        return response;
+      }
     } else if (path !== '/me' && !path.startsWith('/auth/')) {
       return error(401, ErrorCode.UNAUTHENTICATED, 'Not logged in');
     }
@@ -232,12 +275,9 @@ export function createMockFetch(options: MockFetchOptions = {}) {
     const [path = '', queryString = ''] = input.slice(API_BASE.length).split('?');
     const headers = new Headers(init?.headers);
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
-    return handle(
-      (init?.method ?? 'GET').toUpperCase(),
-      path,
-      headers,
-      body,
-      new URLSearchParams(queryString),
-    );
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const response = handle(method, path, headers, body, new URLSearchParams(queryString));
+    broadcastChange(method, path, response.status);
+    return response;
   };
 }

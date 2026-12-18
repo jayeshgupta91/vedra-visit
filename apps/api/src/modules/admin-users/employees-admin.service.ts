@@ -8,6 +8,13 @@
  * employee's site as its only site, and a PIN. That login is created here (on create with a
  * `pin`, or later with `POST /admin/employees/:id/pin`), never on the staff screen.
  *
+ * Login role (ADR-041): HOST by default; `loginRoleId` on create (with a pin) or update picks
+ * another, e.g. ADMIN or a custom "Director" role, so one code + PIN is admin AND host (the
+ * employee link keeps the host screens). The role passes the staff screen's assignability
+ * check plus no-escalation (the actor must hold all its permissions); SUPER_ADMIN never. A
+ * change revokes the login's sessions so the new permissions apply at the next sign-in, and an
+ * admin cannot change their own login's role.
+ *
  * Keeping the two rows in step, in the same transaction as the change:
  *   - the employee's code is immutable (it is the login id);
  *   - a site or name change is copied to the linked user (`site_ids`: the old site is
@@ -23,6 +30,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   AdminPeopleErrorCode,
+  RoleCode,
   type CreateEmployee,
   type EmployeeAdmin,
   type EmployeeAdminQuery,
@@ -40,6 +48,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { PasswordHasher } from '../auth/credentials.js';
 import { userAuditLabel } from '../users/users.service.js';
 import {
+  assertAssignableRole,
   assertEmployeeCodeFree,
   assertSitesExist,
   cannotModifySelf,
@@ -72,7 +81,7 @@ const EMPLOYEE_INCLUDE = {
       pinHash: true,
       siteIds: true,
       isActive: true,
-      role: { select: { code: true } },
+      role: { select: { id: true, code: true, name: true } },
     },
   },
 } as const;
@@ -104,6 +113,7 @@ export function toEmployeeAdmin(row: EmployeeRow): EmployeeAdmin {
     manager: row.manager,
     isActive: row.isActive,
     canLogin: Boolean(row.user?.isActive && row.user.pinHash && row.user.employeeCode),
+    login: row.user ? { userId: row.user.id, role: row.user.role } : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -191,11 +201,13 @@ export class EmployeesAdminService {
   }
 
   /**
-   * `POST /admin/employees`. With `pin`, the HOST login is created in the same transaction.
+   * `POST /admin/employees`. With `pin`, the login is created in the same transaction, with
+   * `loginRoleId` as its role (HOST when absent).
    *
    * @param body - Validated body (code upper-cased).
    * @returns The new employee.
-   * @throws 400 SITE_NOT_FOUND / MANAGER_NOT_FOUND, 409 EMPLOYEE_CODE_TAKEN.
+   * @throws 400 SITE_NOT_FOUND / MANAGER_NOT_FOUND / ROLE_NOT_ASSIGNABLE,
+   *         403 ROLE_NOT_ASSIGNABLE (escalation), 409 EMPLOYEE_CODE_TAKEN.
    * @sideeffect Audit `ADMIN.EMPLOYEE_CREATED` (+ `ADMIN.USER_CREATED` with a PIN).
    */
   async create(body: CreateEmployee): Promise<EmployeeAdmin> {
@@ -225,7 +237,7 @@ export class EmployeesAdminService {
         changes: diff(null, employeeAuditSnapshot(data), { redact: EMPLOYEE_REDACTED_FIELDS }),
         meta: { loginCreated: pinHash !== null },
       });
-      if (pinHash) await this.createHostLogin(tx, { id, ...data }, pinHash);
+      if (pinHash) await this.createHostLogin(tx, { id, ...data }, pinHash, body.loginRoleId);
     });
     return this.get(id);
   }
@@ -236,13 +248,19 @@ export class EmployeesAdminService {
    * @param id   - Employee id.
    * @param body - Validated body.
    * @returns The updated employee.
-   * @throws 404 EMPLOYEE_NOT_FOUND, 400 SITE_NOT_FOUND / MANAGER_NOT_FOUND / MANAGER_CYCLE.
+   * @throws 404 EMPLOYEE_NOT_FOUND, 400 SITE_NOT_FOUND / MANAGER_NOT_FOUND / MANAGER_CYCLE /
+   *         ROLE_NOT_ASSIGNABLE, 403 ROLE_NOT_ASSIGNABLE (escalation), 409 EMPLOYEE_NO_LOGIN /
+   *         CANNOT_MODIFY_SELF (login role).
    * @sideeffect Audit `ADMIN.EMPLOYEE_UPDATED` (+ `ADMIN.USER_UPDATED` when the linked login's
-   *             name or sites follow). Nothing is written when nothing changed.
+   *             name, sites or role change; a role change also revokes its sessions). Nothing is
+   *             written when nothing changed.
    */
   async update(id: string, body: UpdateEmployee): Promise<EmployeeAdmin> {
     await this.inTransaction(async (tx) => {
       const current = await this.load(tx, id);
+      // The role first, so a refused role fails before the profile is written (the transaction
+      // would roll back either way). syncLinkedUser below diffs name/sites only.
+      if (body.loginRoleId !== undefined) await this.changeLoginRole(tx, current, body.loginRoleId);
       await assertSitesExist(tx, [body.siteId]);
       const managerId = body.managerId ?? null;
       if (managerId && managerId !== current.managerId) {
@@ -384,13 +402,72 @@ export class EmployeesAdminService {
 
   // ─── internals ───────────────────────────────────────────────────────────────────────────
 
-  /** Creates the HOST login of an employee and records `ADMIN.USER_CREATED`. */
+  /**
+   * The role an employee's login may get: HOST, or a staff role whose permissions the actor
+   * holds (never SUPER_ADMIN).
+   *
+   * @throws AppException 400 / 403 ROLE_NOT_ASSIGNABLE.
+   */
+  private loginRole(tx: TenantTx, roleId: string): Promise<{ id: string; code: string; name: string }> {
+    return assertAssignableRole(tx, roleId, {
+      allowHost: true,
+      held: requirePrincipal().permissions,
+    });
+  }
+
+  /**
+   * Changes the role of the employee's login, revokes its sessions and records
+   * `ADMIN.USER_UPDATED` (role code only). No-op when the role is unchanged.
+   *
+   * @throws 409 EMPLOYEE_NO_LOGIN (no login yet: set a PIN first), 409 CANNOT_MODIFY_SELF,
+   *         400 / 403 ROLE_NOT_ASSIGNABLE (also for a SUPER_ADMIN login).
+   */
+  private async changeLoginRole(tx: TenantTx, employee: EmployeeRow, roleId: string): Promise<void> {
+    const user = employee.user;
+    if (!user) {
+      // Simpler than creating a login here: the PIN is set on its own endpoint, and the drawer
+      // shows the role picker of an existing employee only once they have a login.
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        AdminPeopleErrorCode.EMPLOYEE_NO_LOGIN,
+        'This employee has no login yet. Set a PIN first, then choose the login role.',
+      );
+    }
+    if (user.role.id === roleId) return;
+    if (user.id === requirePrincipal().userId) throw cannotModifySelf('change the role of');
+    // A SUPER_ADMIN login linked to an employee belongs to the Vedra Tech operator.
+    if (user.role.code === RoleCode.SUPER_ADMIN) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        AdminPeopleErrorCode.ROLE_NOT_ASSIGNABLE,
+        'The role of this login cannot be changed here.',
+      );
+    }
+    const role = await this.loginRole(tx, roleId);
+    await tx.user.update({ where: { id: user.id }, data: { roleId: role.id } });
+    // The permission guard re-reads permissions per request, but the web app's /me copy (which
+    // screens it shows) is from sign-in: ending the sessions makes both agree at the next one.
+    const sessionsRevoked = await this.auth.revokeUserSessions(tx, user.id, 'ROLE_CHANGED');
+    await this.audit.record(tx, {
+      action: 'ADMIN.USER_UPDATED',
+      entity: 'User',
+      entityId: user.id,
+      entityLabel: userAuditLabel({ employeeCode: user.employeeCode, role }),
+      changes: diff(linkedUserSnapshot(user), linkedUserSnapshot({ ...user, role }), {
+        redact: STAFF_REDACTED_FIELDS,
+      }),
+      meta: { employeeId: employee.id, roleId: role.id, sessionsRevoked },
+    });
+  }
+
+  /** Creates the login of an employee (HOST unless `roleId`) and records `ADMIN.USER_CREATED`. */
   private async createHostLogin(
     tx: TenantTx,
     employee: { id: string; code: string; name: string; siteId: string },
     pinHash: string,
+    roleId?: string,
   ): Promise<void> {
-    const role = await hostRole(tx);
+    const role = roleId ? await this.loginRole(tx, roleId) : await hostRole(tx);
     const userId = uuidv7();
     const data = {
       name: employee.name,

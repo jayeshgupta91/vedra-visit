@@ -224,9 +224,7 @@ describe('Edit visit', () => {
     await userEvent.type(screen.getByLabelText(/Reason for the change/), 'Stock count took longer');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('The visit was updated.')).toBeInTheDocument();
-    const after = await apiRequest<{ overstay: boolean; expectedOutAt: string }>(
-      `/visits/${ARUN}`,
-    );
+    const after = await apiRequest<{ overstay: boolean; expectedOutAt: string }>(`/visits/${ARUN}`);
     expect(after.overstay).toBe(false);
     expect(new Date(after.expectedOutAt).getTime()).toBeGreaterThan(Date.now());
     await waitFor(() => expect(screen.queryByText('Overstaying')).toBeNull());

@@ -137,6 +137,15 @@ describe('audit snapshots', () => {
     expect(changes).toEqual([]);
   });
 
+  it('a host link records only the employee id', () => {
+    const changes = diff(
+      staffAuditSnapshot(staff),
+      staffAuditSnapshot({ ...staff, employeeId: 'emp-1' }),
+      { redact: STAFF_REDACTED_FIELDS },
+    );
+    expect(changes).toEqual([{ field: 'linkedEmployeeId', from: null, to: 'emp-1' }]);
+  });
+
   it('an employee snapshot masks name, contact and department', () => {
     const e = {
       code: 'E9',

@@ -10,7 +10,8 @@
 #     database `vedravisit` (UTC; CONNECT revoked from everyone else, so cozy roles can't reach it and
 #     entrygate roles can't reach cozy's databases)
 #   - /srv/entrygate/{releases,shared}, /var/lib/entrygate/uploads (private, not web-served),
-#     /var/backups/entrygate
+#     /var/lib/entrygate/audit-archive (signed audit archive files; outside the release folders,
+#     which deploys delete), /var/backups/entrygate
 #   - /srv/entrygate/shared/api.env (runtime secrets, 600 entrygate)
 #   - /srv/entrygate/shared/migrate.env (owner password, 600 ROOT: the API user can't read it)
 #   - backup cron (04:00, root) and the Nginx site
@@ -22,6 +23,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP_USER=entrygate
 BASE=/srv/entrygate
 UPLOADS=/var/lib/entrygate/uploads
+AUDIT_ARCHIVE=/var/lib/entrygate/audit-archive
 # Database name on the server is `vedravisit` (user's choice, 2026-12-17). The roles keep their
 # `entrygate_*` names because the migrations reference `entrygate_app` (append-only audit grants).
 DB=vedravisit
@@ -44,6 +46,8 @@ install -d -o "$APP_USER" -g "$APP_USER" -m 755 "$BASE" "$BASE/releases"
 install -d -o "$APP_USER" -g "$APP_USER" -m 711 "$BASE/shared"
 # Photos are private: only the API (user entrygate) reads them; Nginx never serves this folder.
 install -d -o "$APP_USER" -g "$APP_USER" -m 700 /var/lib/entrygate "$UPLOADS"
+# Audit archive files (nightly AUDIT_ARCHIVE job): must survive deploys, so never under a release.
+install -d -o "$APP_USER" -g "$APP_USER" -m 700 "$AUDIT_ARCHIVE"
 install -d -o root -g root -m 700 /var/backups/entrygate
 
 echo "==> Postgres roles and database"
@@ -95,6 +99,7 @@ JWT_REFRESH_SECRET=$(hex 32)
 ID_HASH_KEY=$(hex 32)
 CONFIG_ENCRYPTION_KEY=$(hex 32)
 UPLOAD_DIR=$UPLOADS
+AUDIT_ARCHIVE_DIR=$AUDIT_ARCHIVE
 VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=
 VAPID_SUBJECT=
@@ -104,6 +109,9 @@ EOF
   ( umask 077; echo "MIGRATION_DATABASE_URL=postgresql://$OWNER:$OWNER_PW@localhost:5432/$DB" > "$MIGRATE_ENV" )
   chown root:root "$MIGRATE_ENV"; chmod 600 "$MIGRATE_ENV"
 fi
+# Older api.env files predate the archive job: add the setting once, keep everything else as is.
+# Without it the API's default ./var/audit-archive would land inside the release folder.
+grep -q '^AUDIT_ARCHIVE_DIR=' "$ENV_FILE" || echo "AUDIT_ARCHIVE_DIR=$AUDIT_ARCHIVE" >> "$ENV_FILE"
 
 echo "==> PM2 boot service for $APP_USER"
 PM2_BIN=$(command -v pm2)

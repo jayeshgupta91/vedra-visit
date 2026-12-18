@@ -17,6 +17,11 @@
  * or a deactivation revokes the user's sessions (AuthService.revokeUserSessions), which also
  * kills their live access tokens. An admin acting on their own account keeps the session they
  * are using.
+ *
+ * "Also a host": `employeeId` links a staff login to an employee record of the tenant (one
+ * login per employee, `users.employee_id` is unique), so an admin or any staff user can be a
+ * host, receive approvals and invite visitors. `canApprove` tells the UI whether the role can
+ * actually decide approvals.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
@@ -32,11 +37,12 @@ import { v7 as uuidv7 } from 'uuid';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
 import { requirePrincipal } from '../../common/context/site-scope.js';
-import { AppException } from '../../common/errors/app.exception.js';
+import { AppException, ValidationFailedException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { diff } from '../audit/audit-diff.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
+import { ConfigService } from '../config/config.service.js';
 import { PasswordHasher } from '../auth/credentials.js';
 import { isLocked } from '../auth/lockout.js';
 import { userAuditLabel } from '../users/users.service.js';
@@ -58,7 +64,15 @@ import {
 
 /** Relations loaded with a staff user. */
 const STAFF_INCLUDE = {
-  role: { select: { id: true, code: true, name: true } },
+  role: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      // Only the one grant `canApprove` needs, not the whole permission list.
+      permissions: { where: { permission: 'approval.decide' }, select: { permission: true } },
+    },
+  },
   employee: { select: { id: true, code: true, name: true } },
 } as const;
 
@@ -92,7 +106,7 @@ export function toStaffUser(
     email: row.email,
     phone: row.phone,
     employeeCode: row.employeeCode,
-    role: row.role,
+    role: { id: row.role.id, code: row.role.code, name: row.role.name },
     sites: row.siteIds.flatMap((id) => {
       const site = sites.get(id);
       return site ? [site] : [];
@@ -103,6 +117,7 @@ export function toStaffUser(
     isLocked: isLocked(row.lockedUntil, now),
     lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
     employee: row.employee,
+    canApprove: row.role.permissions.length > 0,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -129,7 +144,21 @@ export class StaffUsersService {
     private readonly audit: AuditService,
     private readonly hasher: PasswordHasher,
     private readonly auth: AuthService,
+    private readonly config: ConfigService,
   ) {}
+
+  /**
+   * Applies the tenant's password length (`auth.password.minLength`, ≥ 10) on top of the
+   * schema's fixed floor (NewPasswordSchema: 10+, a letter and a digit).
+   *
+   * @throws ValidationFailedException on `password`.
+   */
+  private async assertPasswordPolicy(password: string): Promise<void> {
+    const min = await this.config.resolve('auth.password.minLength', {});
+    if (password.length < min) {
+      throw new ValidationFailedException([{ path: 'password', message: `At least ${min} characters` }]);
+    }
+  }
 
   /**
    * `GET /admin/users`.
@@ -185,10 +214,12 @@ export class StaffUsersService {
    *
    * @param body - Validated body (has at least one login method).
    * @returns The new user.
-   * @throws 400 ROLE_NOT_ASSIGNABLE / SITE_NOT_FOUND, 409 EMAIL_TAKEN / EMPLOYEE_CODE_TAKEN.
+   * @throws 400 ROLE_NOT_ASSIGNABLE / SITE_NOT_FOUND, 409 EMAIL_TAKEN / EMPLOYEE_CODE_TAKEN,
+   *         404 EMPLOYEE_NOT_FOUND, 409 EMPLOYEE_INACTIVE / EMPLOYEE_ALREADY_LINKED.
    * @sideeffect Audit `ADMIN.USER_CREATED`.
    */
   async create(body: CreateStaffUser): Promise<StaffUser> {
+    if (body.password) await this.assertPasswordPolicy(body.password);
     const [passwordHash, pinHash] = await Promise.all([
       body.password ? this.hasher.hash(body.password) : null,
       body.pin ? this.hasher.hash(body.pin) : null,
@@ -199,7 +230,11 @@ export class StaffUsersService {
       const role = await assertAssignableRole(tx, body.roleId);
       const siteIds = await assertSitesExist(tx, body.siteIds);
       if (body.email) await assertEmailFree(tx, body.email);
-      if (body.employeeCode) await assertEmployeeCodeFree(tx, body.employeeCode);
+      const employeeId = body.employeeId ? await assertEmployeeLinkable(tx, body.employeeId) : null;
+      if (body.employeeCode) {
+        // The linked employee's own code is not a clash (an admin may sign in with it by PIN).
+        await assertEmployeeCodeFree(tx, body.employeeCode, { employeeId });
+      }
       const data = {
         name: body.name,
         email: body.email ?? null,
@@ -209,6 +244,7 @@ export class StaffUsersService {
         pinHash,
         siteIds,
         isActive: true,
+        employeeId,
       };
       await tx.user.create({ data: { id, tenantId, roleId: role.id, ...data } });
       await this.audit.record(tx, {
@@ -232,8 +268,10 @@ export class StaffUsersService {
    * @param id   - User id.
    * @param body - Validated body.
    * @returns The updated user.
+   * `employeeId` omitted keeps the host link, null removes it.
    * @throws 404 USER_NOT_FOUND, 409 CANNOT_MODIFY_SELF (own role), 400 ROLE_NOT_ASSIGNABLE /
-   *         SITE_NOT_FOUND / LOGIN_METHOD_REQUIRED, 409 EMAIL_TAKEN / EMPLOYEE_CODE_TAKEN.
+   *         SITE_NOT_FOUND / LOGIN_METHOD_REQUIRED, 409 EMAIL_TAKEN / EMPLOYEE_CODE_TAKEN,
+   *         404 EMPLOYEE_NOT_FOUND, 409 EMPLOYEE_INACTIVE / EMPLOYEE_ALREADY_LINKED.
    * @sideeffect Audit `ADMIN.USER_UPDATED` (nothing when nothing changed).
    */
   async update(id: string, body: UpdateStaffUser): Promise<StaffUser> {
@@ -248,12 +286,15 @@ export class StaffUsersService {
       const siteIds = await assertSitesExist(tx, body.siteIds);
       const email = body.email ?? null;
       const employeeCode = body.employeeCode ?? null;
+      // Omitted = keep the current link: screens that predate "Also a host" send no employeeId,
+      // and saving a profile there must not silently unlink the user. null = unlink.
+      let employeeId = current.employeeId;
+      if (body.employeeId !== undefined && body.employeeId !== current.employeeId) {
+        employeeId = body.employeeId ? await assertEmployeeLinkable(tx, body.employeeId, id) : null;
+      }
       if (email && email !== current.email) await assertEmailFree(tx, email, id);
-      if (employeeCode && employeeCode !== current.employeeCode) {
-        await assertEmployeeCodeFree(tx, employeeCode, {
-          userId: id,
-          employeeId: current.employeeId,
-        });
+      if (employeeCode && (employeeCode !== current.employeeCode || employeeId !== current.employeeId)) {
+        await assertEmployeeCodeFree(tx, employeeCode, { userId: id, employeeId });
       }
       const plan = planLoginMethods(current, { email, employeeCode });
       if (!plan.passwordLogin && !plan.pinLogin) {
@@ -271,6 +312,7 @@ export class StaffUsersService {
         passwordHash: plan.passwordHash,
         pinHash: plan.pinHash,
         siteIds,
+        employeeId,
       };
       const changes = diff(
         staffAuditSnapshot({ ...current, roleCode: current.role.code }),
@@ -298,11 +340,12 @@ export class StaffUsersService {
    * known password, so making them wait out the lock would only cost a second call.
    *
    * @param id       - User id.
-   * @param password - New password (policy checked by the schema).
+   * @param password - New password (schema floor + `auth.password.minLength`).
    * @throws 404 USER_NOT_FOUND, 400 PASSWORD_NEEDS_EMAIL.
    * @sideeffect Audit `ADMIN.USER_PASSWORD_RESET`; sessions revoked (`AUTH.SESSION_REVOKED`).
    */
   async resetPassword(id: string, password: string): Promise<void> {
+    await this.assertPasswordPolicy(password);
     const hash = await this.hasher.hash(password);
     await this.inTransaction(async (tx) => {
       const current = await this.loadStaff(tx, id);
@@ -473,6 +516,55 @@ export class StaffUsersService {
     });
     return new Map(sites.map((s) => [s.id, s]));
   }
+}
+
+/**
+ * Checks that an employee can be linked to a staff login ("Also a host"): it exists in the
+ * request's tenant (the scoped client filters by tenant, so another tenant's id is simply not
+ * found), is active, and no other login is linked to it.
+ *
+ * @param tx         - Transaction.
+ * @param employeeId - Employee to link.
+ * @param userId     - The user being edited (its own current link is not a clash).
+ * @returns The employee id.
+ * @throws 404 EMPLOYEE_NOT_FOUND, 409 EMPLOYEE_INACTIVE / EMPLOYEE_ALREADY_LINKED.
+ */
+async function assertEmployeeLinkable(
+  tx: TenantTx,
+  employeeId: string,
+  userId?: string,
+): Promise<string> {
+  const employee = await tx.employee.findFirst({
+    where: { id: employeeId },
+    select: { id: true, isActive: true },
+  });
+  if (!employee) {
+    throw new AppException(
+      HttpStatus.NOT_FOUND,
+      AdminPeopleErrorCode.EMPLOYEE_NOT_FOUND,
+      'This employee no longer exists. Choose another employee.',
+    );
+  }
+  if (!employee.isActive) {
+    throw new AppException(
+      HttpStatus.CONFLICT,
+      AdminPeopleErrorCode.EMPLOYEE_INACTIVE,
+      'This employee is inactive. Reactivate the employee first.',
+    );
+  }
+  const linked = await tx.user.findFirst({
+    where: { employeeId, ...(userId ? { id: { not: userId } } : {}) },
+    select: { id: true },
+  });
+  if (linked) {
+    // No details: the other login may be a host PIN login that this screen does not list.
+    throw new AppException(
+      HttpStatus.CONFLICT,
+      AdminPeopleErrorCode.EMPLOYEE_ALREADY_LINKED,
+      'This employee already has a sign-in. Remove that link first, or choose another employee.',
+    );
+  }
+  return employee.id;
 }
 
 /**

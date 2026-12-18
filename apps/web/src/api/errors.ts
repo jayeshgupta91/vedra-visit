@@ -20,6 +20,8 @@ export type ErrorContext = 'login' | 'pin' | 'general';
  */
 export function errorLabelKey(error: unknown, context: ErrorContext = 'general'): LabelKey {
   if (!(error instanceof ApiRequestError)) return 'error.UNKNOWN';
+  // Every invite error code (INVITE_*, INVITES_DISABLED) has its own text `error.<code>`.
+  if (error.code.startsWith('INVITE')) return `error.${error.code}` as LabelKey;
   switch (error.code) {
     case 'INVALID_CREDENTIALS':
       return context === 'login'
@@ -91,6 +93,66 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'IMPORT_TOO_LARGE':
     case 'IMPORT_TOO_MANY_PINS':
       return `error.${error.code}` as LabelKey;
+    // Config Studio errors (ADR-035): config, forms, flows, badges, lookups, labels.
+    case 'PURPOSE_NOT_FOUND':
+    case 'CONFIG_KEY_UNKNOWN':
+    case 'CONFIG_SCOPE_NOT_ALLOWED':
+    case 'CONFIG_SCOPE_NOT_FOUND':
+    case 'CONFIG_UNCHANGED':
+    case 'CONFIG_OVERRIDE_NOT_FOUND':
+    case 'CONFIG_HISTORY_NOT_FOUND':
+    case 'CONFIG_SECRET_NOT_RESTORABLE':
+    case 'ROLLBACK_NOT_SUPPORTED':
+    case 'VISITOR_TYPE_NOT_FOUND':
+    case 'FORM_NO_DRAFT':
+    case 'FLOW_NOT_FOUND':
+    case 'FLOW_SCOPE_TAKEN':
+    case 'FLOW_SCOPE_INVALID':
+    case 'FLOW_NO_DRAFT':
+    case 'FLOW_UNCHANGED':
+    case 'BADGE_TEMPLATE_NOT_FOUND':
+    case 'BADGE_TEMPLATE_NAME_TAKEN':
+    case 'BADGE_TEMPLATE_IS_DEFAULT':
+    case 'BADGE_TEMPLATE_INACTIVE':
+    case 'BADGE_TEMPLATE_UNCHANGED':
+    case 'LOOKUP_NOT_FOUND':
+    case 'LOOKUP_ITEM_NOT_FOUND':
+    case 'LOOKUP_CODE_TAKEN':
+    case 'LOOKUP_ITEM_CODE_TAKEN':
+    case 'LOOKUP_IS_SYSTEM':
+    case 'LOOKUP_UNCHANGED':
+    case 'LABEL_NOT_FOUND':
+    case 'LABEL_UNCHANGED':
+      return `error.${error.code}` as LabelKey;
+    // Approval policy, notification admin, saved report and bundle errors (ADR-037).
+    case 'APPROVAL_POLICY_NOT_FOUND':
+    case 'APPROVAL_POLICY_NAME_TAKEN':
+    case 'APPROVAL_POLICY_UNCHANGED':
+    case 'APPROVAL_POLICY_INACTIVE':
+    case 'NOTIFICATION_RULE_NOT_FOUND':
+    case 'NOTIFICATION_RULE_NAME_TAKEN':
+    case 'NOTIFICATION_RULE_UNCHANGED':
+    case 'NOTIFICATION_TEMPLATE_NOT_FOUND':
+    case 'NOTIFICATION_TEMPLATE_UNCHANGED':
+    case 'CHANNEL_UNCHANGED':
+    case 'SAVED_REPORT_NOT_FOUND':
+    case 'SAVED_REPORT_NAME_TAKEN':
+    case 'SAVED_REPORT_NOT_OWNER':
+    case 'BUNDLE_INVALID':
+    case 'BUNDLE_REFERENCE_MISSING':
+    case 'PRESET_NOT_FOUND':
+      return `error.${error.code}` as LabelKey;
+    // Approvals, check-out undo and push (ADR-036).
+    case 'UNDO_WINDOW_PASSED':
+    case 'PUSH_ENDPOINT_NOT_ALLOWED':
+    case 'PUSH_NOT_CONFIGURED':
+    case 'PUSH_SUBSCRIPTION_NOT_FOUND':
+    case 'NOTIFICATION_NOT_FOUND':
+    case 'APPROVAL_NOT_YOURS':
+      return `error.${error.code}` as LabelKey;
+    // Pre-registration / invites (ADR-038, ADR-039) and "Also a host" on staff users.
+    case 'EMPLOYEE_ALREADY_LINKED':
+      return `error.${error.code}` as LabelKey;
     case 'FORM_OUTDATED':
       return 'error.FORM_OUTDATED';
     case 'GATE_NOT_ALLOWED':
@@ -104,6 +166,13 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'ROLE_NOT_FOUND':
     case 'NOT_FOUND':
       return 'error.NOT_FOUND';
+    // Connection failures (status 0): the device is offline, the server did not answer in time,
+    // or the request failed in transport. Each has its own message so the guard knows whether
+    // anything was saved (OFFLINE: nothing was sent).
+    case 'OFFLINE':
+      return 'error.OFFLINE';
+    case 'TIMEOUT':
+      return 'error.TIMEOUT';
     case 'NETWORK_ERROR':
       return 'error.NETWORK_ERROR';
     case 'SERVICE_UNAVAILABLE':
@@ -112,4 +181,21 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     default:
       return 'error.UNKNOWN';
   }
+}
+
+/** Seconds to wait when a 429 does not say how long (the server's windows are one minute). */
+const DEFAULT_RETRY_SECONDS = 60;
+
+/**
+ * Seconds the server asked us to wait, from a 429 RATE_LIMITED error: `details.retryAfterSeconds`
+ * (the integrity check, ADR-030), or one minute when the body does not say.
+ *
+ * @param error - Anything thrown by an API call.
+ * @returns Whole seconds, or null when the error is not a rate limit.
+ */
+export function retryAfterSeconds(error: unknown): number | null {
+  if (!(error instanceof ApiRequestError) || error.code !== 'RATE_LIMITED') return null;
+  const details = error.details as { retryAfterSeconds?: unknown } | undefined;
+  const seconds = details?.retryAfterSeconds;
+  return typeof seconds === 'number' && seconds > 0 ? Math.ceil(seconds) : DEFAULT_RETRY_SECONDS;
 }

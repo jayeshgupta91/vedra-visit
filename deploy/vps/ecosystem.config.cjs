@@ -8,7 +8,7 @@
  * Secrets come from /srv/entrygate/shared/api.env via Node's --env-file (real env vars win over
  * the API's own .env loader, which finds no .env in production anyway).
  * Fork mode, ONE instance: the API keeps in-process state that must not be duplicated (audit
- * access-log batching, the in-memory rate limiter, and later the scheduled-task runner).
+ * access-log batching, the in-memory rate limiter and the scheduler poller, ADR-034).
  */
 const ROOT = '/srv/entrygate';
 
@@ -24,6 +24,9 @@ module.exports = {
       exec_mode: 'fork',
       instances: 1,
       max_memory_restart: '300M',
+      // Graceful stop needs time: the scheduler finishes its running tick and the notification
+      // sender its batch before exit (PM2's 1.6 s default would SIGKILL them mid-transaction).
+      kill_timeout: 15000,
       time: true,
     },
   ],

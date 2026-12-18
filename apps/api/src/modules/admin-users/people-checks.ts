@@ -6,7 +6,8 @@
  * the caller's tenant-scoped transaction, so the check and the write see the same data, and
  * throws the contract's error code (`AdminPeopleErrorCode` in contracts/admin-users.ts):
  *   - sites must be sites of the tenant (400 SITE_NOT_FOUND; `users.site_ids` has no FK);
- *   - a role must exist and be assignable (400 ROLE_NOT_ASSIGNABLE);
+ *   - a role must exist and be assignable (400 ROLE_NOT_ASSIGNABLE); for an employee's login
+ *     HOST is allowed and the role's permissions must be held by the actor (403, ADR-041);
  *   - an email is unique among the tenant's users (409 EMAIL_TAKEN);
  *   - an employee code is one namespace across users AND employees (409 EMPLOYEE_CODE_TAKEN),
  *     because PIN login finds the account by code and a host login reuses its employee's code.
@@ -42,21 +43,37 @@ export async function assertSitesExist(
   return ids;
 }
 
+/** Options of {@link assertAssignableRole}. */
+export interface AssignableRoleOptions {
+  /** The employee screen gives a login HOST (the default there); the staff screen may not. */
+  allowHost?: boolean;
+  /**
+   * The actor's permissions. When given, the role may hold only permissions in this set (no
+   * escalation, the same rule as the roles editor, ADR-027): an admin with `org.manage` but
+   * not, say, `user.manage` cannot hand an employee a role that has it.
+   */
+  held?: ReadonlySet<string>;
+}
+
 /**
- * @param tx     - Transaction.
- * @param roleId - Requested role.
+ * @param tx      - Transaction.
+ * @param roleId  - Requested role.
+ * @param options - Employee-login mode (HOST allowed, no-escalation check).
  * @returns The role.
- * @throws AppException 400 ROLE_NOT_ASSIGNABLE for an unknown role or SUPER_ADMIN / HOST.
+ * @throws AppException 400 ROLE_NOT_ASSIGNABLE for an unknown role or SUPER_ADMIN / HOST,
+ *         403 ROLE_NOT_ASSIGNABLE when the role holds a permission outside `options.held`.
  */
 export async function assertAssignableRole(
   tx: TenantTx,
   roleId: string,
+  options: AssignableRoleOptions = {},
 ): Promise<{ id: string; code: string; name: string }> {
   const role = await tx.role.findFirst({
     where: { id: roleId },
-    select: { id: true, code: true, name: true },
+    select: { id: true, code: true, name: true, permissions: { select: { permission: true } } },
   });
-  if (!role || !isAssignableRoleCode(role.code)) {
+  const hostAllowed = options.allowHost === true && role?.code === RoleCode.HOST;
+  if (!role || (!hostAllowed && !isAssignableRoleCode(role.code))) {
     throw new AppException(
       HttpStatus.BAD_REQUEST,
       AdminPeopleErrorCode.ROLE_NOT_ASSIGNABLE,
@@ -65,7 +82,19 @@ export async function assertAssignableRole(
         : 'This role cannot be given here.',
     );
   }
-  return role;
+  const held = options.held;
+  if (held) {
+    const notHeld = role.permissions.map((p) => p.permission).filter((p) => !held.has(p));
+    if (notHeld.length > 0) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        AdminPeopleErrorCode.ROLE_NOT_ASSIGNABLE,
+        'You can only give a role whose permissions you have yourself.',
+        { permissions: notHeld.sort() },
+      );
+    }
+  }
+  return { id: role.id, code: role.code, name: role.name };
 }
 
 /**

@@ -12,7 +12,8 @@
  * check-in needs a published form for every type (db-engineer decision, wave D1).
  *
  * Every write is audited in its transaction: `CONFIG.VISITOR_TYPE_CREATED/UPDATED` (settings
- * diff) and `CONFIG.FORM_PUBLISHED` (field-level summary from form-diff.ts).
+ * diff) and `CONFIG.FORM_PUBLISHED` (field-level summary from form-diff.ts), runs through
+ * ConfigChangeService (config_history row + tenant config version bump + SSE, ADR-032).
  */
 import { createHash } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
@@ -21,9 +22,10 @@ import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
 import { AppException } from '../../common/errors/app.exception.js';
-import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
+import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { diff } from '../audit/audit-diff.js';
 import { AuditService } from '../audit/audit.service.js';
+import { type ConfigChange, ConfigChangeService } from '../config/config-change.service.js';
 import { formDiff } from './form-diff.js';
 
 /**
@@ -124,12 +126,14 @@ function isUniqueViolation(err: unknown): boolean {
 @Injectable()
 export class VisitorTypesService {
   /**
-   * @param db    - Tenant-scoped Prisma client.
-   * @param audit - Audit writer.
+   * @param db      - Tenant-scoped Prisma client.
+   * @param audit   - Audit writer.
+   * @param changes - Config write wrapper (config_history + version bump + SSE, ADR-032).
    */
   constructor(
     private readonly db: TenantPrismaService,
     private readonly audit: AuditService,
+    private readonly changes: ConfigChangeService,
   ) {}
 
   /**
@@ -167,28 +171,15 @@ export class VisitorTypesService {
    * @param body - Settings.
    * @returns The new type.
    * @throws AppException 409 VISITOR_TYPE_CODE_TAKEN.
-   * @sideeffect Audit `CONFIG.VISITOR_TYPE_CREATED` (+ `CONFIG.FORM_PUBLISHED` for v1).
+   * @sideeffect Audit `CONFIG.VISITOR_TYPE_CREATED` (+ `CONFIG.FORM_PUBLISHED` for v1);
+   *             config_history VisitorType CREATED + Form PUBLISHED; config version bump.
    */
   async create(body: VisitorTypeUpsert): Promise<VisitorType> {
     const tenantId = RequestContext.requireTenantId();
-    const userId = RequestContext.get().principal?.userId ?? null;
     try {
-      const id = await this.db.client.$transaction(async (tx) => {
+      const id = await this.changes.apply(async (tx, change) => {
         const id = uuidv7();
         await tx.visitorType.create({ data: { id, tenantId, ...body } });
-        const versionId = uuidv7();
-        await tx.formVersion.create({
-          data: {
-            id: versionId,
-            tenantId,
-            visitorTypeId: id,
-            version: 1,
-            definition: DEFAULT_FORM_DEFINITION as unknown as Prisma.InputJsonValue,
-            consentTextHash: consentHash(DEFAULT_FORM_DEFINITION.consentText),
-            createdBy: userId,
-          },
-        });
-        await tx.visitorType.update({ where: { id }, data: { publishedFormVersionId: versionId } });
         await this.audit.record(tx, {
           action: 'CONFIG.VISITOR_TYPE_CREATED',
           entity: 'VisitorType',
@@ -196,14 +187,15 @@ export class VisitorTypesService {
           entityLabel: `Visitor type ${body.code}`,
           changes: diff(null, settingsOf(body)),
         });
-        await this.audit.record(tx, {
-          action: 'CONFIG.FORM_PUBLISHED',
+        await change.history({
           entity: 'VisitorType',
           entityId: id,
-          entityLabel: `Visitor type ${body.code} form v1`,
-          changes: formDiff(null, DEFAULT_FORM_DEFINITION),
-          meta: { version: 1, formVersionId: versionId },
+          version: 1,
+          action: 'CREATED',
+          before: null,
+          after: settingsOf(body),
         });
+        await this.publishInTx(tx, change, { id, code: body.code, publishedVersion: null }, DEFAULT_FORM_DEFINITION);
         return id;
       });
       return this.get(id);
@@ -220,11 +212,12 @@ export class VisitorTypesService {
    * @param body - New settings.
    * @returns The updated type.
    * @throws AppException 404 / 409 VISITOR_TYPE_CODE_TAKEN.
-   * @sideeffect Audit `CONFIG.VISITOR_TYPE_UPDATED` with the settings diff (none if unchanged).
+   * @sideeffect Audit `CONFIG.VISITOR_TYPE_UPDATED` with the settings diff (none if unchanged);
+   *             config_history VisitorType UPDATED; config version bump.
    */
   async update(id: string, body: VisitorTypeUpsert): Promise<VisitorType> {
     try {
-      await this.db.client.$transaction(async (tx) => {
+      await this.changes.apply(async (tx, change) => {
         const before = await tx.visitorType.findFirst({ where: { id } });
         if (!before) throw notFound();
         const changes = diff(settingsOf(before), settingsOf(body));
@@ -237,6 +230,16 @@ export class VisitorTypesService {
           entityLabel: `Visitor type ${body.code}`,
           changes,
         });
+        // visitor_types has no version column; history numbers are informational (0 = n/a).
+        await change.history({
+          entity: 'VisitorType',
+          entityId: id,
+          version: 0,
+          action: 'UPDATED',
+          before: settingsOf(before),
+          after: settingsOf(body),
+        });
+        change.bump();
       });
     } catch (err) {
       if (isUniqueViolation(err)) throw codeTaken();
@@ -252,56 +255,98 @@ export class VisitorTypesService {
    * @param definition - Validated form definition.
    * @returns The type with its new form.
    * @throws AppException 404; 409 FORM_UNCHANGED when identical to the published form.
-   * @sideeffect Audit `CONFIG.FORM_PUBLISHED` with a field-level summary.
+   * @sideeffect Audit `CONFIG.FORM_PUBLISHED` with a field-level summary; history Form PUBLISHED.
    */
   async publishForm(id: string, definition: FormDefinition): Promise<VisitorType> {
-    const tenantId = RequestContext.requireTenantId();
-    const userId = RequestContext.get().principal?.userId ?? null;
-    await this.db.client.$transaction(async (tx) => {
+    await this.changes.apply(async (tx, change) => {
       const type = await tx.visitorType.findFirst({ where: { id }, include: TYPE_INCLUDE });
       if (!type) throw notFound();
-      const before = (type.publishedFormVersion?.definition ?? null) as FormDefinition | null;
-      const changes = formDiff(before, definition);
-      if (changes.length === 0) {
-        throw new AppException(
-          HttpStatus.CONFLICT,
-          'FORM_UNCHANGED',
-          'The form is the same as the published version. Make a change before publishing.',
-        );
-      }
-      const last = await tx.formVersion.findFirst({
-        where: { visitorTypeId: id },
-        orderBy: { version: 'desc' },
-        select: { version: true },
-      });
-      const version = (last?.version ?? 0) + 1;
-      const versionId = uuidv7();
-      await tx.formVersion.create({
-        data: {
-          id: versionId,
-          tenantId,
-          visitorTypeId: id,
-          version,
-          definition: definition as unknown as Prisma.InputJsonValue,
-          consentTextHash: consentHash(definition.consentText),
-          createdBy: userId,
-        },
-      });
-      await tx.visitorType.update({ where: { id }, data: { publishedFormVersionId: versionId } });
-      await this.audit.record(tx, {
-        action: 'CONFIG.FORM_PUBLISHED',
-        entity: 'VisitorType',
-        entityId: id,
-        entityLabel: `Visitor type ${type.code} form v${version}`,
-        changes,
-        meta: {
-          version,
-          formVersionId: versionId,
-          previousVersion: type.publishedFormVersion?.version ?? null,
-        },
-      });
+      await this.publishInTx(
+        tx,
+        change,
+        { id, code: type.code, publishedVersion: type.publishedFormVersion },
+        definition,
+      );
     });
     return this.get(id);
+  }
+
+  /**
+   * Inserts the next immutable form version inside a config change and points the type at it.
+   * Shared by the direct publish above and Config Studio's draft → publish.
+   *
+   * @param tx         - Transaction of the change.
+   * @param change     - Config change (history + bump).
+   * @param type       - The type and its current published version (null while creating).
+   * @param definition - Validated definition.
+   * @returns The new version's id and number.
+   * @throws AppException 409 FORM_UNCHANGED when identical to the published form.
+   * @sideeffect form_versions insert, visitor_types pointer, audit CONFIG.FORM_PUBLISHED,
+   *             history Form PUBLISHED, bump.
+   */
+  async publishInTx(
+    tx: TenantTx,
+    change: ConfigChange,
+    type: {
+      id: string;
+      code: string;
+      publishedVersion: { version: number; definition: unknown } | null;
+    },
+    definition: FormDefinition,
+  ): Promise<{ versionId: string; version: number; formId: string }> {
+    const userId = RequestContext.get().principal?.userId ?? null;
+    const before = (type.publishedVersion?.definition ?? null) as FormDefinition | null;
+    const changes = formDiff(before, definition);
+    if (before !== null && changes.length === 0) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        'FORM_UNCHANGED',
+        'The form is the same as the published version. Make a change before publishing.',
+      );
+    }
+    const last = await tx.formVersion.findFirst({
+      where: { visitorTypeId: type.id },
+      orderBy: { version: 'desc' },
+      select: { version: true },
+    });
+    const version = (last?.version ?? 0) + 1;
+    const versionId = uuidv7();
+    const created = await tx.formVersion.create({
+      data: {
+        id: versionId,
+        tenantId: change.tenantId,
+        visitorTypeId: type.id,
+        version,
+        definition: definition as unknown as Prisma.InputJsonValue,
+        consentTextHash: consentHash(definition.consentText),
+        createdBy: userId,
+      },
+      select: { formId: true },
+    });
+    await tx.visitorType.update({ where: { id: type.id }, data: { publishedFormVersionId: versionId } });
+    // The BEFORE INSERT trigger fills form_id (creating the forms row when needed).
+    const formId =
+      created.formId ??
+      (await tx.form.findFirst({ where: { visitorTypeId: type.id }, select: { id: true } }))?.id;
+    if (!formId) throw new Error('form_versions trigger did not set form_id');
+    await this.audit.record(tx, {
+      action: 'CONFIG.FORM_PUBLISHED',
+      entity: 'VisitorType',
+      entityId: type.id,
+      entityLabel: `Visitor type ${type.code} form v${version}`,
+      changes,
+      meta: { version, formVersionId: versionId, previousVersion: type.publishedVersion?.version ?? null },
+    });
+    await change.history({
+      entity: 'Form',
+      entityId: formId,
+      version,
+      action: 'PUBLISHED',
+      before: before === null ? null : { definition: before },
+      after: { definition, formVersionId: versionId },
+    });
+    change.bump();
+    return { versionId, version, formId };
   }
 }
 

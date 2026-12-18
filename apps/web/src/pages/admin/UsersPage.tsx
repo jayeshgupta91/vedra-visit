@@ -21,6 +21,8 @@ export default function UsersPage() {
   const t = useLabels();
   const canOrg = useCan('org.manage');
   const [params, setParams] = useSearchParams();
+  // `?q=` comes from the Ctrl+K palette: the chosen list opens already filtered on that text.
+  const q = params.get('q') ?? '';
   const tab = canOrg && params.get('tab') === 'employees' ? 'employees' : 'staff';
 
   return (
@@ -37,9 +39,19 @@ export default function UsersPage() {
           setParams(key === 'employees' ? { tab: 'employees' } : {}, { replace: true })
         }
         items={[
-          { key: 'staff', label: t('users.tab.staff'), children: <StaffTab /> },
+          {
+            key: 'staff',
+            label: t('users.tab.staff'),
+            children: <StaffTab key={q} initialSearch={q} />,
+          },
           ...(canOrg
-            ? [{ key: 'employees', label: t('users.tab.employees'), children: <EmployeesTab /> }]
+            ? [
+                {
+                  key: 'employees',
+                  label: t('users.tab.employees'),
+                  children: <EmployeesTab key={q} initialSearch={q} />,
+                },
+              ]
             : []),
         ]}
       />

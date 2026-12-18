@@ -102,6 +102,8 @@ export interface StaffSnapshotSource extends LoginColumns {
   roleCode: string;
   siteIds: readonly string[];
   isActive: boolean;
+  /** Linked employee ("Also a host"); an organisation id, recorded as is. */
+  employeeId?: string | null;
 }
 
 /**
@@ -125,6 +127,7 @@ export function staffAuditSnapshot(u: StaffSnapshotSource): Record<string, unkno
     isActive: u.isActive,
     passwordLoginEnabled: methods.passwordLogin,
     pinLoginEnabled: methods.pinLogin,
+    linkedEmployeeId: u.employeeId ?? null,
   };
 }
 

@@ -29,6 +29,7 @@ import {
   Outcome,
   canonicalJson,
   categoryOfAction,
+  toStoredText,
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -52,10 +53,25 @@ const ACCESS_FLUSH_THRESHOLD = 200;
 const ACCESS_QUEUE_MAX = 10_000;
 /** Rows read per page during chain verification (bounded memory). */
 const VERIFY_PAGE_SIZE = 1_000;
+/**
+ * Longest time shutdown waits for the access queue to drain (review #6). PM2 kills the process
+ * after its own kill timeout, so this stays well below it; what is left after it is logged.
+ */
+export const SHUTDOWN_FLUSH_MAX_MS = 5_000;
+/** Shutdown gives up after this many flush rounds in a row that wrote nothing (DB down). */
+const SHUTDOWN_FLUSH_MAX_STALLS = 3;
 
 /** Lower-cases uuid-like ids: Postgres returns uuids in lower case, the hash must match. */
 function lowerId(id: string | null | undefined): string | null {
   return id ? id.toLowerCase() : null;
+}
+
+/**
+ * A text column value as Postgres will store it (review #7): lone surrogates and NUL become
+ * U+FFFD, so the hash is computed over exactly the stored text and the insert can't fail on NUL.
+ */
+function storedText(value: string | null | undefined): string | null {
+  return value === null || value === undefined ? null : toStoredText(value);
 }
 
 /** Writes and verifies the tamper-evident audit trail. */
@@ -65,6 +81,8 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
   private accessQueue: Draft[] = [];
   private flushTimer: NodeJS.Timeout | undefined;
   private flushing: Promise<void> | null = null;
+  /** Records taken off the queue by the running flush and not yet written or re-queued. */
+  private inFlight = 0;
 
   /**
    * @param prisma - Base client: audit rows carry an explicit tenant_id, and the tables are
@@ -79,17 +97,54 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
     this.flushTimer.unref();
   }
 
-  /** Writes whatever access records are still queued before the pool closes. */
+  /**
+   * Writes whatever access records are still queued before the pool closes (review #6).
+   *
+   * One flush is not enough: a flush already running when shutdown starts leaves the records
+   * queued meanwhile behind, and a failed tenant batch is re-queued. So this flushes in a loop
+   * until the queue is empty, for at most {@link SHUTDOWN_FLUSH_MAX_MS} and at most
+   * SHUTDOWN_FLUSH_MAX_STALLS rounds in a row that wrote nothing. Whatever is still queued (or
+   * held by a flush that hangs) then is lost; the count (never the content) is logged as an error.
+   *
+   * @returns When the queue is empty, or the time/stall bound was reached.
+   */
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.flushTimer);
-    await this.flushAccess();
+    const deadline = Date.now() + SHUTDOWN_FLUSH_MAX_MS;
+    let stalls = 0;
+    while (this.accessQueue.length > 0 || this.flushing) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0 || stalls >= SHUTDOWN_FLUSH_MAX_STALLS) break;
+      const before = this.accessQueue.length;
+      const wasRunning = this.flushing !== null;
+      // A hanging DB call must not hold the shutdown past the deadline.
+      const finished = await raceTimeout(this.flushAccess(), remainingMs);
+      if (!finished) break;
+      // A round that only awaited a flush started earlier proves nothing about progress.
+      if (!wasRunning) stalls = this.accessQueue.length >= before ? stalls + 1 : 0;
+    }
+    // Queued, plus taken by a flush that is still hanging when the bound was reached.
+    const lost = this.accessQueue.length + this.inFlight;
+    if (lost > 0) {
+      this.logger.error(`Shutdown: ${lost} access audit record(s) could not be written`);
+    }
   }
 
   /**
    * Appends an audit record inside the caller's transaction (ADR-005): if the transaction rolls
    * back, so does the record; if the insert fails, the caller's change fails too.
    *
-   * @param tx    - The caller's interactive transaction client.
+   * Concurrency (review n5): the append takes a per-tenant `pg_advisory_xact_lock` and only then
+   * reads the chain head (last seq + hash) with a fresh statement. That is correct because the
+   * transaction runs at READ COMMITTED (Postgres' and Prisma's default): each statement sees the
+   * rows committed before it started, so after waiting for the lock it sees the head the previous
+   * holder committed. Under REPEATABLE READ or SERIALIZABLE the snapshot would be taken at the
+   * transaction's first statement, possibly before the lock wait, and two appends could read the
+   * same head and fork the chain (seq unique violation). Never call this inside a transaction
+   * opened with a higher isolation level. The lock is held until the caller's transaction ends,
+   * so other appends of the tenant wait for it: keep audited transactions short.
+   *
+   * @param tx    - The caller's interactive transaction client (READ COMMITTED).
    * @param event - What happened.
    * @returns The record's per-tenant seq.
    * @throws Error when no tenant can be determined, or on DB errors (which abort the tx).
@@ -119,13 +174,16 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
   /**
    * Queues a sensitive-read record (photo, ID image, visit detail, export…). The who/where is
    * captured now; the row is written by the next batch flush, in chain order per tenant.
+   * The row's `at` is therefore the write time (the chain needs it non-decreasing), so the real
+   * access time goes into `meta.accessedAt` (ISO-8601 UTC, review n4).
    * Never throws into the read path: a bad event is logged and skipped.
    *
    * @param event - What was viewed.
    */
   recordAccess(event: AuditEvent): void {
+    const accessedAt = new Date().toISOString();
     try {
-      this.accessQueue.push(this.draft(event));
+      this.accessQueue.push(this.draft({ ...event, meta: { ...event.meta, accessedAt } }));
     } catch (err) {
       this.logger.error(`Access audit event dropped: ${(err as Error).message}`);
       return;
@@ -155,6 +213,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
   private async doFlush(): Promise<void> {
     const batch = this.accessQueue;
     this.accessQueue = [];
+    this.inFlight = batch.length;
     const byTenant = new Map<string, Draft[]>();
     for (const draft of batch) {
       const list = byTenant.get(draft.tenantId) ?? [];
@@ -169,6 +228,8 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
           `Audit access flush failed (${drafts.length} record(s) re-queued): ${(err as Error).message}`,
         );
         this.accessQueue.unshift(...drafts);
+      } finally {
+        this.inFlight -= drafts.length;
       }
     }
   }
@@ -303,25 +364,27 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
       name: 'system',
       roleCode: null,
     };
+    // Free-text fields (some client-supplied: user agent, device id, reason) go through
+    // storedText(): see the review #7 note on toStoredText in @entrygate/shared.
     return {
       tenantId,
-      requestId: ctx?.requestId ?? null,
+      requestId: storedText(ctx?.requestId),
       actorType: actor.type,
       actorUserId: lowerId(actor.userId),
-      actorName: actor.name,
-      actorRole: actor.roleCode,
+      actorName: storedText(actor.name),
+      actorRole: storedText(actor.roleCode),
       siteId: lowerId(ctx?.siteId),
       gateId: lowerId(ctx?.gateId),
-      ip: ctx?.ip ?? null,
-      userAgent: ctx?.userAgent ?? null,
-      deviceId: ctx?.deviceId ?? null,
+      ip: storedText(ctx?.ip),
+      userAgent: storedText(ctx?.userAgent),
+      deviceId: storedText(ctx?.deviceId),
       category: categoryOfAction(event.action),
       action: event.action,
-      entity: event.entity ?? null,
-      entityId: event.entityId ?? null,
-      entityLabel: event.entityLabel ?? null,
+      entity: storedText(event.entity),
+      entityId: storedText(event.entityId),
+      entityLabel: storedText(event.entityLabel),
       outcome: event.outcome ?? Outcome.SUCCESS,
-      reason: event.reason ?? null,
+      reason: storedText(event.reason),
       changes: event.changes ? redactSecrets(event.changes) : null,
       meta: event.meta ? redactSecrets(event.meta) : null,
     };
@@ -381,6 +444,30 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
       seqs.push(seq);
     }
     return seqs;
+  }
+}
+
+/**
+ * Waits for `work` at most `ms` milliseconds.
+ *
+ * @returns true if `work` settled in time (its errors are swallowed: flushAccess logs its own),
+ *          false on timeout.
+ */
+async function raceTimeout(work: Promise<void>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([
+      work.then(
+        () => true as const,
+        () => true as const,
+      ),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

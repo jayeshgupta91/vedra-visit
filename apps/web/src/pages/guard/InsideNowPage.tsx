@@ -6,20 +6,30 @@
  * chip, host, time inside and an overstay highlight in red, a count per visitor type, and an
  * "Emergency list" print view for evacuations (DEMO_PLAN scene 6, SYSTEM_DESIGN §9).
  * Tapping a row opens the visit details. Governing permission: visit.view (route).
+ *
+ * Offline (SYSTEM_DESIGN §9.2): every successful load is saved on the device (names, badge, host,
+ * check-in time; no photos). When the server cannot be reached, the page shows that copy with an
+ * "Offline copy from <time>" banner and the emergency list can still be opened and printed.
  */
-import { useMemo, useState } from 'react';
-import { Alert, Button, Empty, Flex, Skeleton, Tag, Typography } from 'antd';
-import { PrinterOutlined, WarningFilled } from '@ant-design/icons';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Flex, Skeleton, Tag, Typography } from 'antd';
+import { WarningFilled } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
-import { errorLabelKey } from '@/api/errors';
+import { isConnectionError } from '@/api/client';
 import { useInside } from '@/api/visits';
+import { useNavigate } from 'react-router';
+import { useCan } from '@/auth/authContext';
+import { EmptyState } from '@/components/EmptyState';
+import { ErrorState } from '@/components/ErrorState';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
+import { EmergencyList } from '@/features/EmergencyList';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { formatDateTime, formatElapsed, formatTime } from '@/lib/format';
-import '@/features/EmergencyList.css';
+import { insideCopy, useInsideCopy, useOwnerKey } from '@/offline/offlineSync';
+import { toInsideRows, type InsideRow } from '@/offline/insideCopy';
 
 /** Count of people per visitor type, keeping the type colour. */
 function countByType(items: readonly VisitSummary[]) {
@@ -36,7 +46,62 @@ function countByType(items: readonly VisitSummary[]) {
   return [...map.values()];
 }
 
-/** The Inside now page. */
+/** "Nobody is inside" with the one useful next step (check someone in) for users who may. */
+function NobodyInside() {
+  const t = useLabels();
+  const navigate = useNavigate();
+  const canCheckIn = useCan('visit.checkin');
+  return (
+    <EmptyState
+      title={t('inside.empty')}
+      description={t('inside.empty.hint')}
+      action={
+        canCheckIn
+          ? { label: t('inside.empty.action'), onClick: () => void navigate('/guard/check-in') }
+          : undefined
+      }
+    />
+  );
+}
+
+/** The saved copy as a plain list: name, type, host, time in. Used only while offline. */
+function CopyList({ rows }: { rows: readonly InsideRow[] }) {
+  const t = useLabels();
+  if (rows.length === 0) return <NobodyInside />;
+  return (
+    <div>
+      {rows.map((r) => (
+        <Flex
+          key={r.id}
+          vertical
+          gap={2}
+          style={{
+            minHeight: 72,
+            padding: '12px 16px',
+            marginBottom: 8,
+            borderRadius: 12,
+            border: '1px solid rgba(128,128,128,0.35)',
+          }}
+        >
+          <Flex gap={8} align="center" wrap>
+            <Typography.Text strong style={{ fontSize: 20 }}>
+              {r.fullName}
+            </Typography.Text>
+            <Tag style={{ background: r.typeColor, color: '#fff', border: 'none' }}>
+              {r.typeName}
+            </Tag>
+          </Flex>
+          <Typography.Text type="secondary">
+            {t('inside.hostLine', { host: r.hostName, since: formatTime(r.checkInAt) })}
+            {r.badgeNo ? ` · #${r.badgeNo}` : ''}
+          </Typography.Text>
+        </Flex>
+      ))}
+    </div>
+  );
+}
+
+/** The Inside now page. While the server cannot be reached it shows the saved offline copy. */
 export default function InsideNowPage() {
   const t = useLabels();
   const mobile = useIsMobile();
@@ -46,101 +111,70 @@ export default function InsideNowPage() {
   const items = useMemo(() => query.data ?? [], [query.data]);
   const counts = useMemo(() => countByType(items), [items]);
   const overstayCount = items.filter((v) => v.overstay).length;
+  const ownerKey = useOwnerKey();
+  const savedCopy = useInsideCopy();
+
+  // Save the list after each successful load (throttled inside `save`).
+  useEffect(() => {
+    if (ownerKey && query.data) void insideCopy.save(ownerKey, toInsideRows(query.data));
+  }, [ownerKey, query.data]);
+
+  // Connection lost: use the list already on screen, else the saved copy. Other errors keep the
+  // normal error box (a 403 must not be hidden behind old data).
+  const offlineView: { rows: InsideRow[]; asOf: string } | null =
+    query.isError && isConnectionError(query.error)
+      ? query.data
+        ? {
+            rows: toInsideRows(query.data, true),
+            asOf: new Date(query.dataUpdatedAt).toISOString(),
+          }
+        : savedCopy
+          ? { rows: savedCopy.rows, asOf: savedCopy.savedAt }
+          : null
+      : null;
 
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 6 }} />;
-  if (query.isError) {
+  if (query.isError && !offlineView) {
     return (
-      <Alert
-        type="error"
-        showIcon
-        title={t(errorLabelKey(query.error))}
-        action={<Button onClick={() => void query.refetch()}>{t('common.retry')}</Button>}
+      <ErrorState
+        error={query.error}
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
       />
     );
   }
 
   if (emergency) {
+    // Live list while connected; the saved copy (labelled "Offline copy from <time>") otherwise.
     return (
-      <div className="eg-emergency-print" style={{ maxWidth: 900, margin: '0 auto' }}>
-        <Flex
-          justify="space-between"
-          align="center"
-          className="eg-no-print"
-          gap={8}
-          style={{ marginBottom: 16 }}
-        >
-          <Button size="large" onClick={() => setEmergency(false)} style={{ minHeight: 56 }}>
-            {t('common.back')}
-          </Button>
-          <Button
-            type="primary"
-            size="large"
-            icon={<PrinterOutlined />}
-            style={{ minHeight: 56 }}
-            onClick={() => window.print()}
-          >
-            {t('inside.print')}
-          </Button>
-        </Flex>
-        <Typography.Title level={2}>{t('inside.emergency.title')}</Typography.Title>
-        <Typography.Paragraph>
-          {t('inside.emergency.sub', {
-            count: items.length,
-            time: formatDateTime(new Date().toISOString()),
-          })}
-        </Typography.Paragraph>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 16 }}>
-            <thead>
-              <tr>
-                {[
-                  '#',
-                  t('inside.col.visitor'),
-                  t('inside.col.type'),
-                  t('inside.col.host'),
-                  t('inside.col.since'),
-                  t('inside.col.safe'),
-                ].map((h) => (
-                  <th
-                    key={h}
-                    style={{ textAlign: 'left', borderBottom: '2px solid #000', padding: 6 }}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((v, i) => (
-                <tr key={v.id}>
-                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{i + 1}</td>
-                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
-                    <strong>{v.visitor.fullName}</strong>
-                    <br />
-                    {v.visitor.mobileMasked}
-                  </td>
-                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
-                    {v.visitorType.name}
-                  </td>
-                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>{v.host.name}</td>
-                  <td style={{ borderBottom: '1px solid #999', padding: 6 }}>
-                    {formatTime(v.checkInAt)}
-                  </td>
-                  <td style={{ borderBottom: '1px solid #999', padding: 6, width: 60 }}>☐</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <EmergencyList
+        rows={offlineView ? offlineView.rows : toInsideRows(items, true)}
+        asOf={offlineView ? offlineView.asOf : new Date().toISOString()}
+        offline={!!offlineView}
+        onBack={() => setEmergency(false)}
+      />
     );
   }
 
+  // Only the saved copy (nothing loaded in this session): a plain list, no photos or details.
+  const copyOnly = offlineView && !query.data ? offlineView : null;
+  const shownCount = copyOnly ? copyOnly.rows.length : items.length;
+
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
+      {offlineView && (
+        <Alert
+          type="warning"
+          showIcon
+          role="status"
+          style={{ marginBottom: 16 }}
+          title={t('inside.offlineCopy', { time: formatDateTime(offlineView.asOf) })}
+          description={t('inside.offlineCopy.note')}
+        />
+      )}
       <Flex justify="space-between" align="center" wrap gap={12} style={{ marginBottom: 16 }}>
         <Typography.Title level={2} style={{ margin: 0 }}>
-          {t('inside.title', { count: items.length })}
+          {t('inside.title', { count: shownCount })}
         </Typography.Title>
         <Button
           size="large"
@@ -174,8 +208,10 @@ export default function InsideNowPage() {
           </Tag>
         )}
       </Flex>
-      {items.length === 0 ? (
-        <Empty description={t('inside.empty')} />
+      {copyOnly ? (
+        <CopyList rows={copyOnly.rows} />
+      ) : items.length === 0 ? (
+        <NobodyInside />
       ) : (
         <div>
           {items.map((v) => (

@@ -49,11 +49,11 @@ interface Handover {
 }
 
 /** Staff logins tab. */
-export function StaffTab() {
+export function StaffTab({ initialSearch = '' }: { initialSearch?: string }) {
   const t = useLabels();
   const { user: me } = useAuth();
   const [messageApi, holder] = message.useMessage();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [roleId, setRoleId] = useState<string | undefined>();
   const [active, setActive] = useState<ActiveFilter>('all');
   const [drawer, setDrawer] = useState<{ user?: StaffUser } | null>(null);
@@ -258,9 +258,15 @@ export function StaffTab() {
         rows={list.data}
         columns={columns}
         loading={list.isLoading}
-        errorText={list.isError ? t(errorLabelKey(list.error)) : undefined}
+        error={list.isError ? list.error : undefined}
         onRetry={() => void list.refetch()}
         emptyText={hasFilters ? t('users.empty.filtered') : t('users.empty.staff')}
+        emptyHint={hasFilters ? t('empty.tryOther') : t('users.empty.staff.hint')}
+        emptyAction={
+          hasFilters
+            ? undefined
+            : { label: t('users.staff.add'), icon: <PlusOutlined />, onClick: () => setDrawer({}) }
+        }
         renderCard={(u) => (
           <Flex vertical gap={8}>
             <Flex justify="space-between" align="start" gap={8}>

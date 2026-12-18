@@ -5,7 +5,7 @@
  * The route table (React Router 8 data router). One area per role under its own layout:
  *   /login            public
  *   /guard/*          tablet layout   (visit.checkin | visit.checkout | visit.view)
- *   /host/*           phone layout    (approval.decide)
+ *   /host/*           phone layout    (approval.decide | invite.create)
  *   /admin/*          desktop layout  (any admin permission)
  *   /auditor/*        audit workspace (audit.view)
  * Every area and page is a lazy chunk (`lazy()`), so the guard tablet downloads only guard code
@@ -25,10 +25,12 @@ import { RootLayout } from './RootLayout';
 type Loader = () => Promise<{ default: ComponentType }>;
 
 /** A lazy route that renders a layout component (it renders its own `<Outlet />`). */
-function layout(load: Loader, screens = false): Pick<RouteObject, 'lazy'> {
+function layout(load: Loader, screens = false, admin = false): Pick<RouteObject, 'lazy'> {
   return {
     lazy: async () => {
       if (screens) await import('@/i18n/screens');
+      // Admin-only labels (ADR-037) are their own chunk so the guard route never downloads them.
+      if (admin) await import('@/i18n/admin7');
       return { Component: (await load()).default };
     },
   };
@@ -76,7 +78,9 @@ function area(
       </RequirePermission>
     ),
     // Every area except the guard loads the lazy screen labels with its layout (host ring, admin).
-    children: [{ ...layout(load, path !== 'guard'), children }],
+    children: [
+      { ...layout(load, path !== 'guard', path === 'admin' || path === 'auditor'), children },
+    ],
   };
 }
 
@@ -114,15 +118,29 @@ export const routes: RouteObject[] = [
           path: 'visit/:visitId',
           ...page(() => import('@/pages/guard/VisitStatusPage'), 'visit.checkin'),
         },
+        // Pre-registered people expected today (ADR-039).
+        {
+          path: 'expected',
+          ...page(() => import('@/pages/guard/ExpectedPage'), 'visit.checkin'),
+        },
         { path: 'inside', ...page(() => import('@/pages/guard/InsideNowPage'), 'visit.view') },
         { path: 'log', ...page(() => import('@/pages/guard/TodayLogPage'), 'visit.view') },
       ]),
 
-      area('host', ['approval.decide'], () => import('@/layouts/HostLayout'), [
+      area('host', ['approval.decide', 'invite.create'], () => import('@/layouts/HostLayout'), [
         { index: true as const, ...page(() => import('@/pages/host/MyVisitorsPage')) },
         {
           path: 'approvals',
           ...page(() => import('@/pages/host/ApprovalsPage'), 'approval.decide'),
+        },
+        // Pre-registration (ADR-039): my invites and the invite form.
+        {
+          path: 'invites',
+          ...page(() => import('@/pages/host/MyInvitesPage'), ['invite.create', 'invite.manage']),
+        },
+        {
+          path: 'invites/new',
+          ...page(() => import('@/pages/host/NewInvitePage'), ['invite.create', 'invite.manage']),
         },
         { path: 'settings', ...page(() => import('@/pages/host/HostSettingsPage')) },
       ]),
@@ -135,6 +153,7 @@ export const routes: RouteObject[] = [
           ...page(() => import('@/pages/admin/ConfigStudioPage'), 'config.manage'),
         },
         { path: 'users', ...page(() => import('@/pages/admin/UsersPage'), 'user.manage') },
+        { path: 'invites', ...page(() => import('@/pages/admin/InvitesPage'), 'invite.manage') },
         { path: 'roles', ...page(() => import('@/pages/admin/RolesPage'), 'user.manage') },
         { path: 'sites', ...page(() => import('@/pages/admin/SitesPage'), 'org.manage') },
         {
@@ -143,6 +162,19 @@ export const routes: RouteObject[] = [
         },
         { path: 'reports', ...page(() => import('@/pages/admin/ReportsPage'), 'report.view') },
         { path: 'audit', ...page(() => import('@/pages/admin/AuditPage'), 'audit.view') },
+        {
+          path: 'integrity',
+          ...page(() => import('@/pages/admin/IntegrityPage'), 'audit.view'),
+        },
+        // Step 5-7 admin screens (ADR-037): background jobs and per-user activity.
+        {
+          path: 'jobs',
+          ...page(() => import('@/pages/admin/JobsPage'), ['config.manage', 'audit.view']),
+        },
+        {
+          path: 'activity',
+          ...page(() => import('@/pages/admin/UserActivityPage'), 'audit.view'),
+        },
       ]),
 
       area('auditor', ['audit.view'], () => import('@/layouts/AuditorLayout'), [
@@ -153,6 +185,15 @@ export const routes: RouteObject[] = [
         {
           path: 'timeline',
           ...page(() => import('@/pages/auditor/VisitTimelinePage'), 'audit.view'),
+        },
+        {
+          path: 'integrity',
+          ...page(() => import('@/pages/admin/IntegrityPage'), 'audit.view'),
+        },
+        { path: 'jobs', ...page(() => import('@/pages/admin/JobsPage'), 'audit.view') },
+        {
+          path: 'activity',
+          ...page(() => import('@/pages/admin/UserActivityPage'), 'audit.view'),
         },
       ]),
 

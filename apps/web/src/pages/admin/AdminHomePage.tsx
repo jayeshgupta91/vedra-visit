@@ -10,7 +10,8 @@
  */
 import { Navigate } from 'react-router';
 import { useAuth, useCan } from '@/auth/authContext';
-import { ADMIN_NAV, firstPermittedPath } from '@/layouts/navConfig';
+import { firstPermittedPath } from '@/layouts/navConfig';
+import { ADMIN_NAV } from '@/layouts/navConfigAdmin';
 import DashboardPage from './DashboardPage';
 
 /** Admin landing: dashboard, or a redirect to the first permitted admin page. */

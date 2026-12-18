@@ -3,7 +3,8 @@
  * @module api/test
  *
  * Integration tests of the step-1 auth contract (ROADMAP §3.1) against entrygate_test:
- * password and PIN login, lockout, refresh rotation with reuse detection, logout, `/me`,
+ * password and PIN login, lockout (also under a parallel burst, review #2), refresh rotation
+ * with reuse detection (recorded once per dead session, n2), logout, `/me`,
  * the global JWT guard, the permission guard (403 + audit row), the gate header, tenant
  * isolation of the scoped client, and the audit rows each step writes.
  */
@@ -249,6 +250,83 @@ describe('POST /auth/login', () => {
     }
   });
 
+  // Review #2: concurrent wrong logins used to get ~2 tries per allowed one (the counter
+  // restarted at 0 while the burst was still running) and two locks.
+  it('a parallel burst of wrong passwords gets at most 4 verdicts of 401 and exactly one lock', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      const burst = 12;
+      const responses = await Promise.all(
+        Array.from({ length: burst }, (_, i) =>
+          request(t.http)
+            .post('/api/v1/auth/login')
+            .send({ email: f.guard.email, password: `Burst#Wrong${i}` }),
+        ),
+      );
+      const statuses = responses.map((r) => r.status);
+      expect(statuses.every((s) => s === 401 || s === 423)).toBe(true);
+      expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(4);
+      for (const res of responses.filter((r) => r.status === 423)) {
+        // The real 15-minute lock, never a made-up short one.
+        expect(res.body.details.retryAfterSeconds).toBeGreaterThan(800);
+      }
+      const rows = (await auditRows(t.prisma, f.tenantId)).filter((r) => r.entityId === f.guard.id);
+      expect(rows.filter((r) => r.action === 'AUTH.ACCOUNT_LOCKED')).toHaveLength(1);
+      // Every attempt is audited, whichever way it was refused.
+      expect(rows.filter((r) => r.action === 'AUTH.LOGIN_FAILED')).toHaveLength(burst);
+      const user = await t.prisma.user.findUniqueOrThrow({ where: { id: f.guard.id } });
+      expect(user.lockedUntil?.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+
+  it('the right password inside a locking burst is never an unaudited or made-up 423', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      const passwords = Array.from({ length: 10 }, (_, i) =>
+        i === 6 ? FIXTURE_PASSWORD : `Burst#Wrong${i}`,
+      );
+      const responses = await Promise.all(
+        passwords.map((password) =>
+          request(t.http).post('/api/v1/auth/login').send({ email: f.guard.email, password }),
+        ),
+      );
+      const ok = responses.filter((r) => r.status === 200).length;
+      const refused = responses.length - ok;
+      expect(ok).toBeLessThanOrEqual(1);
+      for (const res of responses.filter((r) => r.status === 423)) {
+        expect(res.body.details.retryAfterSeconds).toBeGreaterThan(800);
+      }
+      const rows = (await auditRows(t.prisma, f.tenantId)).filter((r) => r.entityId === f.guard.id);
+      expect(rows.filter((r) => r.action === 'AUTH.LOGIN_FAILED')).toHaveLength(refused);
+      expect(rows.filter((r) => r.action === 'AUTH.LOGGED_IN')).toHaveLength(ok);
+      expect(rows.filter((r) => r.action === 'AUTH.ACCOUNT_LOCKED').length).toBeLessThanOrEqual(1);
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+
+  it('attempts above the limit fail even with the right password (attempts are counted first)', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      // Five attempts of a burst already counted (still being verified): a sixth one, even with
+      // the right password, is over the limit, so it must fail and lock the account.
+      await t.prisma.user.update({ where: { id: f.guard.id }, data: { failedLoginCount: 5 } });
+      const res = await request(t.http)
+        .post('/api/v1/auth/login')
+        .send({ email: f.guard.email, password: FIXTURE_PASSWORD });
+      expect(res.status).toBe(423);
+      expect(res.body.details.retryAfterSeconds).toBeGreaterThan(800);
+      const failed = (await auditRows(t.prisma, f.tenantId)).findLast(
+        (r) => r.action === 'AUTH.LOGIN_FAILED',
+      );
+      expect(failed?.meta).toMatchObject({ reason: 'ATTEMPT_LIMIT_EXCEEDED', failedAttempts: 6 });
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+
   // Review #1 (BLOCKER): a shared email must not be a password oracle on a locked account.
   it('a locked shared-email account never confirms its password (no 409 oracle)', async () => {
     const shared = `locked-${tenant.slug}@x.test`;
@@ -311,7 +389,8 @@ describe('POST /auth/pin-login', () => {
       role: { code: 'HOST' },
       employeeId: tenant.host.employeeId,
     });
-    expect(res.body.user.permissions).toEqual(['approval.decide']);
+    // HOST defaults: approvals plus inviting their own visitors (ADR-038).
+    expect(res.body.user.permissions).toEqual(['approval.decide', 'invite.create']);
     const row = (await auditRows(t.prisma, tenant.tenantId)).findLast(
       (r) => r.action === 'AUTH.LOGGED_IN',
     );
@@ -436,6 +515,18 @@ describe('refresh, reuse detection and logout', () => {
     expect((await refresh(first.cookie)).status).toBe(401);
     expect((await refresh(third)).status).toBe(401);
     expect(await reuseRows(sid)).toHaveLength(1);
+  });
+
+  // Review n2: a script replaying a dead session's cookie must not flood the audit trail.
+  it('replaying a token of an already revoked session is recorded only once', async () => {
+    const first = await login(tenant.admin.email);
+    const sid = sessionId(first.accessToken);
+    expect((await refresh(first.cookie)).status).toBe(200);
+    await rotatedAgo(first.cookie, 60);
+    for (let i = 0; i < 3; i++) expect((await refresh(first.cookie)).status).toBe(401);
+    const rows = await reuseRows(sid);
+    expect(rows).toHaveLength(1);
+    expect((rows[0]?.meta as { revokedTokens: number }).revokedTokens).toBe(1);
   });
 
   // Review #9 (server part): two tabs refreshing with the same cookie at the same moment.
@@ -574,6 +665,42 @@ describe('guards', () => {
       deviceId: 'test-device-1',
       actorType: 'USER',
     });
+  });
+
+  // Review n6: a gate that was deactivated, or whose site was, is not refused (the device must
+  // be able to pick a new gate), but it is never recorded as the request's location.
+  it('does not record a gate of an inactive site (or an inactive gate) in audit rows', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      const { accessToken } = await login(f.admin.email);
+      const verifyAt = async () => {
+        await request(t.http)
+          .post('/api/v1/audit/integrity/verify')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .set('x-gate-id', f.gateId)
+          .expect(200);
+        return (await auditRows(t.prisma, f.tenantId)).findLast(
+          (r) => r.action === 'SYSTEM.AUDIT_CHAIN_VERIFIED',
+        );
+      };
+      await t.prisma.gate.update({ where: { id: f.gateId }, data: { isActive: false } });
+      expect(await verifyAt()).toMatchObject({ gateId: null, siteId: null });
+
+      await t.prisma.gate.update({ where: { id: f.gateId }, data: { isActive: true } });
+      await t.prisma.site.update({ where: { id: f.siteId }, data: { isActive: false } });
+      await request(t.http)
+        .get('/api/v1/me')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set('x-gate-id', f.gateId)
+        .expect(200);
+      expect(await verifyAt()).toMatchObject({ gateId: null, siteId: null });
+
+      // Control: active gate at an active site is recorded.
+      await t.prisma.site.update({ where: { id: f.siteId }, data: { isActive: true } });
+      expect(await verifyAt()).toMatchObject({ gateId: f.gateId, siteId: f.siteId });
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
   });
 });
 

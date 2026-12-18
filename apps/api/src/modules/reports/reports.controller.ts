@@ -5,16 +5,30 @@
  *   GET /dashboard/today                      live counters + 7 days     visit.view
  *   GET /reports/summary?from=&to=            report summary             report.view
  *   GET /reports/export?from=&to=&format=xlsx Excel visitor register     report.export (audited)
+ *   GET    /reports/saved                     own + shared + tenant-wide report.view
+ *   POST   /reports/saved                     create                     report.view  ADMIN.SAVED_REPORT_CREATED
+ *   PUT    /reports/saved/:id                 owner / admin              report.view  ADMIN.SAVED_REPORT_UPDATED
+ *   DELETE /reports/saved/:id                 owner / admin              report.view  ADMIN.SAVED_REPORT_DELETED
  */
-import { Controller, Get, Query, Res } from '@nestjs/common';
-import { type DashboardToday, ReportQuerySchema, type ReportSummary } from '@entrygate/shared';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
+import {
+  type DashboardToday,
+  ReportQuerySchema,
+  type ReportSummary,
+  type SavedReport,
+  SavedReportUpsertSchema,
+} from '@entrygate/shared';
 import type { Response } from 'express';
 import { RequirePermission } from '../../common/auth/auth.decorators.js';
+import { UuidParam } from '../../common/validation/uuid-param.js';
 import { createZodDto } from '../../common/validation/zod-validation.pipe.js';
 import { ReportsService } from './reports.service.js';
+import { SavedReportsService } from './saved-reports.service.js';
 
 /** Report query (`format` is ignored: xlsx is the only export format; unknown keys are stripped). */
 class ReportQueryDto extends createZodDto(ReportQuerySchema) {}
+/** Saved report body. */
+class SavedReportDto extends createZodDto(SavedReportUpsertSchema) {}
 /** Dashboard. */
 @Controller('dashboard')
 export class DashboardController {
@@ -55,5 +69,38 @@ export class ReportsController {
   async export(@Query() query: ReportQueryDto, @Res() res: Response): Promise<void> {
     await this.reports.exportXlsx(query, res);
     res.end();
+  }
+}
+
+/** Saved report definitions (ADR-034). */
+@Controller('reports/saved')
+@RequirePermission('report.view')
+export class SavedReportsController {
+  /** @param saved - Service. */
+  constructor(private readonly saved: SavedReportsService) {}
+
+  /** @returns Reports the caller may see. */
+  @Get()
+  async list(): Promise<{ items: SavedReport[] }> {
+    return { items: await this.saved.list() };
+  }
+
+  /** @returns The new report. */
+  @Post()
+  create(@Body() body: SavedReportDto): Promise<SavedReport> {
+    return this.saved.create(body);
+  }
+
+  /** @returns The saved report. */
+  @Put(':id')
+  update(@Param('id', UuidParam) id: string, @Body() body: SavedReportDto): Promise<SavedReport> {
+    return this.saved.update(id, body);
+  }
+
+  /** Deletes the report (204). */
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Param('id', UuidParam) id: string): Promise<void> {
+    await this.saved.remove(id);
   }
 }

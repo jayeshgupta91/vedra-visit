@@ -7,6 +7,9 @@
  * then Retake / Use photo. The captured frame is compressed to a ~640 px JPEG in the browser
  * (lib/imageCompress.ts). If the camera is blocked or missing, a file-input fallback opens the
  * device camera app instead. The component only produces a Blob; the check-in page uploads it.
+ * Layout: on a phone the preview is on top with the buttons under it; from 768 px the preview sits
+ * on the left and the buttons stack on the right, so the preview is a good size and Capture is
+ * visible without scrolling on a landscape tablet.
  * Governing permission: visit.checkin (route). Config: the visitor type decides whether the step
  * can be skipped (`photoRequired`), handled by the parent.
  */
@@ -15,6 +18,7 @@ import { Alert, Button, Flex, Typography } from 'antd';
 import { CameraOutlined, RedoOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
 import { useLabel } from '@/i18n/labels';
 import { compressFile, compressToJpeg } from '@/lib/imageCompress';
+import { useCheckinLayout } from './useCheckinLayout';
 
 /** Props of {@link PhotoCapture}. */
 export interface PhotoCaptureProps {
@@ -67,6 +71,7 @@ function problemOf(err: unknown): CamProblem {
 
 /** Camera capture with permission help, front/back switch, retake and a file fallback. */
 export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) {
+  const { wide } = useCheckinLayout();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [problem, setProblem] = useState<CamProblem | null>(null);
@@ -194,11 +199,19 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
   };
 
   return (
-    <Flex vertical gap={16} align="center">
+    <Flex
+      vertical={!wide}
+      gap={wide ? 32 : 16}
+      align="center"
+      justify="center"
+      style={{ width: '100%' }}
+    >
       <div
         style={{
           width: '100%',
-          maxWidth: 560,
+          maxWidth: wide ? 600 : 560,
+          flex: wide ? '1 1 0' : undefined,
+          minWidth: 0,
           aspectRatio: '4 / 3',
           background: '#000',
           borderRadius: 16,
@@ -229,121 +242,138 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
         )}
       </div>
 
-      {problem === 'needs-tap' && !shot && (
-        <Flex vertical align="center" gap={8}>
-          <Button
-            type="primary"
-            size="large"
-            icon={<CameraOutlined />}
-            style={{ minHeight: 64, minWidth: 240, fontSize: 20 }}
-            onClick={() => void start()}
-          >
-            {allowCamera}
-          </Button>
-          <Typography.Text type="secondary">{allowHint}</Typography.Text>
-        </Flex>
-      )}
-      {problem === 'denied' && !shot && (
-        <Alert
-          type="warning"
-          showIcon
-          title={deniedTitle}
-          description={<span style={{ whiteSpace: 'pre-line' }}>{deniedSteps}</span>}
-          action={
-            <Button size="large" onClick={() => void start()}>
-              {tryAgain}
+      <Flex
+        vertical
+        gap={16}
+        align={wide ? 'stretch' : 'center'}
+        style={{ width: wide ? 260 : '100%', flex: wide ? '0 0 260px' : undefined }}
+      >
+        {problem === 'needs-tap' && !shot && (
+          <Flex vertical align="center" gap={8}>
+            <Button
+              type="primary"
+              size="large"
+              icon={<CameraOutlined />}
+              style={{ minHeight: 64, minWidth: 240, fontSize: 20 }}
+              onClick={() => void start()}
+            >
+              {allowCamera}
             </Button>
-          }
-        />
-      )}
-      {(problem === 'notfound' ||
-        problem === 'busy' ||
-        problem === 'insecure' ||
-        problem === 'other') &&
-        !shot && (
+            <Typography.Text type="secondary">{allowHint}</Typography.Text>
+          </Flex>
+        )}
+        {problem === 'denied' && !shot && (
           <Alert
             type="warning"
             showIcon
-            title={
-              problem === 'notfound'
-                ? notFound
-                : problem === 'busy'
-                  ? busy
-                  : problem === 'insecure'
-                    ? insecure
-                    : noCamera
-            }
+            title={deniedTitle}
+            description={<span style={{ whiteSpace: 'pre-line' }}>{deniedSteps}</span>}
             action={
-              problem === 'insecure' ? undefined : (
-                <Button size="large" onClick={() => void start()}>
-                  {tryAgain}
-                </Button>
-              )
+              <Button size="large" onClick={() => void start()}>
+                {tryAgain}
+              </Button>
             }
           />
         )}
-      {error && <Alert type="error" showIcon title={error} />}
-      {!shot && !cameraError && <Typography.Text type="secondary">{hint}</Typography.Text>}
-
-      {shot ? (
-        <Flex gap={12} wrap justify="center">
-          <Button
-            size="large"
-            icon={<RedoOutlined />}
-            style={{ minHeight: 64, minWidth: 160 }}
-            onClick={() => {
-              setReady(false);
-              setProblem(null);
-              setShot(null);
-            }}
-          >
-            {retake}
-          </Button>
-          <Button
-            type="primary"
-            size="large"
-            loading={uploading}
-            style={{ minHeight: 64, minWidth: 200 }}
-            onClick={() => onAccept(shot.blob)}
-          >
-            {use}
-          </Button>
-        </Flex>
-      ) : (
-        <Flex gap={12} wrap justify="center">
-          <Button
-            type="primary"
-            size="large"
-            icon={<CameraOutlined />}
-            disabled={!ready}
-            style={{ minHeight: 64, minWidth: 220, fontSize: 20 }}
-            onClick={() => void take()}
-          >
-            {capture}
-          </Button>
-          {cameraCount > 1 && !cameraError && (
-            <Button size="large" icon={<SwapOutlined />} style={{ minHeight: 64 }} onClick={flip}>
-              {switchCamera}
-            </Button>
+        {(problem === 'notfound' ||
+          problem === 'busy' ||
+          problem === 'insecure' ||
+          problem === 'other') &&
+          !shot && (
+            <Alert
+              type="warning"
+              showIcon
+              title={
+                problem === 'notfound'
+                  ? notFound
+                  : problem === 'busy'
+                    ? busy
+                    : problem === 'insecure'
+                      ? insecure
+                      : noCamera
+              }
+              action={
+                problem === 'insecure' ? undefined : (
+                  <Button size="large" onClick={() => void start()}>
+                    {tryAgain}
+                  </Button>
+                )
+              }
+            />
           )}
-          <Button
-            size="large"
-            icon={<UploadOutlined />}
-            style={{ minHeight: 64 }}
-            onClick={() => fileRef.current?.click()}
-          >
-            {fromFile}
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            capture={facing}
-            hidden
-            onChange={(e) => void onFile(e.target.files?.[0])}
-          />
-        </Flex>
-      )}
+        {error && <Alert type="error" showIcon title={error} />}
+        {!shot && !cameraError && <Typography.Text type="secondary">{hint}</Typography.Text>}
+
+        {shot ? (
+          <Flex gap={12} wrap={!wide} vertical={wide} justify="center">
+            <Button
+              size="large"
+              block={wide}
+              icon={<RedoOutlined />}
+              style={{ minHeight: 64, minWidth: 160 }}
+              onClick={() => {
+                setReady(false);
+                setProblem(null);
+                setShot(null);
+              }}
+            >
+              {retake}
+            </Button>
+            <Button
+              type="primary"
+              size="large"
+              block={wide}
+              loading={uploading}
+              style={{ minHeight: 64, minWidth: 200 }}
+              onClick={() => onAccept(shot.blob)}
+            >
+              {use}
+            </Button>
+          </Flex>
+        ) : (
+          <Flex gap={12} wrap={!wide} vertical={wide} justify="center">
+            <Button
+              type="primary"
+              size="large"
+              block={wide}
+              icon={<CameraOutlined />}
+              disabled={!ready}
+              style={{ minHeight: 64, minWidth: 220, fontSize: 20 }}
+              onClick={() => void take()}
+            >
+              {capture}
+            </Button>
+            {cameraCount > 1 && !cameraError && (
+              <Button
+                size="large"
+                block={wide}
+                icon={<SwapOutlined />}
+                style={{ minHeight: 64 }}
+                onClick={flip}
+              >
+                {switchCamera}
+              </Button>
+            )}
+            <Button
+              size="large"
+              block={wide}
+              icon={<UploadOutlined />}
+              style={{ minHeight: 64 }}
+              onClick={() => fileRef.current?.click()}
+            >
+              {fromFile}
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              capture={facing}
+              hidden
+              onChange={(e) => void onFile(e.target.files?.[0])}
+            />
+          </Flex>
+        )}
+      </Flex>
     </Flex>
   );
 }

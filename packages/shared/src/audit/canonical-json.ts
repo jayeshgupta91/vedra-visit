@@ -10,6 +10,13 @@
  * whitespace). So: object keys are sorted, `undefined` members are dropped, Dates become ISO
  * strings and bigints become decimal strings.
  *
+ * Strings (values and keys) are also made Postgres-safe with {@link toStoredText} (review #7,
+ * ADR-030): a lone UTF-16 surrogate would be rewritten to U+FFFD on the way into Postgres (so the
+ * stored row no longer hashes to what was hashed: a false BROKEN chain, forever), and U+0000 is
+ * refused by both `text` and `jsonb` (a 500 that loses the audit row). Both become U+FFFD before
+ * hashing, so what is hashed is exactly what is stored. For every string that was storable
+ * before this rule the function is the identity, so existing hashes stay valid.
+ *
  * This file is pure (no Node or DOM APIs) so the API, the web app's integrity screen and tests
  * can all rebuild the exact hash input. The SHA-256 itself is done by the caller: Node uses
  * `node:crypto` (apps/api/src/modules/audit/audit-chain.ts), a browser can use SubtleCrypto.
@@ -19,11 +26,41 @@
 export type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
+/** The Unicode replacement character, written instead of unstorable code units. */
+const REPLACEMENT_CHAR = '\uFFFD';
+
+/**
+ * A lone high surrogate (not followed by a low one), a lone low surrogate (not preceded by a
+ * high one), or NUL. The lookbehind is safe: every supported runtime (Node 22+, evergreen
+ * browsers) has it.
+ */
+const UNSTORABLE_SOURCE = String.raw`[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|\u0000`;
+/** Non-global copy for the stateless fast-path test (a /g regex keeps `lastIndex`). */
+const HAS_UNSTORABLE_TEXT = new RegExp(UNSTORABLE_SOURCE);
+const UNSTORABLE_TEXT = new RegExp(UNSTORABLE_SOURCE, 'g');
+
+/**
+ * Makes a string storable in Postgres unchanged: lone surrogates become U+FFFD (what
+ * `String.prototype.toWellFormed()` does; written out because the shared lib targets ES2023) and
+ * NUL (U+0000), which Postgres `text`/`jsonb` refuse, becomes U+FFFD too. A replacement rather
+ * than removal keeps a visible trace that something was there. Well-formed, NUL-free strings
+ * (everything that could be stored before) are returned unchanged.
+ *
+ * @param value - Any string.
+ * @returns The string as it will be stored (and hashed).
+ */
+export function toStoredText(value: string): string {
+  // Fast path: almost every audit string is plain text.
+  if (!HAS_UNSTORABLE_TEXT.test(value)) return value;
+  return value.replace(UNSTORABLE_TEXT, REPLACEMENT_CHAR);
+}
+
 /**
  * Converts a value into plain JSON the same way {@link canonicalJson} sees it: Dates → ISO
  * strings, bigints → decimal strings, `undefined` object members dropped (and `undefined`
- * array items → null, like `JSON.stringify`). Store this normalised value in jsonb, so what
- * is read back hashes to exactly what was hashed at write time.
+ * array items → null, like `JSON.stringify`), strings and keys passed through
+ * {@link toStoredText}. Store this normalised value in jsonb, so what is read back hashes to
+ * exactly what was hashed at write time.
  *
  * @param value - Any JSON-like value.
  * @returns The normalised JSON value.
@@ -34,6 +71,7 @@ export function toJsonValue(value: unknown): JsonValue {
   if (value === null || value === undefined) return null;
   switch (typeof value) {
     case 'string':
+      return toStoredText(value);
     case 'boolean':
       return value;
     case 'number':
@@ -55,7 +93,9 @@ export function toJsonValue(value: unknown): JsonValue {
       }
       const out: { [key: string]: JsonValue } = {};
       for (const [key, member] of Object.entries(value)) {
-        if (member !== undefined) out[key] = toJsonValue(member);
+        // Keys are stored in jsonb too. Two keys that differ only in unstorable characters
+        // collapse into one (the later wins), exactly as they would in the stored jsonb.
+        if (member !== undefined) out[toStoredText(key)] = toJsonValue(member);
       }
       return out;
     }

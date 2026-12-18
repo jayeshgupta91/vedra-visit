@@ -8,7 +8,14 @@
  * `i18n/screens.ts` registers this dictionary; app/routes.tsx loads that module before it renders
  * any lazy page, so `useLabel` always finds these keys. Same rules as en.ts.
  */
+import { enInvites } from './enInvites';
+import { enLive } from './enLive';
+import { enStudio } from './enStudio';
+
 export const enScreens = {
+  ...enStudio,
+  ...enLive,
+  ...enInvites,
   'common.next': 'Next',
   'common.yes': 'Yes',
   'common.no': 'No',
@@ -808,4 +815,122 @@ export const enScreens = {
   'import.noCode': '(no code)',
   'import.rowN': 'Row {n}',
   'import.showMore': 'Show {n} more rows',
+
+  // Offline check-out queue and offline evacuation list (SYSTEM_DESIGN §9.2)
+  'checkout.queued':
+    'Saved on this device. It will be sent when the connection is back ({count} pending).',
+  'checkout.queued.time':
+    'The check-out keeps the time you did it, if it is sent within {hours} hours.',
+  'checkout.offlineList':
+    'No connection. Showing the list saved at {time}: only people who were inside then.',
+  'offline.drawer.title': 'Waiting to be sent',
+  'offline.drawer.intro':
+    'These check-outs were saved on this device because the connection was lost. They are sent by themselves when it is back.',
+  'offline.drawer.timeNote':
+    'Each check-out keeps the time you did it, if it is sent within {hours} hours and is not before the visitor checked in. Otherwise the time it is sent is recorded.',
+  'offline.drawer.syncNow': 'Send now',
+  'offline.drawer.empty': 'Nothing is waiting. Every check-out has been sent.',
+  'offline.item.badge': 'Badge #{badge}',
+  'offline.item.qr': 'Scanned badge',
+  'offline.item.visit': 'Visitor chosen from the list',
+  'offline.item.queuedAt': 'Saved at {time}',
+  'offline.item.waiting': 'Waiting for the connection',
+  'offline.item.failed': 'Not accepted',
+  'offline.item.dismiss': 'Dismiss',
+  'offline.result.failed': '{count} were not accepted. Check them below.',
+  'inside.offlineCopy': 'Offline copy from {time}',
+  'inside.offlineCopy.note':
+    'No connection. This list was saved on this device and may be out of date.',
+  'inside.offlineCopy.print':
+    'People who came or left after this time are not shown. Check with the gate register.',
+  // Step 7 polish: history, integrity page, palette, empty states, first-run tours
+  'empty.tryOther': 'Try a different search or clear the filters.',
+  'users.empty.staff.hint':
+    'Staff logins are for guards, security supervisors, admins and auditors.',
+  'users.empty.emp.hint': 'Employees are the hosts that visitors come to see.',
+  'roles.empty.hint': 'A role is a set of things a person is allowed to do.',
+  'watchlist.empty.hint': 'People on the watchlist trigger an alert or are stopped at the gate.',
+  'config.empty.hint':
+    'A visitor type decides which questions the guard asks and whether the host must approve.',
+  'sites.empty.hint': 'A site is a building or campus. Each site has its own gates.',
+  'inside.empty.hint': 'Visitors appear here as soon as they are checked in.',
+  'inside.empty.action': 'Check a visitor in',
+  'log.empty.hint': 'Try another date range or clear the search.',
+  'host.approvals.empty.hint':
+    'When a visitor asks for you, your phone rings and the request shows here.',
+  'audit.empty.hint': 'Try a wider date range or a different category.',
+  'audit.timeline.empty.hint': 'Nothing has been recorded for this item yet.',
+  'history.tab': 'History',
+  'history.tab.details': 'Details',
+  'nav.admin.integrity': 'Integrity',
+  'nav.auditor.integrity': 'Integrity',
+  'integrity.title': 'Audit log integrity',
+  'integrity.intro':
+    'Every action is chained to the one before it. This check proves that nobody changed or removed a record.',
+  'integrity.state.ok': 'All good: the log is intact',
+  'integrity.state.ok.text':
+    'No tampering found. Every record up to number {seq} matches its fingerprint.',
+  'integrity.state.broken': 'Problem found: the log was altered',
+  'integrity.state.broken.text':
+    'Record number {seq} does not match its fingerprint. Do not delete anything. Tell your security officer and Vedra Tech support now.',
+  'integrity.last': 'Last check',
+  'integrity.checkedAt': 'Checked on',
+  'integrity.upto': 'Records checked (up to number)',
+  'integrity.brokenAt': 'First record that does not match',
+  'integrity.hash.help':
+    'You can print or copy this fingerprint and keep it outside the system as proof of the log at this moment.',
+  'integrity.verify': 'Verify now',
+  'integrity.verifying': 'Checking…',
+  'integrity.verify.wait': 'Wait {seconds} s',
+  'integrity.limit': 'For safety the check can run at most 3 times per minute.',
+  'integrity.never': 'The log has not been checked yet.',
+  'integrity.never.hint': 'Run the first check to confirm that the audit log is intact.',
+  'integrity.rateLimited.title': 'The check was run 3 times in the last minute',
+  'integrity.rateLimited.wait':
+    'This limit protects the server. You can check again in {seconds} seconds.',
+  'integrity.rateLimited.ready': 'You can check again now.',
+  'palette.group.screens': 'Screens',
+  'palette.group.visits': 'Visits',
+  'palette.group.people': 'People',
+  'palette.kind.staff': 'Staff login',
+  'palette.kind.employee': 'Employee',
+  'palette.area.guard': 'Gate',
+  'palette.area.host': 'Host',
+  'palette.area.admin': 'Admin',
+  'palette.area.auditor': 'Auditor',
+  'palette.searching': 'Searching visits and people…',
+  'palette.typeMore': 'Type 2 or more letters to also search visits and people',
+  'tour.next': 'Next',
+  'tour.prev': 'Back',
+  'tour.done': 'Got it',
+  'tour.skip': 'Skip tour',
+  'tour.step': 'Step {n} of {total}',
+  'tour.guard.welcome.title': 'Welcome to Vedra Visit',
+  'tour.guard.welcome.text': 'Four big buttons do all of your daily work. Here is a quick look.',
+  'tour.guard.checkIn.title': 'Check a visitor in',
+  'tour.guard.checkIn.text':
+    'Start here when someone arrives. Choose the type, fill a few details and print the badge.',
+  'tour.guard.checkOut.title': 'Check a visitor out',
+  'tour.guard.checkOut.text': 'Scan the QR code on the badge when the visitor leaves.',
+  'tour.guard.inside.title': 'Who is inside',
+  'tour.guard.inside.text': 'The live list of everyone inside. It also prints the evacuation list.',
+  'tour.admin.welcome.title': 'Welcome to the admin console',
+  'tour.admin.welcome.text':
+    'Set up how visitors are handled, without any code. A quick look at the three places you will use most.',
+  'tour.admin.config.title': 'Config Studio',
+  'tour.admin.config.text':
+    'Change visitor types and the questions the guard asks. Changes are published as a new version.',
+  'tour.admin.users.title': 'Users & hosts',
+  'tour.admin.users.text': 'Add guards, admins and the employees that visitors come to see.',
+  'tour.admin.reports.title': 'Reports',
+  'tour.admin.reports.text': 'See visitor numbers and download an Excel file for any period.',
+  'tour.host.welcome.title': 'Welcome to Vedra Visit',
+  'tour.host.welcome.text':
+    'When a visitor asks for you, your phone rings and you approve with one tap.',
+  'tour.host.approvals.title': 'Approvals',
+  'tour.host.approvals.text':
+    'Visitors waiting for you appear here. Approve or reject, even from the notification.',
+  'tour.host.settings.title': 'Notifications later',
+  'tour.host.settings.text':
+    'You can switch on phone notifications and sound at any time in Settings.',
 } as const;

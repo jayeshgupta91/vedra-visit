@@ -17,6 +17,7 @@ import { errorLabelKey } from '@/api/errors';
 import { useCreateGate, useCreateSite, useUpdateGate, useUpdateSite } from '@/api/orgAdmin';
 import { Field } from '@/features/admin/users/fields';
 import type { LabelKey } from '@/i18n/en';
+import { WithHistory } from '@/features/audit/EntityHistory';
 import { useLabels } from '@/i18n/labels';
 import { OrgDrawer, FormActions } from './OrgDrawer';
 import { orgFieldOfErrorCode, orgServerErrors, type OrgFieldErrors } from './orgForm';
@@ -61,7 +62,9 @@ export function SiteDrawer({ open, site, onClose, ...rest }: SiteDrawerProps) {
       onClose={onClose}
       title={site ? t('sites.site.edit', { name: site.name }) : t('sites.site.add')}
     >
-      <SiteForm site={site} onClose={onClose} {...rest} />
+      <WithHistory entity="Site" id={site?.id}>
+        <SiteForm site={site} onClose={onClose} {...rest} />
+      </WithHistory>
     </OrgDrawer>
   );
 }
@@ -208,7 +211,11 @@ export function GateDrawer({ open, site, gate, onClose, ...rest }: GateDrawerPro
           : t('sites.gate.addTo', { site: site?.name ?? '' })
       }
     >
-      {site && <GateForm site={site} gate={gate} onClose={onClose} {...rest} />}
+      {site && (
+        <WithHistory entity="Gate" id={gate?.id}>
+          <GateForm site={site} gate={gate} onClose={onClose} {...rest} />
+        </WithHistory>
+      )}
     </OrgDrawer>
   );
 }

@@ -14,7 +14,12 @@
  *   - the visit demo data (visitor types + forms, visitors, ~66 visits, approvals, badge
  *     counters, avatar photos of the repeat visitor and the people inside now): see
  *     seed-visits.ts and seed-photos.ts (docs/DEMO_PLAN.md, wave D1);
- *   - two watchlist entries (ALERT 9000000001, BLOCK 9000000002): see seed-watchlist.ts (ADR-026).
+ *   - two watchlist entries (ALERT 9000000001, BLOCK 9000000002): see seed-watchlist.ts (ADR-026);
+ *   - default configuration equivalent to today's behaviour (lookup lists, badge template,
+ *     check-in flows, host approval policy, notification rules/templates, channels): see
+ *     seed-config.ts (ADR-029);
+ *   - three demo invites (2 people today, 1 later today, 3 tomorrow 10:00–12:00) with one
+ *     INVITED visit per person: see seed-invites.ts (Phase 2 Step 8, ADR-038).
  * Credentials are listed in docs/SETUP.md "Demo accounts (local only)".
  *
  * IDEMPOTENT: every row is upserted on its natural key (slug, tenant+code, tenant+email…),
@@ -32,6 +37,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import argon2 from 'argon2';
 import { v7 as uuidv7 } from 'uuid';
 import { PrismaClient } from '../src/generated/prisma/client.js';
+import { seedConfig } from './seed-config.js';
+import { seedInvites } from './seed-invites.js';
 import { seedVisits } from './seed-visits.js';
 import { seedWatchlist } from './seed-watchlist.js';
 
@@ -249,6 +256,16 @@ async function seed(prisma: PrismaClient): Promise<void> {
   const securityUserId = passwordUserIds.get('security@demo.local');
   if (!securityUserId) throw new Error('The demo security admin was not seeded');
   const watchlistActive = await seedWatchlist(prisma, tenantId, securityUserId);
+  // After the visit seed: flows and the approval policy link the visitor types it created.
+  const cfg = await seedConfig(prisma, tenantId);
+  // Pre-registrations (Step 8, ADR-038): after the visitor types and employees exist.
+  const inviteStats = await seedInvites(prisma, {
+    tenantId,
+    siteId: site.id,
+    gateIds,
+    employeeIds,
+    hostUserIds,
+  });
 
   const [roles, permissions, users, employees] = await Promise.all([
     prisma.role.count({ where: { tenantId } }),
@@ -263,6 +280,13 @@ async function seed(prisma: PrismaClient): Promise<void> {
       `(${visitStats.insideNow} inside now; repeat visitor 9876543210), ${visitStats.photos} ` +
       `seeded visitor photos, ${watchlistActive} active ` +
       `watchlist entries (ALERT 9000000001, BLOCK 9000000002). No audit rows (by design).`,
+  );
+  console.log(
+    `Config OK: ${cfg.lookupLists} lookup lists (${cfg.lookupItems} items), ` +
+      `${cfg.badgeTemplates} badge template(s), ${cfg.checkinFlows} active check-in flows, ` +
+      `${cfg.approvalPolicies} approval policy, ${cfg.notificationRules} notification rules, ` +
+      `${cfg.notificationTemplates} templates, ${cfg.channels} channels. ` +
+      `Invites OK: ${inviteStats.invites} invites, ${inviteStats.people} expected people (today + tomorrow).`,
   );
 }
 

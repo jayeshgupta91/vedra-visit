@@ -29,6 +29,7 @@ import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.j
 import { maskMobile } from '../../common/privacy/pii.js';
 import { DEFAULT_TIMEZONE, addDays, localDate, startOfLocalDay } from '../../common/time/zoned.js';
 import { AuditService } from '../audit/audit.service.js';
+import { ConfigService } from '../config/config.service.js';
 
 /** Default report range: the last 30 days including today. */
 const DEFAULT_RANGE_DAYS = 30;
@@ -51,11 +52,13 @@ export interface ReportRange {
 export class ReportsService {
   /**
    * @param db    - Tenant-scoped client (and its raw query API).
-   * @param audit - Export audit.
+   * @param audit  - Export audit.
+   * @param config - Config Core (overstay grace).
    */
   constructor(
     private readonly db: TenantPrismaService,
     private readonly audit: AuditService,
+    private readonly config: ConfigService,
   ) {}
 
   /** The site filter fragment for raw SQL (alias `v`). */
@@ -86,6 +89,13 @@ export class ReportsService {
     const today = localDate(new Date(), tz);
     const dayStart = startOfLocalDay(today, tz);
     const sites = this.siteSql();
+    // Grace of the dashboard's site (device gate, else the first visible site). One number for
+    // the whole query keeps it a single aggregate; per-site graces only differ on multi-site
+    // admin dashboards, where the visit lists still flag each visit with its own site's grace.
+    const ctx = RequestContext.get();
+    const graceMinutes = await this.config.resolve('visit.overstayGraceMinutes', {
+      siteId: ctx.siteId ?? visibleSiteIds()?.[0] ?? null,
+    });
     const [counts] = await this.db.client.$queryRaw<
       Array<{ ci: number; co: number; inside: number; pending: number; overstay: number }>
     >(Prisma.sql`
@@ -93,7 +103,7 @@ export class ReportsService {
              count(*) FILTER (WHERE v.check_out_at >= ${dayStart})::int AS co,
              count(*) FILTER (WHERE v.status = 'CHECKED_IN')::int AS inside,
              count(*) FILTER (WHERE v.status = 'PENDING_APPROVAL')::int AS pending,
-             count(*) FILTER (WHERE v.status = 'CHECKED_IN' AND v.expected_out_at < now())::int AS overstay
+             count(*) FILTER (WHERE v.status = 'CHECKED_IN' AND v.expected_out_at + make_interval(mins => ${graceMinutes}::int) < now())::int AS overstay
         FROM visits v
        WHERE v.tenant_id = ${tenantId}::uuid ${sites}`);
     const last7Days = await this.byDay(tenantId, addDays(today, -6), today, tz);

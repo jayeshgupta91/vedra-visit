@@ -3,10 +3,31 @@
  * @module web/api
  *
  * The TanStack Query client with Entry Gate defaults: a short stale time, no retries for
- * definite client errors (4xx), and one quiet retry for network/5xx failures.
+ * definite client errors (4xx) or for an offline device, and one quiet retry for timeouts,
+ * network and 5xx failures.
+ *
+ * `networkMode: 'always'`: TanStack's default pauses queries and mutations while the browser is
+ * offline, which shows a spinner forever and leaves a check-in "pending" with no message. With
+ * 'always' the call runs, `apiRequest` fails at once with `OFFLINE` (nothing is sent), and the
+ * screen shows the connection message. Queries refetch by themselves when the connection returns
+ * (`refetchOnReconnect`, on by default).
  */
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 import { ApiRequestError } from './client';
+
+/**
+ * Retry policy for queries. Client errors (4xx) and an offline device are final; timeouts,
+ * transport failures and 5xx get one more try.
+ *
+ * @param failureCount - Failures so far for this query.
+ * @param error - The last error.
+ * @returns True to try again.
+ */
+export function shouldRetry(failureCount: number, error: unknown): boolean {
+  if (error instanceof ApiRequestError && error.code === 'OFFLINE') return false;
+  if (error instanceof ApiRequestError && error.status >= 400 && error.status < 500) return false;
+  return failureCount < 1;
+}
 
 /** Creates the query client (a function so tests get a fresh, isolated cache). */
 export function createQueryClient(): QueryClient {
@@ -24,14 +45,11 @@ export function createQueryClient(): QueryClient {
       queries: {
         staleTime: 30_000,
         refetchOnWindowFocus: true,
-        retry: (failureCount, error) => {
-          if (error instanceof ApiRequestError && error.status >= 400 && error.status < 500) {
-            return false;
-          }
-          return failureCount < 1;
-        },
+        networkMode: 'always',
+        retry: (failureCount, error) => shouldRetry(failureCount, error),
       },
-      mutations: { retry: false },
+      // Mutations are never retried: a repeated check-in or visit create could double-book.
+      mutations: { retry: false, networkMode: 'always' },
     },
   });
   return client;

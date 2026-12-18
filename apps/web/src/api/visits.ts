@@ -6,7 +6,8 @@
  * packages/shared/src/contracts/visits.ts): visitor types and forms, hosts, visitor lookup,
  * photos, visits, approvals, dashboard, reports and the audit viewer. Components never call
  * `apiRequest` for these; they use the hooks, so keys, polling intervals and invalidation live in
- * one place. Live screens poll (3 s for approvals, 5 s for "inside now"): DEMO_PLAN §3.
+ * one place. Live screens refresh when the live stream says so (live/LiveSync.tsx) and otherwise poll
+ * every `live.pollSeconds` of the config snapshot (`useLivePollMs`), SYSTEM_DESIGN §5.9.
  */
 import {
   keepPreviousData,
@@ -36,6 +37,8 @@ import {
 } from '@entrygate/shared';
 import { ApiRequestError, apiRequest } from './client';
 import { gateHeaders } from './gate';
+import { isSentToNextApprover, showDecisionNotice } from '@/features/ring/decisionNotice';
+import { useLivePollMs } from '@/live/liveStatus';
 
 /** Builds a query string from defined, non-empty values. */
 export function qs(params: Record<string, string | number | undefined | null>): string {
@@ -227,25 +230,28 @@ export function useCreateVisit() {
  * One visit with its answers and approvals.
  *
  * @param id - Visit id.
- * @param pollMs - Poll interval in ms (the guard's waiting screen uses 3000); false = no polling.
+ * @param poll - Keep it current (the guard's waiting screen): refetch every `live.pollSeconds`, or
+ *   slowly while the live stream is up. False = fetch once.
  */
-export function useVisit(id: string | undefined, pollMs: number | false = false) {
+export function useVisit(id: string | undefined, poll = false) {
+  const pollMs = useLivePollMs();
   return useQuery({
     queryKey: ['visits', 'detail', id],
     queryFn: ({ signal }) => apiRequest<VisitDetail>(`/visits/${id}`, { signal }),
     enabled: !!id,
-    refetchInterval: pollMs,
+    refetchInterval: poll ? pollMs : false,
     staleTime: 0,
   });
 }
 
-/** Visits currently inside (evacuation list), polled every 5 s. */
+/** Visits currently inside (evacuation list), kept current by the live stream or polling. */
 export function useInside() {
+  const pollMs = useLivePollMs();
   return useQuery({
     queryKey: ['visits', 'inside'],
     queryFn: async ({ signal }) =>
       (await apiRequest<VisitListResponse>('/visits/inside', { signal })).items,
-    refetchInterval: 5000,
+    refetchInterval: pollMs,
     staleTime: 0,
   });
 }
@@ -300,14 +306,15 @@ export function useOverride() {
 
 /* ----------------------------------------------------------------------------- approvals -- */
 
-/** The host's pending approvals, polled every 3 s (this is what makes the phone ring). */
+/** The host's pending approvals, current within seconds (this is what makes the phone ring). */
 export function useApprovalsMine(enabled = true) {
+  const pollMs = useLivePollMs();
   return useQuery({
     queryKey: ['approvals', 'mine'],
     queryFn: async ({ signal }) =>
       (await apiRequest<VisitListResponse>('/approvals/mine', { signal })).items,
     enabled,
-    refetchInterval: 3000,
+    refetchInterval: pollMs,
     refetchIntervalInBackground: true,
     staleTime: 0,
   });
@@ -318,6 +325,7 @@ export function useApprovalsMine(enabled = true) {
  * (404): the host home then falls back to pending + this session's decisions.
  */
 export function useMyVisits(enabled = true) {
+  const pollMs = useLivePollMs();
   return useQuery({
     queryKey: ['visits', 'mine'],
     queryFn: async ({ signal }) => {
@@ -329,7 +337,7 @@ export function useMyVisits(enabled = true) {
       }
     },
     enabled,
-    refetchInterval: 10_000,
+    refetchInterval: pollMs,
     staleTime: 0,
   });
 }
@@ -346,13 +354,20 @@ export function useDecidedVisits(): VisitSummary[] {
   );
 }
 
-/** Approve or reject a pending visit. */
+/**
+ * Approve or reject a pending visit (`POST /approvals/:visitId/decision`). In a SEQUENTIAL chain an
+ * approval only answers the host's own step: the response is still PENDING_APPROVAL, which shows
+ * the "sent to the next approver" notice (audit `APPROVAL.STEP_APPROVED`). 404 APPROVAL_NOT_YOURS
+ * means no open step is left for this user (someone else answered first).
+ */
 export function useDecide() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ visitId, ...body }: ApprovalDecision & { visitId: string }) =>
       apiRequest<VisitSummary>(`/approvals/${visitId}/decision`, { method: 'POST', body }),
-    onSuccess: (visit) => {
+    onSuccess: (visit, variables) => {
+      if (isSentToNextApprover(variables.decision, visit.status))
+        showDecisionNotice('NEXT_APPROVER');
       // Remember the decision for the host's 'decided today' list: the contract has no host-scoped
       // visit list (hosts lack visit.view), so this session's decisions are kept in memory only.
       qc.setQueryData<VisitSummary[]>(['host', 'decided'], (prev) => [
@@ -367,12 +382,13 @@ export function useDecide() {
 
 /* ---------------------------------------------------------------- dashboard and reports -- */
 
-/** Dashboard counters + 7-day series, refreshed every 15 s. */
+/** Dashboard counters + 7-day series, refreshed with the live stream or on the poll interval. */
 export function useDashboard() {
+  const pollMs = useLivePollMs();
   return useQuery({
     queryKey: ['dashboard'],
     queryFn: ({ signal }) => apiRequest<DashboardToday>('/dashboard/today', { signal }),
-    refetchInterval: 15_000,
+    refetchInterval: Math.max(pollMs, 15_000),
     staleTime: 5000,
   });
 }
@@ -415,6 +431,8 @@ export interface AuditFilters {
   category?: string;
   action?: string;
   q?: string;
+  /** Only records made by this user (audit log filter, ADR-034). */
+  actorId?: string;
 }
 
 /** Audit log with cursor paging ("Load more"). */
@@ -441,9 +459,30 @@ export function useEntityTimeline(entity: string, id: string | undefined) {
   });
 }
 
-/** Runs the audit hash-chain verification now. */
+/** Query key of the latest integrity checkpoint (shared by the status query and the verify mutation). */
+const INTEGRITY_KEY = ['audit', 'integrity'] as const;
+
+/**
+ * The latest integrity checkpoint (`GET /audit/integrity`, audit.view): the result of the last
+ * verification, or `null` when the chain was never verified.
+ */
+export function useIntegrityStatus() {
+  return useQuery({
+    queryKey: INTEGRITY_KEY,
+    queryFn: ({ signal }) => apiRequest<AuditIntegrity | null>('/audit/integrity', { signal }),
+    staleTime: 0,
+  });
+}
+
+/**
+ * Runs the audit hash-chain verification now (`POST /audit/integrity/verify`). The server allows
+ * 3 runs per tenant per minute (429 RATE_LIMITED, `details.retryAfterSeconds`); the new
+ * checkpoint replaces the cached "latest" so the Integrity page updates without a refetch.
+ */
 export function useVerifyIntegrity() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: () => apiRequest<AuditIntegrity>('/audit/integrity/verify', { method: 'POST' }),
+    onSuccess: (checkpoint) => qc.setQueryData(INTEGRITY_KEY, checkpoint),
   });
 }

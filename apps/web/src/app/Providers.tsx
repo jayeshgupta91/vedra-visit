@@ -3,12 +3,15 @@
  * @module web/app
  *
  * All context providers in one place, in dependency order: labels (language) → branding →
- * theme (needs both) → TanStack Query → config → auth (needs the query client). Used by the real
- * app and by tests, so both run the same stack.
+ * theme (needs both) → TanStack Query → auth (needs the query client) → config sync + live stream
+ * (need auth). The snapshot they load lives in an external store (config/snapshotStore.ts), so the
+ * label and theme providers above them can read it. Used by the real app and by tests, so both run
+ * the same stack.
  */
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { AuthProvider } from '@/auth/AuthProvider';
+import { LiveMount } from './LiveMount';
 import { LabelProvider } from '@/i18n/LabelProvider';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 
@@ -23,12 +26,14 @@ export function Providers({
   queryClient: QueryClient;
   children: ReactNode;
 }) {
-  // TODO(step-2): wrap in the real ConfigProvider (config snapshot + branding + label overrides).
   return (
     <LabelProvider>
       <ThemeProvider>
         <QueryClientProvider client={queryClient}>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            <LiveMount />
+            {children}
+          </AuthProvider>
         </QueryClientProvider>
       </ThemeProvider>
     </LabelProvider>

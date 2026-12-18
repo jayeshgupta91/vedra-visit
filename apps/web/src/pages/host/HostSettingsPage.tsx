@@ -2,16 +2,18 @@
  * @file pages/host/HostSettingsPage.tsx
  * @module web/pages/host
  *
- * Host settings: who is signed in, display mode + language, the Install app button (with the iOS
- * guide) and Log out. The "Approval notifications" setup (install, allow, test push) is a
- * placeholder card until step 5. No specific permission beyond the host area.
+ * Host settings: who is signed in, "Notifications on this device" (turn push alerts on or off and
+ * send a test alert: features/push/PushSetupCard.tsx), the Install app button (with the iOS
+ * guide), display mode + language and Log out. No specific permission beyond the host area.
  */
 import { Card, Flex, Typography } from 'antd';
 import { AccountButton } from '@/components/AccountButton';
 import { InstallButton } from '@/components/InstallButton';
 import { PreferencesPanel } from '@/components/PreferencesInline';
+import { PushSetupCard } from '@/features/push/PushSetupCard';
 import { useAuth } from '@/auth/authContext';
 import { useLabel } from '@/i18n/labels';
+import { isIos } from '@/pwa/install';
 
 /** Host settings page. */
 export default function HostSettingsPage() {
@@ -31,15 +33,14 @@ export default function HostSettingsPage() {
         </Flex>
       </Card>
 
-      <Card title={useLabel('host.settings.notifications')}>
-        <Typography.Paragraph type="secondary">
-          {useLabel('host.settings.notifications.help')}
-        </Typography.Paragraph>
-        {/* TODO(step-5): notification setup (install, allow, send test push) */}
-        <Typography.Text>{useLabel('host.settings.notifications.todo')}</Typography.Text>
-        <div style={{ marginTop: 12 }}>
-          <InstallButton type="primary" block />
-        </div>
+      <Card title={useLabel('push.title')}>
+        <PushSetupCard />
+        {/* On iPhone the card itself offers the install guide (alerts need the Home Screen app). */}
+        {!isIos() && (
+          <div style={{ marginTop: 12 }}>
+            <InstallButton type="default" block />
+          </div>
+        )}
       </Card>
 
       <Card>

@@ -9,9 +9,14 @@
  *     │            └──────────► REJECTED
  *     ├──────────────────────► CHECKED_IN
  *     └──────────────────────► BLOCKED            (watchlist BLOCK at the gate)
- *   INVITED (Phase 2 pre-registration) ─► PENDING_APPROVAL | CHECKED_IN | BLOCKED
+ *   INVITED (Phase 2 pre-registration, ADR-038) ─► PENDING_APPROVAL | CHECKED_IN | BLOCKED
+ *                                                  (the arrival = the normal check-in)
+ *                                               └► CANCELLED (host) | NO_SHOW (INVITE_EXPIRY job)
  *
- * CHECKED_OUT, REJECTED and BLOCKED are final.
+ * CHECKED_OUT, REJECTED, BLOCKED, CANCELLED and NO_SHOW are final, with ONE exception kept outside the table: a
+ * check-out undone within `visit.checkoutUndoSeconds` (Step 6, ADR-034) moves CHECKED_OUT back to
+ * CHECKED_IN through {@link checkoutUndoWindow} and VisitsService.undoCheckout only, so no other
+ * code path can re-open a closed visit.
  */
 import { VisitStatus } from '@entrygate/shared';
 
@@ -22,12 +27,16 @@ export const VISIT_TRANSITIONS: Readonly<Record<VisitStatus | 'NEW', readonly Vi
     VisitStatus.PENDING_APPROVAL,
     VisitStatus.CHECKED_IN,
     VisitStatus.BLOCKED,
+    VisitStatus.CANCELLED,
+    VisitStatus.NO_SHOW,
   ],
   [VisitStatus.PENDING_APPROVAL]: [VisitStatus.CHECKED_IN, VisitStatus.REJECTED],
   [VisitStatus.CHECKED_IN]: [VisitStatus.CHECKED_OUT],
   [VisitStatus.CHECKED_OUT]: [],
   [VisitStatus.REJECTED]: [],
   [VisitStatus.BLOCKED]: [],
+  [VisitStatus.CANCELLED]: [],
+  [VisitStatus.NO_SHOW]: [],
 };
 
 /**
@@ -78,4 +87,48 @@ export function isOverstay(
   return (
     visit.status === VisitStatus.CHECKED_IN && !!visit.expectedOutAt && now > visit.expectedOutAt
   );
+}
+
+/**
+ * Until when a check-out may be undone.
+ *
+ * @param visit         - Status and check-out time.
+ * @param windowSeconds - `visit.checkoutUndoSeconds` (0 = undo switched off).
+ * @returns The deadline, or null when the visit is not checked out or undo is off.
+ */
+export function checkoutUndoWindow(
+  visit: { status: string; checkOutAt: Date | null },
+  windowSeconds: number,
+): Date | null {
+  if (visit.status !== VisitStatus.CHECKED_OUT || !visit.checkOutAt || windowSeconds <= 0) return null;
+  return new Date(visit.checkOutAt.getTime() + windowSeconds * 1000);
+}
+
+/** Tolerated device clock lead for `clientCheckedOutAt`. */
+export const CLIENT_CLOCK_SKEW_MS = 2 * 60_000;
+
+/**
+ * Which check-out time to record for an (offline-queued) check-out: the device's time when it
+ * is plausible, else the server's. Plausible = not before check-in, at most
+ * {@link CLIENT_CLOCK_SKEW_MS} ahead of the server, and not older than `maxHours`.
+ *
+ * @param input - Server time, check-in time, the client's claim and `visit.offlineCheckoutMaxHours`.
+ * @returns The time to store and whether the client's time was used.
+ */
+export function effectiveCheckoutTime(input: {
+  serverNow: Date;
+  checkInAt: Date | null;
+  clientAt: Date | null;
+  maxHours: number;
+}): { at: Date; usedClientTime: boolean } {
+  const c = input.clientAt;
+  if (!c || Number.isNaN(c.getTime())) return { at: input.serverNow, usedClientTime: false };
+  const now = input.serverNow.getTime();
+  const ok =
+    c.getTime() <= now + CLIENT_CLOCK_SKEW_MS &&
+    c.getTime() >= now - input.maxHours * 3_600_000 &&
+    (!input.checkInAt || c.getTime() >= input.checkInAt.getTime());
+  if (!ok) return { at: input.serverNow, usedClientTime: false };
+  // A clock slightly ahead is clamped to the server time (a check-out is never in the future).
+  return { at: new Date(Math.min(c.getTime(), now)), usedClientTime: true };
 }

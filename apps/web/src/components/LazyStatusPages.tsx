@@ -12,6 +12,9 @@ import { PageSkeleton } from './PageSkeleton';
 const Forbidden = lazy(() => import('./StatusPages').then((m) => ({ default: m.ForbiddenPage })));
 const NotFound = lazy(() => import('./StatusPages').then((m) => ({ default: m.NotFoundPage })));
 const ErrorView = lazy(() => import('./StatusPages').then((m) => ({ default: m.ErrorPage })));
+const ConnectionView = lazy(() =>
+  import('./StatusPages').then((m) => ({ default: m.ConnectionProblemPage })),
+);
 
 /** "No access" page, loaded on demand. */
 export function LazyForbiddenPage() {
@@ -36,6 +39,19 @@ export function LazyErrorPage() {
   return (
     <Suspense fallback={<PageSkeleton />}>
       <ErrorView />
+    </Suspense>
+  );
+}
+
+/**
+ * "Cannot connect" page, loaded on demand.
+ *
+ * @param props.onRetry - Called by the "Try again" button.
+ */
+export function LazyConnectionProblemPage({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <ConnectionView onRetry={onRetry} />
     </Suspense>
   );
 }

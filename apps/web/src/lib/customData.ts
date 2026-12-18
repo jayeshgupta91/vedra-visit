@@ -6,7 +6,12 @@
  * submit and validation with the SHARED `buildCustomDataSchema` (the API runs the same schema, so
  * the guard sees the server's verdict before pressing the button).
  */
-import { buildCustomDataSchema, type FormDefinition, type FormField } from '@entrygate/shared';
+import {
+  buildCustomDataSchema,
+  type FormDefinition,
+  type FormField,
+  type FormRuleContext,
+} from '@entrygate/shared';
 
 /** Per-field error message keys (the form maps them to labels). */
 export type CustomDataErrorKind =
@@ -78,15 +83,20 @@ function kindFor(field: FormField, value: unknown): CustomDataErrorKind {
  *
  * @param definition - The published form version.
  * @param data - Raw answers from the form.
- * @returns The cleaned data, or one error kind per failing field.
+ * @param context - Visit facts for `visit.*` show-if rules (type, site, gate codes, purpose); pass
+ *   the same values the API will see.
+ * @returns The cleaned data (hidden fields dropped, like the server does), or one error kind per
+ *   failing field.
  */
 export function validateCustomData(
   definition: FormDefinition,
   data: Record<string, unknown>,
+  context: FormRuleContext = {},
 ): CustomDataResult {
   const cleaned = cleanCustomData(definition, data);
-  const parsed = buildCustomDataSchema(definition).safeParse(cleaned);
-  if (parsed.success) return { ok: true, data: cleaned };
+  const parsed = buildCustomDataSchema(definition, context).safeParse(cleaned);
+  // `parsed.data` holds only the visible fields' answers: the server stores exactly this.
+  if (parsed.success) return { ok: true, data: parsed.data };
   const errors: Record<string, CustomDataErrorKind> = {};
   for (const issue of parsed.error.issues) {
     const key = String(issue.path[0] ?? '');

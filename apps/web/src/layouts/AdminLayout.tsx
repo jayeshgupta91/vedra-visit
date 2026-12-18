@@ -11,19 +11,28 @@
  * entries are hidden without their permission.
  * Governing permission: any admin-area permission (route guard); entries individually gated.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Button, Drawer, Flex, Layout, Menu, theme } from 'antd';
 import { MenuOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router';
 import { AccountButton } from '@/components/AccountButton';
-import { CommandPalette } from '@/components/CommandPalette';
 import { PreferencesButton } from '@/components/PreferencesPanel';
+import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { hasPermission, useAuth } from '@/auth/authContext';
 import { useLabel, useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { BrandMark } from '@/components/BrandMark';
+import { FirstRunTour } from '@/features/tour/FirstRunTour';
 import { useIsCompact } from '@/lib/useMediaQuery';
-import { ADMIN_NAV } from './navConfig';
+import { ADMIN_NAV } from './navConfigAdmin';
+
+/** The tour opens on any admin page the user can land on first (not the gate shortcuts). */
+const ADMIN_HOME_PATHS = ADMIN_NAV.filter((item) => item.group !== 'gate').map((item) => item.path);
+
+// The palette (and its visit / people search) is a lazy chunk, fetched on the first Ctrl+K or click.
+const CommandPalette = lazy(() =>
+  import('@/components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
 
 /** Admin layout (route element of `/admin`). */
 export default function AdminLayout() {
@@ -34,6 +43,8 @@ export default function AdminLayout() {
   const t = useLabels();
   const { pathname } = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Stays mounted after the first open so a chosen visit's drawer survives the palette closing.
+  const [paletteLoaded, setPaletteLoaded] = useState(false);
   // The drawer is open for the path it was opened on, so choosing a page (new path) closes it
   // without an effect.
   const [navOpenFor, setNavOpenFor] = useState<string | null>(null);
@@ -46,6 +57,7 @@ export default function AdminLayout() {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        setPaletteLoaded(true);
         setPaletteOpen((open) => !open);
       }
     };
@@ -99,6 +111,9 @@ export default function AdminLayout() {
           width={240}
           theme="light"
           aria-label={mainNavLabel}
+          // Sticky with its own scroll: the menu stays in view while a long page scrolls,
+          // and a long menu (many admin screens) scrolls by itself instead of with the page.
+          style={{ position: 'sticky', top: 0, height: '100dvh', overflowY: 'auto' }}
         >
           <div style={{ padding: '20px 16px 12px' }}>
             <BrandMark size={18} logoOnly={compact} />
@@ -114,6 +129,10 @@ export default function AdminLayout() {
             justifyContent: mobile ? 'space-between' : 'flex-end',
             gap: 8,
             padding: mobile ? '0 8px' : '0 24px',
+            // Keep the header (bell, switch screen, log out) in view while the page scrolls.
+            position: 'sticky',
+            top: 0,
+            zIndex: 10,
             background: token.colorBgContainer,
             borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
           }}
@@ -135,10 +154,14 @@ export default function AdminLayout() {
               icon={<SearchOutlined />}
               size="large"
               aria-label={t('admin.palette.open')}
-              onClick={() => setPaletteOpen(true)}
+              onClick={() => {
+                setPaletteLoaded(true);
+                setPaletteOpen(true);
+              }}
             >
               {mobile ? null : t('admin.palette.open')}
             </Button>
+            <NotificationBell />
             <PreferencesButton />
             {/* On a phone the name and Log out button live in the menu drawer; here an icon only. */}
             <AccountButton compact={mobile} />
@@ -146,6 +169,7 @@ export default function AdminLayout() {
         </Layout.Header>
         <Layout.Content id="main" style={{ padding: mobile ? 12 : 24, minWidth: 0 }}>
           <Outlet />
+          <FirstRunTour area="admin" homePaths={ADMIN_HOME_PATHS} />
         </Layout.Content>
       </Layout>
       {mobile && (
@@ -168,7 +192,15 @@ export default function AdminLayout() {
           {menu}
         </Drawer>
       )}
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={ADMIN_NAV} />
+      {paletteLoaded && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            items={ADMIN_NAV}
+          />
+        </Suspense>
+      )}
     </Layout>
   );
 }

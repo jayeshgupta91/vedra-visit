@@ -37,6 +37,41 @@ export const GUARD_AREA_PERMISSIONS: readonly Permission[] = [
   'visit.view',
 ];
 
+/** Permissions that open the host area (approve visitors and/or pre-register them). */
+export const HOST_AREA_PERMISSIONS: readonly Permission[] = ['approval.decide', 'invite.create'];
+
+/** Permissions that open the auditor area. */
+export const AUDITOR_AREA_PERMISSIONS: readonly Permission[] = ['audit.view'];
+
+const AREA_PERMISSIONS: Record<RoleArea, readonly Permission[]> = {
+  admin: ADMIN_AREA_PERMISSIONS,
+  host: HOST_AREA_PERMISSIONS,
+  guard: GUARD_AREA_PERMISSIONS,
+  auditor: AUDITOR_AREA_PERMISSIONS,
+};
+
+/**
+ * Every area the user may open, in a fixed order (admin, host, gate, audit), for the
+ * "Switch screen" control. One login can then work as admin and host, e.g. a director
+ * whose role has admin rights and who is linked to an employee record ("Also a host").
+ * The auditor area is left out when the admin area is available: the admin area already
+ * has the audit screens, so offering both would only confuse.
+ *
+ * @param user - The logged-in user.
+ * @returns The areas; a single entry means there is nothing to switch to.
+ */
+export function areasFor(user: AuthUser): RoleArea[] {
+  const has = (p: Permission) => user.permissions.includes(p);
+  const areas = (['admin', 'host', 'guard', 'auditor'] as const).filter((a) => {
+    if (!AREA_PERMISSIONS[a].some(has)) return false;
+    // Admin roles hold approval.decide too, but the host screens only make sense for someone
+    // visitors can be sent to: a host login, or a staff login linked to an employee.
+    if (a === 'host' && user.role.code !== HOST && !user.employeeId) return false;
+    return true;
+  });
+  return areas.includes('admin') ? areas.filter((a) => a !== 'auditor') : areas;
+}
+
 /**
  * Chooses the area a user lands in after login.
  *

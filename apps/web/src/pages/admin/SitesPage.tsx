@@ -12,10 +12,12 @@
  * Governing permission: org.manage (route in app/routes.tsx); data: `GET /admin/sites/tree`.
  */
 import { useState } from 'react';
-import { Alert, Button, Empty, Flex, Skeleton, Typography, message } from 'antd';
+import { Button, Flex, Skeleton, Typography, message } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { GateAdmin, SiteAdmin } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
+import { EmptyState } from '@/components/EmptyState';
+import { ErrorState } from '@/components/ErrorState';
 import { useSetGateActive, useSetSiteActive, useSiteTree } from '@/api/orgAdmin';
 import { GateDrawer, SiteDrawer } from '@/features/admin/org/SiteDrawers';
 import { SiteCard } from '@/features/admin/org/SiteCard';
@@ -110,16 +112,23 @@ export default function SitesPage() {
       </Flex>
 
       {tree.isError && !tree.data ? (
-        <Alert
-          type="error"
-          showIcon
-          title={t(errorLabelKey(tree.error))}
-          action={<Button onClick={() => void tree.refetch()}>{t('common.retry')}</Button>}
+        <ErrorState
+          error={tree.error}
+          retrying={tree.isFetching}
+          onRetry={() => void tree.refetch()}
         />
       ) : tree.isLoading ? (
         <Skeleton active paragraph={{ rows: 8 }} />
       ) : (tree.data ?? []).length === 0 ? (
-        <Empty description={t('sites.empty')} />
+        <EmptyState
+          title={t('sites.empty')}
+          description={t('sites.empty.hint')}
+          action={{
+            label: t('sites.site.add'),
+            icon: <PlusOutlined aria-hidden />,
+            onClick: () => setSiteDrawer({}),
+          }}
+        />
       ) : (
         <div
           style={{

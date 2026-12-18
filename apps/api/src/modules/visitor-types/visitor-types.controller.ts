@@ -3,7 +3,7 @@
  * @module visitor-types
  *
  * Visitor type routes (DEMO_PLAN §3, contracts/visits.ts):
- *   GET  /visitor-types                    active types + published form   visit.checkin | visit.view
+ *   GET  /visitor-types                    active types + published form   visit.checkin | visit.view | invite.*
  *   GET  /admin/visitor-types              all types                       config.manage
  *   POST /admin/visitor-types              create (form v1 included)       config.manage
  *   PUT  /admin/visitor-types/:id          update settings                 config.manage
@@ -27,9 +27,13 @@ export class VisitorTypesController {
   /** @param types - Service. */
   constructor(private readonly types: VisitorTypesService) {}
 
-  /** @returns Active types with their published form, in display order. */
+  /**
+   * @returns Active types with their published form, in display order. The invite
+   * permissions are allowed too: a host picks the visitor type when pre-registering
+   * (Step 8, ADR-038).
+   */
   @Get()
-  @RequireAnyPermission('visit.checkin', 'visit.view')
+  @RequireAnyPermission('visit.checkin', 'visit.view', 'invite.create', 'invite.manage')
   list(): Promise<VisitorType[]> {
     return this.types.list(false);
   }

@@ -64,7 +64,7 @@ export function useAdminSites() {
 /* ---------------------------------------------------------------------- staff users -- */
 
 /** Staff logins, filtered on the server (`GET /admin/users`). */
-export function useStaffUsers(filters: StaffUserQuery) {
+export function useStaffUsers(filters: StaffUserQuery, enabled = true) {
   return useQuery({
     queryKey: [...USERS_KEY, filters],
     queryFn: ({ signal }) =>
@@ -74,6 +74,7 @@ export function useStaffUsers(filters: StaffUserQuery) {
       ),
     select: (data) => data.items,
     placeholderData: keepPreviousData,
+    enabled,
   });
 }
 

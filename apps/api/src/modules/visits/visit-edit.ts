@@ -26,6 +26,7 @@ import {
   AUDIT_CHANGED,
   type EditVisit,
   type FormDefinition,
+  type FormRuleContext,
   VisitStatus,
   buildCustomDataSchema,
 } from '@entrygate/shared';
@@ -99,6 +100,7 @@ function isBlank(v: unknown): boolean {
  * @param stored     - The stored answers (sensitive values masked).
  * @param incoming   - The keys the client sends (partial).
  * @param hashId     - HMAC of a raw ID number (`hashIdNumber` with ID_HASH_KEY).
+ * @param context    - `visit.*` values for `showIf` rules (hidden fields are ignored, as at check-in).
  * @returns The answers to store and the visit's new ID columns, if any.
  * @throws ValidationFailedException with `customData.<key>` paths.
  */
@@ -107,9 +109,10 @@ export function planCustomDataEdit(
   stored: Record<string, unknown>,
   incoming: Record<string, unknown>,
   hashId: (raw: string) => string,
+  context: FormRuleContext = {},
 ): CustomDataEditPlan {
   const merged = { ...stored, ...incoming };
-  const parsed = buildCustomDataSchema(definition).safeParse(merged);
+  const parsed = buildCustomDataSchema(definition, context).safeParse(merged);
   if (!parsed.success) {
     throw new ValidationFailedException(
       toValidationIssues(parsed.error.issues).map((i) => ({
@@ -118,7 +121,7 @@ export function planCustomDataEdit(
       })),
     );
   }
-  const values = parsed.data as Record<string, unknown>;
+  const values = parsed.data;
   const customData: Record<string, unknown> = {};
   let idNumber: CustomDataEditPlan['idNumber'] = null;
   // Same rule as check-in (VisitsService.prepareCustomData): the visit's ID columns follow the
@@ -164,6 +167,7 @@ function auditView(
  * @param edit       - The validated request (reason is handled by the caller).
  * @param definition - The visit's own form version.
  * @param hashId     - HMAC of a raw ID number.
+ * @param context    - `visit.*` values for `showIf` rules.
  * @returns Columns to update and audit changes (both empty when nothing changed).
  * @throws AppException 409 INVALID_STATE, 400 INVALID_EXPECTED_OUT; ValidationFailedException.
  */
@@ -172,6 +176,7 @@ export function planVisitEdit(
   edit: Omit<EditVisit, 'reason'>,
   definition: FormDefinition,
   hashId: (raw: string) => string,
+  context: FormRuleContext = {},
 ): VisitEditPlan {
   if (!EDITABLE_VISIT_STATUSES.includes(visit.status)) throw visitNotEditable();
 
@@ -189,7 +194,7 @@ export function planVisitEdit(
 
   const custom =
     edit.customData !== undefined
-      ? planCustomDataEdit(definition, visit.customData, edit.customData, hashId)
+      ? planCustomDataEdit(definition, visit.customData, edit.customData, hashId, context)
       : null;
   const purpose = edit.purpose ?? visit.purpose;
   const customData = custom?.customData ?? visit.customData;

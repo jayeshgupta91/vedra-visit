@@ -12,6 +12,7 @@ import {
   auditHashInput,
   canonicalJson,
   toJsonValue,
+  toStoredText,
 } from './canonical-json.js';
 
 describe('canonicalJson', () => {
@@ -54,6 +55,29 @@ describe('canonicalJson', () => {
     ['an invalid date', new Date('nope')],
   ])('rejects %s', (_name, value) => {
     expect(() => canonicalJson({ value })).toThrow(TypeError);
+  });
+
+  // Review #7: lone surrogates and NUL either changed on the way into Postgres (false BROKEN
+  // chain) or made the jsonb insert fail. They are replaced before hashing now.
+  it('replaces lone surrogates and NUL in values and keys with U+FFFD', () => {
+    expect(canonicalJson({ a: 'x\ud800y', b: 'x\udc00', c: 'a\u0000b', ['k\ud83d']: 1 })).toBe(
+      '{"a":"x\uFFFDy","b":"x\uFFFD","c":"a\uFFFDb","k\uFFFD":1}',
+    );
+    // The result is well-formed and NUL-free, so Postgres stores it byte for byte.
+    const out = canonicalJson({ s: '\udfff\ud800\u0000' });
+    expect(out).toBe('{"s":"\uFFFD\uFFFD\uFFFD"}');
+    expect(out.includes('\\u0000')).toBe(false);
+  });
+
+  it('keeps well-formed text, including surrogate pairs, unchanged (existing hashes stay valid)', () => {
+    const text = 'Ünïcødé 🚪 नमस्ते \uFFFD "q" \n';
+    expect(toStoredText(text)).toBe(text);
+    expect(canonicalJson({ text })).toBe(JSON.stringify({ text }));
+  });
+
+  it('is stable after the stored value is read back (idempotent)', () => {
+    const once = toJsonValue({ s: 'a\ud800\u0000' });
+    expect(canonicalJson(JSON.parse(canonicalJson(once)))).toBe(canonicalJson(once));
   });
 
   it('toJsonValue produces what canonicalJson serialises', () => {

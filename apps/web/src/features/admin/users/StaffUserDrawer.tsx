@@ -16,7 +16,9 @@
  */
 import { useState } from 'react';
 import { Alert, Button, Drawer, Flex, Form, Input, Select, Tooltip, Typography } from 'antd';
-import type { StaffUser } from '@entrygate/shared';
+import { HistoryOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router';
+import { DEFAULT_ROLE_PERMISSIONS, type RoleCode, type StaffUser } from '@entrygate/shared';
 import {
   useAdminRoles,
   useAdminSites,
@@ -25,6 +27,9 @@ import {
 } from '@/api/adminUsers';
 import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
+import { useCan } from '@/auth/authContext';
+import { WithHistory } from '@/features/audit/EntityHistory';
+import { EmployeePicker } from '@/features/invites/EmployeePicker';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { Field, PasswordField, PinField } from './fields';
@@ -56,6 +61,9 @@ export interface StaffUserDrawerProps {
 /** Add / edit drawer for staff logins. */
 export function StaffUserDrawer({ open, user, onClose, ...rest }: StaffUserDrawerProps) {
   const t = useLabels();
+  // "Activity" opens the user-activity page (audit log filtered to this person, ADR-037).
+  const canSeeActivity = useCan('audit.view');
+  const navigate = useNavigate();
   return (
     <Drawer
       open={open}
@@ -64,7 +72,22 @@ export function StaffUserDrawer({ open, user, onClose, ...rest }: StaffUserDrawe
       size={520}
       title={user ? t('users.staff.edit', { name: user.name }) : t('users.staff.add')}
     >
-      <StaffUserForm user={user} onClose={onClose} {...rest} />
+      {user && canSeeActivity && (
+        <Flex justify="flex-end" style={{ marginBottom: 8 }}>
+          <Button
+            icon={<HistoryOutlined />}
+            onClick={() => {
+              onClose();
+              void navigate(`/admin/activity?user=${user.id}`);
+            }}
+          >
+            {t('a7.activity.open')}
+          </Button>
+        </Flex>
+      )}
+      <WithHistory entity="User" id={user?.id}>
+        <StaffUserForm user={user} onClose={onClose} {...rest} />
+      </WithHistory>
     </Drawer>
   );
 }
@@ -91,6 +114,7 @@ function StaffUserForm({
           employeeCode: user.employeeCode ?? '',
           roleId: user.role.id,
           siteIds: user.sites.map((s) => s.id),
+          employeeId: user.employee?.id ?? null,
         }
       : EMPTY_STAFF_FORM,
   );
@@ -147,6 +171,15 @@ function StaffUserForm({
 
   const selectedRole = roles.data?.find((r) => r.id === values.roleId);
   const hasPin = values.employeeCode.trim() !== '';
+  // "Also a host": can the chosen role answer approval requests? System roles are known from the
+  // shared defaults; a custom role keeps the server's answer for the stored role (`canApprove`).
+  const roleCode = selectedRole?.code as RoleCode | undefined;
+  const systemPerms = roleCode ? DEFAULT_ROLE_PERMISSIONS[roleCode] : undefined;
+  const canApprove = systemPerms
+    ? systemPerms.includes('approval.decide')
+    : user && values.roleId === user.role.id
+      ? user.canApprove
+      : undefined;
 
   return (
     <Form layout="vertical" onFinish={() => void submit()} noValidate>
@@ -250,6 +283,25 @@ function StaffUserForm({
           status={errors.employeeCode ? 'error' : undefined}
           onChange={(e) => set('employeeCode', e.target.value)}
         />
+      </Field>
+
+      <Field id="su-host" label={t('inv.alsoHost.title')} hint={t('inv.alsoHost.help')}>
+        <EmployeePicker
+          value={values.employeeId}
+          selectedLabel={user?.employee?.id === values.employeeId ? user.employee?.name : undefined}
+          placeholder={values.employeeId ? '' : t('inv.alsoHost.search')}
+          ariaLabel={t('inv.alsoHost.title')}
+          allowClear
+          onChange={(e) => set('employeeId', e?.id ?? null)}
+        />
+        {values.employeeId && canApprove === false && (
+          <Alert
+            type="warning"
+            showIcon
+            title={t('inv.alsoHost.cannotApprove')}
+            style={{ marginTop: 8 }}
+          />
+        )}
       </Field>
 
       {user && (
