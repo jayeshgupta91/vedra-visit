@@ -2,8 +2,10 @@
  * @file components/BigTile.tsx
  * @module web/components
  *
- * A large tappable tile (icon, title, one-line description) for the guard home screen. At least
- * 160 px tall, the whole tile is the link. Meaning comes from icon + text, not colour alone.
+ * A large tappable tile (icon in a tinted square, title, one-line description, an arrow) for the
+ * guard home screen. At least 150 px tall, the whole tile is the link; hover and press states come
+ * from the `eg-tile` rules in styles.css. Meaning comes from icon + text, not colour alone.
+ * Plain elements and tokens only (the guard's first download is size-limited).
  */
 import type { ReactNode } from 'react';
 import { theme } from 'antd';
@@ -27,26 +29,52 @@ export function BigTile({ to, icon, title, description }: BigTileProps) {
   return (
     <Link
       to={to}
+      className="eg-tile"
       style={{
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
-        gap: 8,
-        minHeight: 180,
-        padding: 24,
-        borderRadius: token.borderRadiusLG * 1.5,
-        border: `${token.lineWidth * 2}px solid ${token.colorPrimary}`,
+        justifyContent: 'space-between',
+        gap: 16,
+        minHeight: 168,
+        padding: 20,
+        borderRadius: token.borderRadiusLG,
+        border: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
         background: token.colorBgContainer,
         color: token.colorText,
         textDecoration: 'none',
       }}
     >
-      <span style={{ fontSize: 56, lineHeight: 1, color: token.colorPrimary }} aria-hidden="true">
+      <span
+        aria-hidden="true"
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: 64,
+          height: 64,
+          borderRadius: token.borderRadiusLG,
+          background: token.colorPrimaryBg,
+          color: token.colorPrimary,
+          fontSize: 32,
+          lineHeight: 1,
+        }}
+      >
         {icon}
       </span>
-      {/* Plain spans (not antd Typography) keep the guard's first-load bundle small. */}
-      <strong style={{ fontSize: 28, lineHeight: 1.2 }}>{title}</strong>
-      {description && <span style={{ opacity: 0.65 }}>{description}</span>}
+      <span style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          {/* Plain spans (not antd Typography) keep the guard's first-load bundle small. */}
+          <strong style={{ display: 'block', fontSize: 24, lineHeight: 1.25 }}>{title}</strong>
+          {description && (
+            <span style={{ display: 'block', marginTop: 4, color: token.colorTextSecondary }}>
+              {description}
+            </span>
+          )}
+        </span>
+        <span aria-hidden="true" style={{ fontSize: 24, color: token.colorTextTertiary }}>
+          →
+        </span>
+      </span>
     </Link>
   );
 }

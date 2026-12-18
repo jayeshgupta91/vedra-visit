@@ -10,6 +10,8 @@
  */
 import { lazy, Suspense } from 'react';
 import { Can } from '@/auth/Can';
+import { useAuth } from '@/auth/authContext';
+import { PageHeader } from '@/components/PageHeader';
 import { useConfig } from '@/config/appConfig';
 import { BigTile } from '@/components/BigTile';
 import { GUARD_NAV } from '@/layouts/navConfig';
@@ -23,17 +25,15 @@ const ExpectedTile = lazy(() => import('./ExpectedTile'));
 export default function GuardHomePage() {
   const t = useLabels();
   const { inviteEnabled } = useConfig();
+  const site = useAuth().user?.sites[0]?.name;
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
-      {/* Plain heading (not antd Typography) keeps the guard's first-load bundle small. */}
-      <h2 style={{ marginTop: 0, fontSize: 30, fontWeight: 600, lineHeight: 1.3 }}>
-        {useLabel('guard.home.title')}
-      </h2>
+      <PageHeader size="large" title={useLabel('guard.home.title')} description={site} />
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
-          gap: 20,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+          gap: 16,
         }}
       >
         {GUARD_NAV.map((item) => (

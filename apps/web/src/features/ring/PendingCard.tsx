@@ -10,7 +10,7 @@
  * Governing permission: approval.decide (host area).
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Card, Flex, Input, Tag, Typography } from 'antd';
+import { Button, Card, Flex, Input, Tag, Typography, theme } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { useDecide } from '@/api/visits';
@@ -34,6 +34,7 @@ export interface PendingCardProps {
 /** One visit card for the host. */
 export function PendingCard({ visit, actions, highlight, startRejecting }: PendingCardProps) {
   const t = useLabels();
+  const { token } = theme.useToken();
   const decide = useDecide();
   const [rejecting, setRejecting] = useState(startRejecting === true);
   const [remarks, setRemarks] = useState('');
@@ -45,11 +46,13 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
   return (
     <Card
       ref={ref}
-      styles={{ body: { padding: 14 } }}
+      styles={{ body: { padding: 16 } }}
       style={{
-        marginBottom: 12,
         ...(highlight
-          ? { border: '3px solid #1677ff', boxShadow: '0 0 0 3px rgba(22,119,255,0.2)' }
+          ? {
+              border: `${token.lineWidth * 2}px solid ${token.colorPrimary}`,
+              boxShadow: `0 0 0 4px ${token.colorPrimaryBg}`,
+            }
           : {}),
       }}
     >
@@ -78,7 +81,7 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
           <Button
             type="link"
             size="small"
-            style={{ paddingInline: 0, minHeight: 32 }}
+            style={{ paddingInline: 0, minHeight: 44 }}
             aria-expanded={showSteps}
             onClick={() => setShowSteps((v) => !v)}
           >
@@ -136,7 +139,12 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
               type="primary"
               size="large"
               icon={<CheckOutlined />}
-              style={{ minHeight: 56, flex: 2, background: '#389e0d', borderColor: '#389e0d' }}
+              style={{
+                minHeight: 56,
+                flex: 2,
+                background: token.colorSuccessActive,
+                borderColor: token.colorSuccessActive,
+              }}
               loading={decide.isPending}
               onClick={() => decide.mutate({ visitId: visit.id, decision: 'APPROVE' })}
             >

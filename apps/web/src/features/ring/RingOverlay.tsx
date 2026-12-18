@@ -64,31 +64,46 @@ export function RingOverlay({ visit, onLater }: RingOverlayProps) {
       >
         {t('ring.title')} · {formatClock(waiting)}
       </div>
-      <div
-        style={{ border: '6px solid #fff', borderRadius: 24, overflow: 'hidden', lineHeight: 0 }}
+      {/* The visitor's details sit in one soft panel so the two buttons below are the only strong shapes. */}
+      <Flex
+        vertical
+        align="center"
+        gap={12}
+        style={{
+          width: '100%',
+          maxWidth: 480,
+          padding: '20px 16px',
+          borderRadius: 20,
+          background: 'rgba(255,255,255,0.12)',
+          border: '1px solid rgba(255,255,255,0.25)',
+        }}
       >
-        <VisitorAvatar
-          fileId={visit.visitor.photoFileId}
-          name={visit.visitor.fullName}
-          size={mobile ? 150 : 200}
-          shape="square"
-        />
-      </div>
-      <Typography.Title
-        level={1}
-        style={{ color: '#fff', margin: 0, fontSize: mobile ? 28 : 34, overflowWrap: 'anywhere' }}
-      >
-        {visit.visitor.fullName}
-      </Typography.Title>
-      <TypeTag type={visit.visitorType} />
-      <Typography.Text style={{ color: '#fff', fontSize: 20 }}>
-        {t('ring.purpose', { purpose: visit.purpose })}
-      </Typography.Text>
-      {visit.gateIn && (
-        <Typography.Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 16 }}>
-          {t('ring.gate', { gate: visit.gateIn.name })}
+        <div
+          style={{ border: '6px solid #fff', borderRadius: 24, overflow: 'hidden', lineHeight: 0 }}
+        >
+          <VisitorAvatar
+            fileId={visit.visitor.photoFileId}
+            name={visit.visitor.fullName}
+            size={mobile ? 150 : 200}
+            shape="square"
+          />
+        </div>
+        <Typography.Title
+          level={1}
+          style={{ color: '#fff', margin: 0, fontSize: mobile ? 28 : 34, overflowWrap: 'anywhere' }}
+        >
+          {visit.visitor.fullName}
+        </Typography.Title>
+        <TypeTag type={visit.visitorType} />
+        <Typography.Text style={{ color: '#fff', fontSize: 20 }}>
+          {t('ring.purpose', { purpose: visit.purpose })}
         </Typography.Text>
-      )}
+        {visit.gateIn && (
+          <Typography.Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 16 }}>
+            {t('ring.gate', { gate: visit.gateIn.name })}
+          </Typography.Text>
+        )}
+      </Flex>
 
       {decide.isError && (
         <Alert

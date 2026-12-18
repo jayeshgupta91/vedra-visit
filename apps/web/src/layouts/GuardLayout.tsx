@@ -2,14 +2,18 @@
  * @file layouts/GuardLayout.tsx
  * @module web/layouts
  *
- * Layout of the guard area: a 10" tablet in portrait or landscape (SYSTEM_DESIGN §9). A slim
- * header (brand + site, a big "Gate home" link on inner pages, preferences, log out) above a
- * full-width content area. Keeps the screen awake (Wake Lock) for as long as it is open.
- * Supervisors and admins reach the admin area through the "Switch screen" picker of the account
- * button (AccountButton), so there is no separate "Admin area" button crowding the header.
+ * Layout of the guard area: a 10" tablet in portrait or landscape (SYSTEM_DESIGN §9). A sticky
+ * 64 px header in the same style as the admin one (brand + site, a big "Gate home" button on inner
+ * pages; on the right the sync chip, gate picker, notification bell and one account menu) above a
+ * capped, centred content area. Every header control is 44 px high. Keeps the screen awake (Wake
+ * Lock) for as long as it is open.
+ * The account menu (`LightAccountMenu`: avatar, Switch screen, Display and language, Log out)
+ * replaces the separate gear, "Switch screen" select, name and Log out button. It is built from
+ * native elements because antd's Dropdown/Avatar/Modal do not fit the guard route's 250 KB first
+ * download (CONVENTIONS §7). Supervisors and admins reach the admin area through its "Switch screen".
  * A "gate closed" message shows as a full-width bar under the header (GateClosedNotice).
  * On a phone (< 768 px) the header is compact: Home becomes an icon button, the
- * account button is icon-only and the header wraps instead of overflowing; the page padding
+ * account menu is avatar-only and the header wraps instead of overflowing; the page padding
  * shrinks and the bottom safe-area inset is honoured.
  * Also hosts the offline check-out queue: it sends saved check-outs when the connection returns
  * and shows the "N pending sync" chip (offline/offlineSync.ts, SYSTEM_DESIGN §9.2).
@@ -21,11 +25,10 @@ import { lazy, Suspense } from 'react';
 import { Button, Flex, theme } from 'antd';
 import { HomeOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router';
-import { AccountButton } from '@/components/AccountButton';
+import { LightAccountMenu } from '@/components/LightAccountMenu';
 import { GateClosedNotice, GateSelector } from '@/components/GateSelector';
 import { PendingSyncChip } from '@/components/PendingSyncChip';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
-import { PreferencesButton } from '@/components/PreferencesPanel';
 import { useAuth, useCan } from '@/auth/authContext';
 import { useLabel } from '@/i18n/labels';
 import { useIsMobile, useMediaQuery } from '@/lib/useMediaQuery';
@@ -58,15 +61,19 @@ export default function GuardLayout() {
   return (
     <div style={{ minHeight: '100dvh', background: token.colorBgLayout }}>
       <header
+        className="eg-app-header"
         style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: mobile ? 8 : 12,
           // Safety net on a phone: a 5th control wraps to a second row instead of overflowing.
           flexWrap: mobile ? 'wrap' : 'nowrap',
-          minHeight: mobile ? 64 : 72,
-          padding: mobile ? '8px 12px' : '0 20px',
+          minHeight: 64,
+          padding: mobile ? '8px 12px' : '0 24px',
           background: token.colorBgContainer,
           borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
         }}
@@ -93,7 +100,8 @@ export default function GuardLayout() {
               {site && !mobile && !narrow && (
                 <span
                   style={{
-                    opacity: 0.65,
+                    fontSize: 13,
+                    color: token.colorTextSecondary,
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
@@ -105,12 +113,11 @@ export default function GuardLayout() {
             </Flex>
           )}
         </Flex>
-        <Flex align="center" gap={mobile ? 4 : 8}>
+        <Flex align="center" gap={mobile ? 4 : 12}>
           <PendingSyncChip />
           <GateSelector />
           <NotificationBell />
-          <PreferencesButton />
-          <AccountButton compact={mobile} />
+          <LightAccountMenu compact={mobile || narrow} />
         </Flex>
       </header>
       <GateClosedNotice />

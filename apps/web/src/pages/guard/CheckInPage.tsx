@@ -16,7 +16,7 @@
  * Governing permission: visit.checkin (route).
  */
 import { useState } from 'react';
-import { Alert, Button, Flex, Skeleton } from 'antd';
+import { Alert, Button, Skeleton } from 'antd';
 import { CalendarOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from 'react-router';
 import {
@@ -25,6 +25,7 @@ import {
   type VisitorType,
 } from '@entrygate/shared';
 import { ErrorState } from '@/components/ErrorState';
+import { PageHeader } from '@/components/PageHeader';
 import { useExpectedVisits } from '@/api/invites';
 import { useVisitorIdentifierConfig, useVisitorTypes } from '@/api/visits';
 import { useConfig } from '@/config/appConfig';
@@ -104,15 +105,20 @@ export default function CheckInPage() {
   }
   return (
     <>
-      {inviteEnabled && !snapshot && (
-        <Flex justify="flex-end" style={{ maxWidth: CHECKIN_MAX_WIDTH, margin: '0 auto 12px' }}>
-          <Link to="/guard/expected">
-            <Button icon={<CalendarOutlined />} style={{ minHeight: 44 }}>
-              {t('inv.guard.link')}
-            </Button>
-          </Link>
-        </Flex>
-      )}
+      <div style={{ maxWidth: CHECKIN_MAX_WIDTH, margin: '0 auto' }}>
+        <PageHeader
+          size="large"
+          title={t('nav.guard.checkIn')}
+          description={t('guard.checkIn.desc')}
+          actions={
+            inviteEnabled && !snapshot ? (
+              <Link to="/guard/expected">
+                <Button icon={<CalendarOutlined />}>{t('inv.guard.link')}</Button>
+              </Link>
+            ) : undefined
+          }
+        />
+      </div>
       <FlowRunner types={types} cfg={cfg} invite={snapshot ?? undefined} />
     </>
   );

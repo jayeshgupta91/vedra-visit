@@ -12,7 +12,7 @@
  * "Offline copy from <time>" banner and the emergency list can still be opened and printed.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Flex, Skeleton, Tag, Typography } from 'antd';
+import { Alert, Button, Flex, Skeleton, Tag, Typography, theme } from 'antd';
 import { WarningFilled } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { isConnectionError } from '@/api/client';
@@ -21,6 +21,7 @@ import { useNavigate } from 'react-router';
 import { useCan } from '@/auth/authContext';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
+import { PageHeader } from '@/components/PageHeader';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { EmergencyList } from '@/features/EmergencyList';
@@ -104,6 +105,7 @@ function CopyList({ rows }: { rows: readonly InsideRow[] }) {
 /** The Inside now page. While the server cannot be reached it shows the saved offline copy. */
 export default function InsideNowPage() {
   const t = useLabels();
+  const { token } = theme.useToken();
   const mobile = useIsMobile();
   const query = useInside();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -172,21 +174,21 @@ export default function InsideNowPage() {
           description={t('inside.offlineCopy.note')}
         />
       )}
-      <Flex justify="space-between" align="center" wrap gap={12} style={{ marginBottom: 16 }}>
-        <Typography.Title level={2} style={{ margin: 0 }}>
-          {t('inside.title', { count: shownCount })}
-        </Typography.Title>
-        <Button
-          size="large"
-          type="primary"
-          danger
-          icon={<WarningFilled />}
-          style={{ minHeight: 56 }}
-          onClick={() => setEmergency(true)}
-        >
-          {t('inside.emergency')}
-        </Button>
-      </Flex>
+      <PageHeader
+        size="large"
+        title={t('inside.title', { count: shownCount })}
+        actions={
+          <Button
+            size="large"
+            type="primary"
+            danger
+            icon={<WarningFilled />}
+            onClick={() => setEmergency(true)}
+          >
+            {t('inside.emergency')}
+          </Button>
+        }
+      />
       <Flex gap={8} wrap style={{ marginBottom: 16 }}>
         {counts.map((c) => (
           <Tag
@@ -221,6 +223,7 @@ export default function InsideNowPage() {
               tabIndex={0}
               onKeyDown={(e) => e.key === 'Enter' && setOpenId(v.id)}
               onClick={() => setOpenId(v.id)}
+              className="eg-row-card"
               style={{
                 cursor: 'pointer',
                 minHeight: 80,
@@ -228,9 +231,9 @@ export default function InsideNowPage() {
                 marginBottom: 8,
                 display: 'flex',
                 alignItems: 'center',
-                borderRadius: 12,
-                border: v.overstay ? '2px solid #cf1322' : '1px solid rgba(128,128,128,0.35)',
-                background: v.overstay ? 'rgba(207,19,34,0.08)' : undefined,
+                borderRadius: token.borderRadiusLG,
+                border: `${token.lineWidth * (v.overstay ? 2 : 1)}px solid ${v.overstay ? token.colorError : token.colorBorderSecondary}`,
+                background: v.overstay ? token.colorErrorBg : token.colorBgContainer,
               }}
             >
               <Flex gap={mobile ? 12 : 16} align="center" wrap style={{ width: '100%' }}>
@@ -253,12 +256,12 @@ export default function InsideNowPage() {
                 <Flex vertical align={mobile ? 'flex-start' : 'flex-end'}>
                   <Typography.Text
                     strong
-                    style={{ fontSize: 20, color: v.overstay ? '#cf1322' : undefined }}
+                    style={{ fontSize: 20, color: v.overstay ? token.colorError : undefined }}
                   >
                     {formatElapsed(v.checkInAt)}
                   </Typography.Text>
                   {v.overstay && (
-                    <Typography.Text style={{ color: '#cf1322' }} strong>
+                    <Typography.Text style={{ color: token.colorError }} strong>
                       <WarningFilled /> {t('status.OVERSTAY')}
                     </Typography.Text>
                   )}

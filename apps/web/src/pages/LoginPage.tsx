@@ -70,6 +70,9 @@ const PAGE_STYLE: CSSProperties = {
 /** The organisation code this device remembers (not personal data). */
 const TENANT_KEY = 'eg.tenant';
 
+/** Gap between an input's icon and its text (Ant Design's default 4 px looked cramped). */
+const PREFIX_GAP: CSSProperties = { marginInlineEnd: 8, opacity: 0.65 };
+
 function readStored(key: string): string {
   try {
     return localStorage.getItem(key) ?? '';
@@ -178,7 +181,7 @@ export default function LoginPage() {
         rules={[{ required: true, whitespace: true, message: t('login.validation.id') }]}
       >
         <Input
-          prefix={<UserOutlined />}
+          prefix={<UserOutlined style={PREFIX_GAP} />}
           type="text"
           inputMode="email"
           autoComplete="username"
@@ -194,7 +197,10 @@ export default function LoginPage() {
         label={t('login.password')}
         rules={[{ required: true, message: t('login.validation.password') }]}
       >
-        <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
+        <Input.Password
+          prefix={<LockOutlined style={PREFIX_GAP} />}
+          autoComplete="current-password"
+        />
       </Form.Item>
       {askOrganisation && (
         <Form.Item
@@ -204,7 +210,7 @@ export default function LoginPage() {
           validateStatus={tenantInvalid ? 'error' : undefined}
         >
           <Input
-            prefix={<BankOutlined />}
+            prefix={<BankOutlined style={PREFIX_GAP} />}
             autoComplete="organization"
             autoCapitalize="none"
             autoCorrect="off"

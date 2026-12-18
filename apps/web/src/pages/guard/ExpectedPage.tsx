@@ -15,7 +15,7 @@
  * Governing permission: visit.checkin (route).
  */
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Flex, Input, Select, Skeleton, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Flex, Input, Select, Skeleton, Tag, Typography, theme } from 'antd';
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
@@ -32,6 +32,7 @@ import { useAuth } from '@/auth/authContext';
 import { ChoiceFilter } from '@/components/ChoiceFilter';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
+import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { TypeTag } from '@/components/VisitTags';
 import {
   addDays,
@@ -48,10 +49,11 @@ type Filter = 'waiting' | 'arrived' | 'all';
 /** One expected person. */
 function ExpectedCard({ item, onCheckIn }: { item: ExpectedVisit; onCheckIn: () => void }) {
   const t = useLabels();
+  const { token } = theme.useToken();
   const tag = ARRIVAL_TAG[item.arrival];
   const arrived = item.state === 'ARRIVED';
   return (
-    <Card styles={{ body: { padding: 16 } }} data-testid="expected-card">
+    <Card styles={{ body: { padding: 20 } }} data-testid="expected-card" style={{ height: '100%' }}>
       <Flex vertical gap={8}>
         <Flex justify="space-between" align="start" gap={8}>
           <Flex vertical style={{ minWidth: 0 }}>
@@ -103,7 +105,7 @@ function ExpectedCard({ item, onCheckIn }: { item: ExpectedVisit; onCheckIn: () 
         {!arrived && item.canArrive && (
           <>
             <Typography.Text
-              style={{ color: item.autoApprove ? '#389e0d' : undefined }}
+              style={{ color: item.autoApprove ? token.colorSuccess : undefined }}
               strong={item.autoApprove}
             >
               {item.autoApprove ? <CheckCircleOutlined /> : null}{' '}
@@ -189,18 +191,20 @@ export default function ExpectedPage() {
   return (
     <div style={{ maxWidth: CHECKIN_MAX_WIDTH, margin: '0 auto' }}>
       <Flex vertical gap={16}>
-        <Flex justify="space-between" align="center" gap={12} wrap>
-          <h2 style={{ margin: 0, fontSize: 30, fontWeight: 600, lineHeight: 1.3 }}>
-            {date === today ? t('inv.nav.guardExpected') : t('inv.guard.title')}
-          </h2>
-          <Link to="/guard/check-in">
-            <Button size="large" icon={<FormOutlined />} style={{ minHeight: 48 }}>
-              {t('inv.guard.walkin')}
-            </Button>
-          </Link>
-        </Flex>
+        <PageHeader
+          size="large"
+          marginBottom={0}
+          title={date === today ? t('inv.nav.guardExpected') : t('inv.guard.title')}
+          actions={
+            <Link to="/guard/check-in">
+              <Button size="large" icon={<FormOutlined />}>
+                {t('inv.guard.walkin')}
+              </Button>
+            </Link>
+          }
+        />
 
-        <Flex gap={12} wrap align="center">
+        <FilterBar style={{ marginBottom: 0 }}>
           <Flex gap={4} align="center">
             <Button
               size="large"
@@ -250,7 +254,7 @@ export default function ExpectedPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-        </Flex>
+        </FilterBar>
 
         <ChoiceFilter
           label={t('inv.guard.filter')}

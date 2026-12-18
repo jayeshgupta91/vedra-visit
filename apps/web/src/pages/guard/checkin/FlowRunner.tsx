@@ -24,7 +24,7 @@
  * the PURPOSE lookup list, `i18n.*`.
  */
 import { useMemo, useState } from 'react';
-import { Alert, Button, Flex, Progress, theme, Typography } from 'antd';
+import { Alert, Button, Card, Flex, Progress, theme, Typography } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, CheckOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -335,14 +335,26 @@ export function FlowRunner({ types, cfg, invite }: FlowRunnerProps) {
 
   return (
     <div style={{ maxWidth: wide ? CHECKIN_MAX_WIDTH : 900, margin: '0 auto' }}>
-      <Flex align="center" gap={16} style={{ marginBottom: 20 }}>
-        <Typography.Text strong style={{ fontSize: 18, whiteSpace: 'nowrap' }}>
+      {/* Step counter and progress bar in one bar, like the filter bars of the admin screens. */}
+      <Flex
+        align="center"
+        gap={16}
+        wrap={mobile}
+        style={{
+          marginBottom: 16,
+          padding: mobile ? '10px 14px' : '12px 20px',
+          background: token.colorBgContainer,
+          border: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
+          borderRadius: token.borderRadiusLG,
+        }}
+      >
+        <Typography.Text strong style={{ fontSize: 18, whiteSpace: mobile ? 'normal' : 'nowrap' }}>
           {t('checkin.stepOf', { n: stepIndex + 1, total: screens.length })} · {stepTitle}
         </Typography.Text>
         <Progress
           percent={Math.round(((stepIndex + 1) / screens.length) * 100)}
           showInfo={false}
-          style={{ flex: 1, margin: 0 }}
+          style={{ flex: mobile ? '1 1 100%' : 1, margin: 0 }}
           aria-label={t('checkin.step.progress')}
         />
       </Flex>
@@ -377,56 +389,62 @@ export function FlowRunner({ types, cfg, invite }: FlowRunnerProps) {
         }}
       >
         <div style={{ minWidth: 0 }}>
-          {state.step === 'mobile' && (
-            <MobileStep
-              {...common}
-              onContinue={() => go(nextStep('mobile', screens))}
-              onQuick={(prefilled) => {
-                const prefilledType = types.find((x) => x.id === prefilled.typeId);
-                setState({
-                  ...prefilled,
-                  purpose: prefilled.purpose || defaultPurpose?.text || '',
-                  purposeItemId: prefilled.purposeItemId ?? defaultPurpose?.id ?? null,
-                  quick: true,
-                  step: quickNext(prefilled, prefilledType, cfg, {
-                    ...rules,
-                    photoRequired: prefilledType
-                      ? effectiveVisitFlags(prefilledType, config).photoRequired
-                      : false,
-                  }),
-                });
-              }}
-            />
-          )}
-          {state.step === 'type' && <TypeStep {...common} onPick={pickType} />}
-          {state.step === 'photo' && (
-            <PhotoStep
-              {...common}
-              photoRequired={photoRequired}
-              onDone={(photoFileId) =>
-                go(
-                  state.quick
-                    ? quickNext(
-                        { ...state, photoFileId: photoFileId ?? state.photoFileId },
-                        type,
-                        cfg,
-                        rules,
-                      )
-                    : nextStep('photo', screens),
-                )
-              }
-            />
-          )}
-          {state.step === 'details' && <DetailsStep {...common} showErrors={showErrors} />}
-          {state.step === 'host' && <HostStep {...common} />}
-          {state.step === 'consent' && <ConsentStep {...common} />}
-          {state.step === 'review' && (
-            <ReviewStep
-              {...common}
-              consentOnReview={plan.consentOnReview}
-              onFixDetails={() => go('details')}
-            />
-          )}
+          {/* The step sits on one surface, so the form does not float on the page background. */}
+          <Card
+            styles={{ body: { padding: mobile ? 16 : 24 } }}
+            style={{ borderRadius: token.borderRadiusLG }}
+          >
+            {state.step === 'mobile' && (
+              <MobileStep
+                {...common}
+                onContinue={() => go(nextStep('mobile', screens))}
+                onQuick={(prefilled) => {
+                  const prefilledType = types.find((x) => x.id === prefilled.typeId);
+                  setState({
+                    ...prefilled,
+                    purpose: prefilled.purpose || defaultPurpose?.text || '',
+                    purposeItemId: prefilled.purposeItemId ?? defaultPurpose?.id ?? null,
+                    quick: true,
+                    step: quickNext(prefilled, prefilledType, cfg, {
+                      ...rules,
+                      photoRequired: prefilledType
+                        ? effectiveVisitFlags(prefilledType, config).photoRequired
+                        : false,
+                    }),
+                  });
+                }}
+              />
+            )}
+            {state.step === 'type' && <TypeStep {...common} onPick={pickType} />}
+            {state.step === 'photo' && (
+              <PhotoStep
+                {...common}
+                photoRequired={photoRequired}
+                onDone={(photoFileId) =>
+                  go(
+                    state.quick
+                      ? quickNext(
+                          { ...state, photoFileId: photoFileId ?? state.photoFileId },
+                          type,
+                          cfg,
+                          rules,
+                        )
+                      : nextStep('photo', screens),
+                  )
+                }
+              />
+            )}
+            {state.step === 'details' && <DetailsStep {...common} showErrors={showErrors} />}
+            {state.step === 'host' && <HostStep {...common} />}
+            {state.step === 'consent' && <ConsentStep {...common} />}
+            {state.step === 'review' && (
+              <ReviewStep
+                {...common}
+                consentOnReview={plan.consentOnReview}
+                onFixDetails={() => go('details')}
+              />
+            )}
+          </Card>
 
           {create.isError && isInviteArrivalError(create.error) && (
             <InviteArrivalError error={create.error} />

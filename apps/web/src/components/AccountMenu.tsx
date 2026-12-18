@@ -22,6 +22,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '@/auth/authContext';
 import { AREA_PATH, areasFor, type RoleArea } from '@/auth/roles';
 import { useLabels } from '@/i18n/labels';
+import { initialsOf } from '@/lib/initials';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { useSignOut } from './AccountButton';
 
@@ -29,14 +30,8 @@ const LazyPreferences = lazy(() =>
   import('./PreferencesInline').then((m) => ({ default: m.PreferencesPanel })),
 );
 
-/** Up to two initials of a name ("Demo Director" gives "DD"). */
-export function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const letters = [parts[0], parts.length > 1 ? parts[parts.length - 1] : undefined]
-    .map((p) => (p ? Array.from(p)[0] : ''))
-    .join('');
-  return (letters || '?').toUpperCase();
-}
+/** Re-exported for the existing import sites and tests; the function lives in lib/initials.ts. */
+export { initialsOf };
 
 /** Props of {@link AccountMenu}. */
 export interface AccountMenuProps {
@@ -127,6 +122,8 @@ export function AccountMenu({ compact }: AccountMenuProps) {
             alignItems: 'center',
             gap: 10,
             height,
+            minWidth: height,
+            justifyContent: 'center',
             padding: narrow ? 4 : '0 10px 0 6px',
             border: `${token.lineWidth}px solid ${narrow ? 'transparent' : token.colorBorderSecondary}`,
             borderRadius: height,

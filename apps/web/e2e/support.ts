@@ -83,7 +83,7 @@ export async function staffLogin(page: Page, login: string, password: string): P
 }
 
 /**
- * Logs out: clicks the Log out button (guard and auditor headers), or, in the admin and host
+ * Logs out: clicks the Log out button (auditor header), or, in the admin, host and guard
  * headers, opens the account menu first and chooses "Log out" there.
  */
 export async function logout(page: Page): Promise<void> {

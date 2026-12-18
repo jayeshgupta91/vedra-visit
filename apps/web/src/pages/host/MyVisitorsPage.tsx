@@ -8,11 +8,12 @@
  * yet (404) only this session's decisions show.
  * Governing permission: none beyond the host area; deciding needs approval.decide.
  */
-import { Button, Card, Flex, Typography } from 'antd';
+import { Button, Card, Flex, Typography, theme } from 'antd';
 import { BellFilled, BellOutlined } from '@ant-design/icons';
 import { useApprovalsMine, useDecidedVisits, useMyVisits } from '@/api/visits';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
+import { PageHeader, SectionTitle } from '@/components/PageHeader';
 import { PendingCard } from '@/features/ring/PendingCard';
 import { setAlertsEnabled, useAlertsEnabled } from '@/features/ring/alertsStore';
 import { useLabels } from '@/i18n/labels';
@@ -21,6 +22,7 @@ import { playTone, unlockAudio } from '@/lib/sound';
 /** Host home page. */
 export default function MyVisitorsPage() {
   const t = useLabels();
+  const { token } = theme.useToken();
   const alerts = useAlertsEnabled();
   const pending = useApprovalsMine();
   const decided = useDecidedVisits();
@@ -38,14 +40,19 @@ export default function MyVisitorsPage() {
 
   return (
     <Flex vertical gap={16}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        {t('host.visitors.title')}
-      </Typography.Title>
-      <Card styles={{ body: { padding: 16 } }}>
+      <PageHeader title={t('host.visitors.title')} marginBottom={4} />
+      <Card
+        styles={{ body: { padding: 16 } }}
+        style={
+          alerts
+            ? { background: token.colorSuccessBg, borderColor: token.colorSuccessBorder }
+            : undefined
+        }
+      >
         {alerts ? (
           <Flex align="center" justify="space-between" gap={12} wrap>
             <Typography.Text strong style={{ fontSize: 16 }}>
-              <BellFilled style={{ color: '#389e0d' }} /> {t('host.alerts.on')}
+              <BellFilled style={{ color: token.colorSuccess }} /> {t('host.alerts.on')}
             </Typography.Text>
             <Button onClick={() => setAlertsEnabled(false)}>{t('host.alerts.off')}</Button>
           </Flex>
@@ -65,9 +72,7 @@ export default function MyVisitorsPage() {
         )}
       </Card>
 
-      <Typography.Title level={4} style={{ margin: 0 }}>
-        {t('host.waiting')}
-      </Typography.Title>
+      <SectionTitle count={pending.data?.length}>{t('host.waiting')}</SectionTitle>
       {pending.isError && (
         <ErrorState
           error={pending.error}
@@ -87,9 +92,7 @@ export default function MyVisitorsPage() {
 
       {earlier && earlier.length > 0 && (
         <>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            {t('host.mine')}
-          </Typography.Title>
+          <SectionTitle>{t('host.mine')}</SectionTitle>
           {earlier.map((v) => (
             <PendingCard key={v.id} visit={v} />
           ))}
@@ -97,9 +100,7 @@ export default function MyVisitorsPage() {
       )}
       {earlier === null && decided.length > 0 && (
         <>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            {t('host.decided')}
-          </Typography.Title>
+          <SectionTitle>{t('host.decided')}</SectionTitle>
           {decided.map((v) => (
             <PendingCard key={v.id} visit={v} />
           ))}

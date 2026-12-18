@@ -112,6 +112,22 @@ body {
     width: min(86vw, 320px) !important;
   }
 
+  /* Side drawers are as tall as the VISIBLE screen (dvh), not 100vh: on phones 100vh includes the
+     area under the browser's address and bottom bars, so the last menu items sat behind the bar
+     and the menu looked as if it would not scroll. The body keeps its own touch scroll, and
+     overscroll-behavior stops a swipe at the end from scrolling the page underneath. */
+  .ant-drawer-left > .ant-drawer-content-wrapper,
+  .ant-drawer-right > .ant-drawer-content-wrapper {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  .ant-drawer-body {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
   .ant-drawer-header,
   .ant-drawer-body,
   .ant-drawer-footer {
@@ -283,4 +299,57 @@ body {
    box, without reserving that space: at the end of a card it sat on the card's border. Reserve it. */
 .ant-input-textarea-show-count {
   margin-bottom: 22px;
+}
+
+/* ---- Header and menu polish shared by the guard and host areas -------------------------------
+ * Header controls are 44 px (the tablet's touch size) without changing the 56 px "large" size of
+ * the buttons inside pages, and the lightweight (native) account menu gets hover states from the
+ * Ant Design CSS variables, so it follows the light, dark and high-contrast themes. */
+.eg-app-header .ant-btn-lg {
+  height: 44px;
+  min-width: 44px;
+  padding-inline: 14px;
+  font-size: 16px;
+}
+
+.eg-app-header .ant-btn-lg.ant-btn-icon-only {
+  width: 44px;
+  padding-inline: 0;
+}
+
+.eg-menu-item:hover:not(:disabled),
+.eg-menu-trigger:hover {
+  background: var(--ant-color-fill-tertiary) !important;
+}
+
+.eg-menu-item:disabled {
+  opacity: 0.55;
+  cursor: default !important;
+}
+
+/* The guard home tiles: a clear hover and pressed state. */
+.eg-tile {
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.eg-tile:hover {
+  border-color: var(--ant-color-primary) !important;
+  box-shadow: var(--ant-box-shadow-secondary);
+}
+
+.eg-tile:active {
+  background: var(--ant-color-primary-bg) !important;
+}
+
+/* A list row that opens a detail (Inside now, expected people): same hover feedback as the tiles. */
+.eg-row-card {
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.eg-row-card:hover {
+  border-color: var(--ant-color-primary-border) !important;
 }

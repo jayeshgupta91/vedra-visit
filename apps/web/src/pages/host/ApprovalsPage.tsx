@@ -14,11 +14,12 @@
  * When the linked visit is no longer waiting for me (someone else answered, it timed out) a notice
  * says so. Governing permission: approval.decide.
  */
-import { Alert, Skeleton, Typography } from 'antd';
+import { Alert, Flex, Skeleton } from 'antd';
 import { useSearchParams } from 'react-router';
 import { useApprovalsMine } from '@/api/visits';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
+import { PageHeader } from '@/components/PageHeader';
 import { PendingCard } from '@/features/ring/PendingCard';
 import { useLabels } from '@/i18n/labels';
 
@@ -31,18 +32,9 @@ export default function ApprovalsPage() {
   const intent = params.get('intent');
   const linkedGone = !!linked && !!query.data && !query.data.some((v) => v.id === linked);
   return (
-    <div>
-      <Typography.Title level={3} style={{ marginTop: 0 }}>
-        {t('host.approvals.title')}
-      </Typography.Title>
-      {linkedGone && (
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
-          title={t('host.approvals.linkedGone')}
-        />
-      )}
+    <Flex vertical gap={12}>
+      <PageHeader title={t('host.approvals.title')} marginBottom={4} />
+      {linkedGone && <Alert type="info" showIcon title={t('host.approvals.linkedGone')} />}
       {query.isLoading && <Skeleton active paragraph={{ rows: 4 }} />}
       {query.isError && (
         <ErrorState
@@ -66,6 +58,6 @@ export default function ApprovalsPage() {
           startRejecting={v.id === linked && intent === 'reject'}
         />
       ))}
-    </div>
+    </Flex>
   );
 }

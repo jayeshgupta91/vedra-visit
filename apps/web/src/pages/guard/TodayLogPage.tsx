@@ -14,6 +14,7 @@ import { SearchOutlined } from '@ant-design/icons';
 import { VISIT_STATUSES, type VisitSummary } from '@entrygate/shared';
 import { useVisitList } from '@/api/visits';
 import { ChoiceFilter } from '@/components/ChoiceFilter';
+import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { ResponsiveList } from '@/components/ResponsiveList';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
@@ -47,10 +48,8 @@ export default function TodayLogPage() {
 
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-      <Typography.Title level={2} style={{ marginTop: 0 }}>
-        {t('log.title')}
-      </Typography.Title>
-      <Flex gap={12} wrap style={{ marginBottom: 16 }} align="center" className="eg-filters">
+      <PageHeader size="large" title={t('log.title')} />
+      <FilterBar>
         <ChoiceFilter
           label={t('log.col.status')}
           value={status}
@@ -70,7 +69,7 @@ export default function TodayLogPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-      </Flex>
+      </FilterBar>
       <ResponsiveList<VisitSummary>
         rows={query.isLoading ? undefined : (query.data ?? [])}
         loading={query.isLoading}

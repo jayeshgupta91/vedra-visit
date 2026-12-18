@@ -19,10 +19,11 @@
  * copy by name or badge number, so a visitor can still be chosen and queued.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Empty, Flex, Input, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Flex, Input, Typography, theme } from 'antd';
 import { CheckCircleFilled, ScanOutlined, SearchOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
+import { PageHeader } from '@/components/PageHeader';
 import { ApiRequestError, isConnectionError } from '@/api/client';
 import { useCheckout, useVisit, useVisitList } from '@/api/visits';
 import { useConfig } from '@/config/appConfig';
@@ -43,6 +44,7 @@ const CARD_MAX_MS = 10 * 60_000;
 /** The check-out page. */
 export default function CheckOutPage() {
   const t = useLabels();
+  const { token } = theme.useToken();
   const checkout = useCheckout();
   const [done, setDone] = useState<VisitSummary | null>(null);
   // Set after a successful undo: the card is replaced by a confirmation.
@@ -187,45 +189,63 @@ export default function CheckOutPage() {
     return () => clearTimeout(id);
   }, [undone]);
 
+  const rowStyle = {
+    padding: '10px 0',
+    borderBottom: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
+  };
+
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }} onPointerDown={() => void unlockAudio()}>
-      <Typography.Title level={2} style={{ marginTop: 0 }}>
-        {t('checkout.title')}
-      </Typography.Title>
-      <Flex gap={24} wrap align="flex-start">
-        <Flex vertical gap={12} style={{ flex: '1 1 340px', minWidth: 300 }}>
-          <Typography.Text strong style={{ fontSize: 18 }}>
-            <ScanOutlined /> {t('checkout.scan')}
-          </Typography.Text>
-          <div
-            id={READER_ID}
-            style={{
-              width: '100%',
-              minHeight: 260,
-              background: '#000',
-              borderRadius: 16,
-              overflow: 'hidden',
-            }}
-          />
-          {cameraFailed && <Alert type="warning" showIcon title={t('checkout.noCamera')} />}
-          <Input
-            size="large"
-            value={typed}
-            placeholder={t('checkout.scanner')}
-            aria-label={t('checkout.scanner')}
-            onChange={(e) => setTyped(e.target.value)}
-            onPressEnter={() => {
-              const token = typed.trim();
-              setTyped('');
-              if (token.length >= 16) run({ qrToken: token });
-            }}
-          />
-        </Flex>
+      <PageHeader size="large" title={t('checkout.title')} />
+      <Flex gap={16} wrap align="flex-start">
+        <Card
+          title={
+            <span>
+              <ScanOutlined /> {t('checkout.scan')}
+            </span>
+          }
+          style={{ flex: '1 1 340px', minWidth: 'min(100%, 300px)' }}
+          styles={{ body: { padding: 16 } }}
+        >
+          <Flex vertical gap={12}>
+            <div
+              id={READER_ID}
+              style={{
+                width: '100%',
+                minHeight: 260,
+                background: '#000',
+                borderRadius: 16,
+                overflow: 'hidden',
+              }}
+            />
+            {cameraFailed && <Alert type="warning" showIcon title={t('checkout.noCamera')} />}
+            <Input
+              size="large"
+              value={typed}
+              placeholder={t('checkout.scanner')}
+              aria-label={t('checkout.scanner')}
+              onChange={(e) => setTyped(e.target.value)}
+              onPressEnter={() => {
+                const token = typed.trim();
+                setTyped('');
+                if (token.length >= 16) run({ qrToken: token });
+              }}
+            />
+          </Flex>
+        </Card>
 
-        <Flex vertical gap={12} style={{ flex: '1 1 340px', minWidth: 300 }} aria-live="polite">
+        <Flex
+          vertical
+          gap={12}
+          style={{ flex: '1 1 340px', minWidth: 'min(100%, 300px)' }}
+          aria-live="polite"
+        >
           {done && (
             <Card
-              style={{ border: '3px solid #389e0d', background: 'rgba(56,158,13,0.1)' }}
+              style={{
+                border: `${token.lineWidth * 2}px solid ${token.colorSuccess}`,
+                background: token.colorSuccessBg,
+              }}
               styles={{ body: { padding: 16 } }}
             >
               <Flex gap={16} align="center">
@@ -236,7 +256,7 @@ export default function CheckOutPage() {
                 />
                 <Flex vertical>
                   <Typography.Text strong style={{ fontSize: 22 }}>
-                    <CheckCircleFilled style={{ color: '#389e0d' }} /> {t('checkout.done')}
+                    <CheckCircleFilled style={{ color: token.colorSuccess }} /> {t('checkout.done')}
                   </Typography.Text>
                   <Typography.Text strong style={{ fontSize: 20 }}>
                     {done.visitor.fullName}
@@ -286,83 +306,85 @@ export default function CheckOutPage() {
           )}
           {errorText && <Alert type="error" showIcon title={errorText} />}
 
-          <Typography.Text strong style={{ fontSize: 18 }}>
-            <SearchOutlined /> {t('checkout.manual')}
-          </Typography.Text>
-          <Input
-            size="large"
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder={t('checkout.search')}
-            aria-label={t('checkout.search')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {searchOffline && (
-            <Alert
-              type="warning"
-              showIcon
-              title={
-                savedCopy
-                  ? t('checkout.offlineList', { time: formatDateTime(savedCopy.savedAt) })
-                  : t(errorLabelKey(results.error))
-              }
-            />
-          )}
-          {searchOffline &&
-            offlineMatches.map((r) => (
-              <Flex
-                key={r.id}
-                gap={12}
-                align="center"
-                style={{ padding: '8px 0', borderBottom: '1px solid rgba(128,128,128,0.25)' }}
-              >
-                <Flex vertical flex={1}>
-                  <strong style={{ fontSize: 18 }}>{r.fullName}</strong>
-                  <Typography.Text type="secondary">{`${r.typeName} · ${r.hostName}${r.badgeNo ? ` · #${r.badgeNo}` : ''}`}</Typography.Text>
-                </Flex>
-                <Button
-                  type="primary"
-                  size="large"
-                  onClick={() => run({ visitId: r.id }, r.badgeNo)}
-                  style={{ minHeight: 56 }}
-                >
-                  {t('checkout.action')}
-                </Button>
-              </Flex>
-            ))}
-          {!searchOffline && q.length >= 2 && results.data?.length === 0 && (
-            <Empty description={t('checkout.noMatch')} />
-          )}
-          {(q.length >= 2 && !searchOffline ? (results.data ?? []) : []).map((v) => (
-            <Flex
-              key={v.id}
-              gap={12}
-              align="center"
-              style={{ padding: '8px 0', borderBottom: '1px solid rgba(128,128,128,0.25)' }}
-            >
-              <VisitorAvatar fileId={v.visitor.photoFileId} name={v.visitor.fullName} size={48} />
-              <Flex vertical flex={1}>
-                <strong style={{ fontSize: 18 }}>{v.visitor.fullName}</strong>
-                <Typography.Text type="secondary">{`${v.visitorType.name} · ${v.host.name} · ${v.visitor.mobileMasked}${v.badgeNo ? ` · #${v.badgeNo}` : ''}`}</Typography.Text>
-              </Flex>
-              <Button
-                key="out"
-                type="primary"
+          <Card
+            title={
+              <span>
+                <SearchOutlined /> {t('checkout.manual')}
+              </span>
+            }
+            styles={{ body: { padding: 16 } }}
+          >
+            <Flex vertical gap={8}>
+              <Input
                 size="large"
-                loading={
-                  checkout.isPending &&
-                  checkout.variables &&
-                  'visitId' in checkout.variables &&
-                  checkout.variables.visitId === v.id
-                }
-                onClick={() => run({ visitId: v.id }, v.badgeNo)}
-                style={{ minHeight: 56 }}
-              >
-                {t('checkout.action')}
-              </Button>
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder={t('checkout.search')}
+                aria-label={t('checkout.search')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {searchOffline && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={
+                    savedCopy
+                      ? t('checkout.offlineList', { time: formatDateTime(savedCopy.savedAt) })
+                      : t(errorLabelKey(results.error))
+                  }
+                />
+              )}
+              {searchOffline &&
+                offlineMatches.map((r) => (
+                  <Flex key={r.id} gap={12} align="center" style={rowStyle}>
+                    <Flex vertical flex={1}>
+                      <strong style={{ fontSize: 18 }}>{r.fullName}</strong>
+                      <Typography.Text type="secondary">{`${r.typeName} · ${r.hostName}${r.badgeNo ? ` · #${r.badgeNo}` : ''}`}</Typography.Text>
+                    </Flex>
+                    <Button
+                      type="primary"
+                      size="large"
+                      onClick={() => run({ visitId: r.id }, r.badgeNo)}
+                      style={{ minHeight: 56 }}
+                    >
+                      {t('checkout.action')}
+                    </Button>
+                  </Flex>
+                ))}
+              {!searchOffline && q.length >= 2 && results.data?.length === 0 && (
+                <Empty description={t('checkout.noMatch')} />
+              )}
+              {(q.length >= 2 && !searchOffline ? (results.data ?? []) : []).map((v) => (
+                <Flex key={v.id} gap={12} align="center" style={rowStyle}>
+                  <VisitorAvatar
+                    fileId={v.visitor.photoFileId}
+                    name={v.visitor.fullName}
+                    size={48}
+                  />
+                  <Flex vertical flex={1}>
+                    <strong style={{ fontSize: 18 }}>{v.visitor.fullName}</strong>
+                    <Typography.Text type="secondary">{`${v.visitorType.name} · ${v.host.name} · ${v.visitor.mobileMasked}${v.badgeNo ? ` · #${v.badgeNo}` : ''}`}</Typography.Text>
+                  </Flex>
+                  <Button
+                    key="out"
+                    type="primary"
+                    size="large"
+                    loading={
+                      checkout.isPending &&
+                      checkout.variables &&
+                      'visitId' in checkout.variables &&
+                      checkout.variables.visitId === v.id
+                    }
+                    onClick={() => run({ visitId: v.id }, v.badgeNo)}
+                    style={{ minHeight: 56 }}
+                  >
+                    {t('checkout.action')}
+                  </Button>
+                </Flex>
+              ))}
             </Flex>
-          ))}
+          </Card>
         </Flex>
       </Flex>
     </div>

@@ -18,7 +18,7 @@
  * visit.checkin after a GUARD_OVERRIDE final timeout.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Flex, Input, Modal, Skeleton, Typography } from 'antd';
+import { Alert, Button, Card, Flex, Input, Modal, Skeleton, Typography, theme } from 'antd';
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -105,6 +105,7 @@ function OverrideModal({
 
 function PendingScreen({ visit }: { visit: VisitDetail }) {
   const t = useLabels();
+  const { token } = theme.useToken();
   // `approval.callHostAfterSeconds` (config snapshot): when the "Call host" link appears.
   const { callHostAfterSeconds, approvalDefaultTimeoutMinutes } = useConfig();
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -144,82 +145,87 @@ function PendingScreen({ visit }: { visit: VisitDetail }) {
   const dialable = phone && /^\+?\d{10,13}$/.test(phone);
 
   return (
-    <Flex vertical align="center" gap={20} style={{ textAlign: 'center', padding: '24px 0' }}>
-      <Typography.Title level={2} style={{ margin: 0 }}>
-        {t('pending.title', { name: visit.host.name })}
-      </Typography.Title>
-      <Typography.Text type="secondary" style={{ fontSize: 18 }}>
-        {t('pending.visitor', { name: visit.visitor.fullName })}
-      </Typography.Text>
-      {guardMayAdmit && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ textAlign: 'start', maxWidth: 560 }}
-          title={t('pending.guardMayAdmit')}
-          description={t('pending.guardMayAdmit.hint')}
-        />
-      )}
-      <div
-        role="timer"
-        aria-live="off"
-        style={{
-          fontSize: 'clamp(48px, 18vw, 88px)',
-          fontWeight: 800,
-          fontVariantNumeric: 'tabular-nums',
-          color: timedOut ? '#cf1322' : undefined,
-        }}
-      >
-        {timedOut ? t('pending.noResponse') : formatClock(remaining ?? elapsed)}
-      </div>
-      <Typography.Text type="secondary">
-        {timedOut
-          ? t('pending.noResponse.hint')
-          : remaining === null
-            ? t('pending.waitingFor.elapsed')
-            : t('pending.waitHint')}
-      </Typography.Text>
-      <Flex gap={12} wrap justify="center">
-        {showCall &&
-          (dialable ? (
+    <Card
+      style={{ maxWidth: 720, margin: '0 auto' }}
+      styles={{ body: { padding: 'clamp(16px, 4vw, 32px)' } }}
+    >
+      <Flex vertical align="center" gap={20} style={{ textAlign: 'center' }}>
+        <Typography.Title level={2} style={{ margin: 0 }}>
+          {t('pending.title', { name: visit.host.name })}
+        </Typography.Title>
+        <Typography.Text type="secondary" style={{ fontSize: 18 }}>
+          {t('pending.visitor', { name: visit.visitor.fullName })}
+        </Typography.Text>
+        {guardMayAdmit && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ textAlign: 'start', maxWidth: 560 }}
+            title={t('pending.guardMayAdmit')}
+            description={t('pending.guardMayAdmit.hint')}
+          />
+        )}
+        <div
+          role="timer"
+          aria-live="off"
+          style={{
+            fontSize: 'clamp(48px, 18vw, 88px)',
+            fontWeight: 800,
+            fontVariantNumeric: 'tabular-nums',
+            color: timedOut ? token.colorError : undefined,
+          }}
+        >
+          {timedOut ? t('pending.noResponse') : formatClock(remaining ?? elapsed)}
+        </div>
+        <Typography.Text type="secondary">
+          {timedOut
+            ? t('pending.noResponse.hint')
+            : remaining === null
+              ? t('pending.waitingFor.elapsed')
+              : t('pending.waitHint')}
+        </Typography.Text>
+        <Flex gap={12} wrap justify="center">
+          {showCall &&
+            (dialable ? (
+              <Button
+                size="large"
+                icon={<PhoneOutlined />}
+                href={`tel:${phone}`}
+                style={{ minHeight: 72, minWidth: 240, fontSize: 20 }}
+              >
+                {t('pending.callHost', { name: visit.host.name })}
+              </Button>
+            ) : (
+              <Typography.Text strong style={{ fontSize: 18 }}>
+                <PhoneOutlined /> {t('pending.callHost', { name: visit.host.name })} {phone ?? ''}
+              </Typography.Text>
+            ))}
+          {mayAdmit ? (
             <Button
+              danger
               size="large"
-              icon={<PhoneOutlined />}
-              href={`tel:${phone}`}
+              icon={<SafetyCertificateOutlined />}
               style={{ minHeight: 72, minWidth: 240, fontSize: 20 }}
+              onClick={() => setOverrideOpen(true)}
             >
-              {t('pending.callHost', { name: visit.host.name })}
+              {t('pending.override')}
             </Button>
           ) : (
-            <Typography.Text strong style={{ fontSize: 18 }}>
-              <PhoneOutlined /> {t('pending.callHost', { name: visit.host.name })} {phone ?? ''}
-            </Typography.Text>
-          ))}
-        {mayAdmit ? (
-          <Button
-            danger
-            size="large"
-            icon={<SafetyCertificateOutlined />}
-            style={{ minHeight: 72, minWidth: 240, fontSize: 20 }}
-            onClick={() => setOverrideOpen(true)}
-          >
-            {t('pending.override')}
-          </Button>
-        ) : (
-          showCall && (
-            <Typography.Text type="secondary">{t('pending.override.ask')}</Typography.Text>
-          )
-        )}
+            showCall && (
+              <Typography.Text type="secondary">{t('pending.override.ask')}</Typography.Text>
+            )
+          )}
+        </Flex>
+        <div style={{ width: '100%', maxWidth: 560, textAlign: 'start' }}>
+          <ApprovalChainView visitId={visit.id} />
+        </div>
+        <OverrideModal
+          visitId={visit.id}
+          open={overrideOpen}
+          onClose={() => setOverrideOpen(false)}
+        />
       </Flex>
-      <div style={{ width: '100%', maxWidth: 560, textAlign: 'start' }}>
-        <ApprovalChainView visitId={visit.id} />
-      </div>
-      <OverrideModal
-        visitId={visit.id}
-        open={overrideOpen}
-        onClose={() => setOverrideOpen(false)}
-      />
-    </Flex>
+    </Card>
   );
 }
 

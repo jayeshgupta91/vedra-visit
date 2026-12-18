@@ -6,8 +6,10 @@
  * send a test alert: features/push/PushSetupCard.tsx), the Install app button (with the iOS
  * guide), display mode + language and Log out. No specific permission beyond the host area.
  */
-import { Card, Flex, Typography } from 'antd';
+import { Card, Flex, Typography, theme } from 'antd';
 import { AccountButton } from '@/components/AccountButton';
+import { PageHeader } from '@/components/PageHeader';
+import { initialsOf } from '@/lib/initials';
 import { InstallButton } from '@/components/InstallButton';
 import { PreferencesPanel } from '@/components/PreferencesInline';
 import { PushSetupCard } from '@/features/push/PushSetupCard';
@@ -18,17 +20,39 @@ import { isIos } from '@/pwa/install';
 /** Host settings page. */
 export default function HostSettingsPage() {
   const { user } = useAuth();
+  const { token } = theme.useToken();
   return (
     <Flex vertical gap={16}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        {useLabel('host.settings.title')}
-      </Typography.Title>
+      <PageHeader title={useLabel('host.settings.title')} marginBottom={4} />
 
       <Card>
-        <Flex vertical gap={12}>
-          <Typography.Text strong>
-            {useLabel('host.settings.account', { name: user?.name ?? '' })}
-          </Typography.Text>
+        <Flex vertical gap={16}>
+          <Flex align="center" gap={12}>
+            <span
+              aria-hidden="true"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flex: 'none',
+                width: 48,
+                height: 48,
+                borderRadius: '50%',
+                background: token.colorPrimary,
+                color: token.colorTextLightSolid,
+                fontSize: 18,
+                fontWeight: 600,
+              }}
+            >
+              {initialsOf(user?.name ?? '')}
+            </span>
+            <Flex vertical style={{ minWidth: 0 }}>
+              <Typography.Text strong style={{ fontSize: 17 }}>
+                {useLabel('host.settings.account', { name: user?.name ?? '' })}
+              </Typography.Text>
+              <Typography.Text type="secondary">{user?.role.name}</Typography.Text>
+            </Flex>
+          </Flex>
           <AccountButton hideName />
         </Flex>
       </Card>

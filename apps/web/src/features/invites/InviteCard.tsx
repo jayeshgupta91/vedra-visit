@@ -10,7 +10,19 @@
  * through `invite.canEdit` and enforces it again.
  */
 import { useState } from 'react';
-import { Alert, Button, Card, Flex, Input, Modal, Select, Tag, Typography, message } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Flex,
+  Input,
+  Modal,
+  Select,
+  Tag,
+  Typography,
+  message,
+  theme,
+} from 'antd';
 import { CloseCircleOutlined, EditOutlined } from '@ant-design/icons';
 import type { Invite, InviteVisitor } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
@@ -235,6 +247,7 @@ function CancelModal({
 /** One invite with its people and (when allowed) edit / cancel actions. */
 export function InviteCard({ invite, bare = false }: InviteCardProps) {
   const t = useLabels();
+  const { token } = theme.useToken();
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [removing, setRemoving] = useState<InviteVisitor | null>(null);
@@ -313,7 +326,7 @@ export function InviteCard({ invite, bare = false }: InviteCardProps) {
                   alignItems: 'center',
                   gap: 8,
                   padding: '8px 0',
-                  borderTop: '1px solid rgba(128,128,128,0.25)',
+                  borderTop: `${token.lineWidth}px solid ${token.colorBorderSecondary}`,
                   flexWrap: 'wrap',
                 }}
               >

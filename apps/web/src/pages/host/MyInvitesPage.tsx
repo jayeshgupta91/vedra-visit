@@ -16,6 +16,7 @@ import { Link } from 'react-router';
 import { useMyInvites } from '@/api/invites';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
+import { PageHeader, SectionTitle } from '@/components/PageHeader';
 import { useConfig } from '@/config/appConfig';
 import { InviteCard } from '@/features/invites/InviteCard';
 import { addDays, localDate } from '@/features/invites/inviteFormat';
@@ -32,28 +33,22 @@ export default function MyInvitesPage() {
 
   return (
     <Flex vertical gap={16} style={{ maxWidth: 720, margin: '0 auto', width: '100%' }}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
-        {t('inv.mine.title')}
-      </Typography.Title>
-      {inviteEnabled ? (
-        <Link to="/host/invites/new">
-          <Button
-            type="primary"
-            size="large"
-            block
-            icon={<PlusOutlined />}
-            style={{ minHeight: 64, fontSize: 20 }}
-          >
-            {t('inv.mine.new')}
-          </Button>
-        </Link>
-      ) : (
-        <Alert type="info" showIcon title={t('inv.form.disabled')} />
-      )}
+      <PageHeader
+        title={t('inv.mine.title')}
+        marginBottom={4}
+        actions={
+          inviteEnabled ? (
+            <Link to="/host/invites/new" style={{ display: 'block', flex: '1 1 auto' }}>
+              <Button type="primary" size="large" icon={<PlusOutlined />} block>
+                {t('inv.mine.new')}
+              </Button>
+            </Link>
+          ) : undefined
+        }
+      />
+      {!inviteEnabled && <Alert type="info" showIcon title={t('inv.form.disabled')} />}
 
-      <Typography.Title level={4} style={{ margin: 0 }}>
-        {t('inv.mine.upcoming')}
-      </Typography.Title>
+      <SectionTitle>{t('inv.mine.upcoming')}</SectionTitle>
       {upcoming.isLoading && <Skeleton active paragraph={{ rows: 4 }} />}
       {upcoming.isError && (
         <ErrorState
@@ -75,9 +70,7 @@ export default function MyInvitesPage() {
         </Button>
       ) : (
         <>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            {t('inv.mine.past')}
-          </Typography.Title>
+          <SectionTitle>{t('inv.mine.past')}</SectionTitle>
           {past.isLoading && <Skeleton active paragraph={{ rows: 3 }} />}
           {past.isError && (
             <ErrorState
