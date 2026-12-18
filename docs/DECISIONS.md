@@ -412,3 +412,10 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
   - **Migration:** plain DDL (`20261218200000_login_by_mobile`); no data conversion, because the server is redeployed from a fresh database and the seed.
 - **Alternatives:** keep PIN as a quick host login (rejected: two methods confused users); a user ID or "organisation + user" login (rejected by the user: the server can find the tenant itself); a separate Employees screen next to Users (rejected: the same person appeared twice); deleting the employees row when "Receives visitors" is turned off (rejected: breaks visit history).
 - **Consequences / limits:** an email or mobile shared by two tenants needs the Organisation field once on each device. Every person who signs in needs an email or mobile. Imported hosts cannot sign in until an admin sets a password. `pin_hash` and the historical audit actions `AUTH.PIN_RESET` / `ADMIN.USER_PIN_RESET` remain in the schema and enums.
+
+### ADR-042 · 2026-12-18 · App updates apply by themselves on every screen
+
+- **Context:** after a deploy, hosts and admins kept the old version until they tapped "Update available: Reload"; only guard screens auto-updated (ADR-031). The user asked for updates with no click.
+- **Decision:** `pwa/idleUpdate.ts` now applies a waiting update on every route when no form is in progress and either the app is in the background (`visibilitychange` to hidden) or there was no input for `pwa.guardAutoUpdateIdleMinutes` (default 2; 0 = off, manual Reload only). The key name is kept to avoid a config migration; its label and description now say "the app".
+- **Alternatives:** `skipWaiting` + reload as soon as a new worker installs (rejected: could reload mid check-in and lose input).
+- **Consequences / limits:** an open screen with an unsaved form keeps the old version until the form is saved or discarded; new versions are detected on app open and every 30 minutes.

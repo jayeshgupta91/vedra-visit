@@ -3,10 +3,10 @@
  * @module web/components
  *
  * "Update available: Reload" bar (SYSTEM_DESIGN §9.2). Shown when a new service worker is
- * waiting. It never reloads by itself, and the Reload button stays disabled while a form is in
- * progress (pwa/busy.ts), with a hint saying why. The exception is the guard tablet: on guard
- * screens the update is applied by itself after ~2 idle minutes with no check-in in progress
- * (pwa/idleUpdate.ts, config `guardAutoUpdateIdleMinutes`).
+ * waiting. The Reload button stays disabled while a form is in progress (pwa/busy.ts), with a
+ * hint saying why. Usually nobody needs to tap it: on every screen the update is applied by
+ * itself when the app goes to the background or after ~2 idle minutes, never mid-form
+ * (pwa/idleUpdate.ts, config `pwa.guardAutoUpdateIdleMinutes`).
  */
 import { Alert, Button, Flex } from 'antd';
 import { useLabel } from '@/i18n/labels';

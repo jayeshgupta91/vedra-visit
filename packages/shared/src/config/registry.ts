@@ -118,7 +118,10 @@ const AssetUrl = z
   .string()
   .trim()
   .max(500)
-  .refine((v) => /^https:\/\/\S+$/.test(v) || /^\/[\w./-]+$/.test(v), 'Use an https:// URL or /path');
+  .refine(
+    (v) => /^https:\/\/\S+$/.test(v) || /^\/[\w./-]+$/.test(v),
+    'Use an https:// URL or /path',
+  );
 /** UI languages the product ships dictionaries for. */
 export const SUPPORTED_LOCALES = ['en', 'hi'] as const;
 /** A UI language. */
@@ -545,9 +548,9 @@ export const CONFIG_REGISTRY = [
   defineConfig({
     key: 'pwa.guardAutoUpdateIdleMinutes',
     category: 'App',
-    label: 'Auto-update guard tablets after idle',
+    label: 'Auto-update the app after idle',
     description:
-      'A waiting app update is applied after this many minutes without input, never during a check-in. 0 = off.',
+      'On every screen, a waiting app update is applied when the app goes to the background or after this many minutes without input, never while a form is being filled in. 0 = off (users tap Reload).',
     schema: z.number().int().min(0).max(60),
     default: 2,
     scopes: ['TENANT', 'SITE', 'GATE'],
@@ -583,12 +586,10 @@ export const CONFIG_REGISTRY = [
 export type ConfigKey = (typeof CONFIG_REGISTRY)[number]['key'];
 
 /** The value type of one key, e.g. `ConfigValue<'live.pollSeconds'>` = number. */
-export type ConfigValue<K extends ConfigKey> = Extract<
-  (typeof CONFIG_REGISTRY)[number],
-  { key: K }
-> extends ConfigDefinition<infer T>
-  ? T
-  : never;
+export type ConfigValue<K extends ConfigKey> =
+  Extract<(typeof CONFIG_REGISTRY)[number], { key: K }> extends ConfigDefinition<infer T>
+    ? T
+    : never;
 
 /** All keys, for `z.enum()`. */
 export const CONFIG_KEYS = CONFIG_REGISTRY.map((d) => d.key) as [ConfigKey, ...ConfigKey[]];
