@@ -5,7 +5,11 @@
  * "Inside now": the live list of everyone on the premises (polled every 5 s) with photo, type
  * chip, host, time inside and an overstay highlight in red, a count per visitor type, and an
  * "Emergency list" print view for evacuations (DEMO_PLAN scene 6, SYSTEM_DESIGN §9).
- * Tapping a row opens the visit details. Governing permission: visit.view (route).
+ * Tapping a row opens the visit details. Users with visit.checkout also get a "Check out" button
+ * on each row: the first tap turns it into "Tap again to confirm" (a stray touch on a gate tablet
+ * must not check anyone out), the second checks the person out. Offline, the check-out is saved
+ * on the device and sent later, like on the Check-out page.
+ * Governing permission: visit.view (route).
  *
  * Offline (SYSTEM_DESIGN §9.2): every successful load is saved on the device (names, badge, host,
  * check-in time; no photos). When the server cannot be reached, the page shows that copy with an
@@ -13,10 +17,11 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Flex, Skeleton, Tag, Typography, theme } from 'antd';
-import { WarningFilled } from '@ant-design/icons';
+import { LogoutOutlined, WarningFilled } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
-import { isConnectionError } from '@/api/client';
-import { useInside } from '@/api/visits';
+import { ApiRequestError, isConnectionError } from '@/api/client';
+import { errorLabelKey } from '@/api/errors';
+import { useCheckout, useInside } from '@/api/visits';
 import { useNavigate } from 'react-router';
 import { useCan } from '@/auth/authContext';
 import { EmptyState } from '@/components/EmptyState';
@@ -29,7 +34,8 @@ import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { formatDateTime, formatElapsed, formatTime } from '@/lib/format';
-import { insideCopy, useInsideCopy, useOwnerKey } from '@/offline/offlineSync';
+import { insideCopy, queueCheckout, useInsideCopy, useOwnerKey } from '@/offline/offlineSync';
+import { playTone } from '@/lib/sound';
 import { toInsideRows, type InsideRow } from '@/offline/insideCopy';
 
 /** Count of people per visitor type, keeping the type colour. */
@@ -115,6 +121,60 @@ export default function InsideNowPage() {
   const overstayCount = items.filter((v) => v.overstay).length;
   const ownerKey = useOwnerKey();
   const savedCopy = useInsideCopy();
+  const canCheckout = useCan('visit.checkout');
+  const checkout = useCheckout();
+  // The row whose "Check out" was tapped once and waits for the confirming second tap.
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+
+  // An unconfirmed "Tap again to confirm" goes back to "Check out" after a few seconds.
+  useEffect(() => {
+    if (!confirmId) return;
+    const id = setTimeout(() => setConfirmId(null), 4000);
+    return () => clearTimeout(id);
+  }, [confirmId]);
+
+  // The result line clears itself after a while.
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  const checkOut = (v: VisitSummary) => {
+    if (confirmId !== v.id) {
+      setConfirmId(v.id);
+      return;
+    }
+    setConfirmId(null);
+    const body = { visitId: v.id };
+    checkout.mutate(body, {
+      onSuccess: () => {
+        playTone('success');
+        setNotice({ type: 'success', text: t('inside.checkedOut', { name: v.visitor.fullName }) });
+      },
+      onError: (error) => {
+        if (isConnectionError(error)) {
+          void queueCheckout({ body, badgeNo: v.badgeNo }).then(({ pending }) => {
+            playTone('success');
+            setNotice({ type: 'warning', text: t('checkout.queued', { count: pending }) });
+          });
+          return;
+        }
+        playTone('error');
+        setNotice({
+          type: 'error',
+          text:
+            error instanceof ApiRequestError && error.code === 'INVALID_STATE'
+              ? t('checkout.alreadyOut')
+              : t(errorLabelKey(error)),
+        });
+      },
+    });
+  };
 
   // Save the list after each successful load (throttled inside `save`).
   useEffect(() => {
@@ -189,6 +249,15 @@ export default function InsideNowPage() {
           </Button>
         }
       />
+      {notice && (
+        <Alert
+          type={notice.type}
+          showIcon
+          role="status"
+          style={{ marginBottom: 16 }}
+          title={notice.text}
+        />
+      )}
       <Flex gap={8} wrap style={{ marginBottom: 16 }}>
         {counts.map((c) => (
           <Tag
@@ -266,6 +335,29 @@ export default function InsideNowPage() {
                     </Typography.Text>
                   )}
                 </Flex>
+                {canCheckout && (
+                  <Button
+                    size="large"
+                    type={confirmId === v.id ? 'primary' : 'default'}
+                    danger={confirmId === v.id}
+                    icon={<LogoutOutlined />}
+                    loading={
+                      checkout.isPending &&
+                      checkout.variables !== undefined &&
+                      'visitId' in checkout.variables &&
+                      checkout.variables.visitId === v.id
+                    }
+                    style={{ minHeight: 48, ...(mobile ? { width: '100%' } : {}) }}
+                    // The row opens the details on click/Enter; the button must not.
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      checkOut(v);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    {confirmId === v.id ? t('inside.checkout.confirm') : t('inside.checkout')}
+                  </Button>
+                )}
               </Flex>
             </div>
           ))}
