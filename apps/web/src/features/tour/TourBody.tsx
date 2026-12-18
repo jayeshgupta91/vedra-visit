@@ -13,7 +13,7 @@
  * all remember the dismissal (tourStore.ts). Text via `useLabels` (English and Hindi).
  * This is a default-export lazy chunk, loaded by `FirstRunTour` only when a tour is due.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Tour, type TourStepProps } from 'antd';
 import type { Permission } from '@entrygate/shared';
 import { hasPermission, useAuth } from '@/auth/authContext';
@@ -111,6 +111,17 @@ export default function TourBody({ area, userId }: TourBodyProps) {
   const [current, setCurrent] = useState(0);
 
   const defs = STEPS[area].filter((s) => !s.permission || hasPermission(user, s.permission));
+  // Saved as seen however the tour goes away, not only on Skip/Done/close: leaving the page while
+  // it is open (a menu link, logging out, a reload or closing the app) never saved it before, so
+  // the tour kept coming back. Unmount covers navigation; `pagehide` covers reload and close.
+  useEffect(() => {
+    const save = () => markTourDone(userId, area);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      save();
+    };
+  }, [userId, area]);
   const finish = () => {
     markTourDone(userId, area);
     setOpen(false);

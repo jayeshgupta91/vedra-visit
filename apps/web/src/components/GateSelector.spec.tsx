@@ -13,7 +13,7 @@ import { createQueryClient } from '@/api/queryClient';
 import { setFetchImplementation, tokenStore } from '@/api/client';
 import { getSelectedGateId, setSelectedGateId } from '@/api/gate';
 import { createMockFetch } from '@/api/mock/mockServer';
-import { GateSelector } from './GateSelector';
+import { GateClosedNotice, GateSelector } from './GateSelector';
 
 const GUARD_ID = '00000000-0000-4000-8000-000000000103';
 
@@ -32,6 +32,7 @@ describe('GateSelector', () => {
     render(
       <QueryClientProvider client={createQueryClient()}>
         <GateSelector />
+        <GateClosedNotice />
       </QueryClientProvider>,
     );
     const notice = await screen.findByRole('status');
@@ -46,6 +47,7 @@ describe('GateSelector', () => {
     render(
       <QueryClientProvider client={createQueryClient()}>
         <GateSelector />
+        <GateClosedNotice />
       </QueryClientProvider>,
     );
     await screen.findByRole('combobox');

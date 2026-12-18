@@ -5,9 +5,10 @@
  * Layout of the guard area: a 10" tablet in portrait or landscape (SYSTEM_DESIGN §9). A slim
  * header (brand + site, a big "Gate home" link on inner pages, preferences, log out) above a
  * full-width content area. Keeps the screen awake (Wake Lock) for as long as it is open.
- * Supervisors and admins (anyone who can open the admin area) also get an "Admin area" button, so
- * the gate screens opened from the admin console are never a dead end.
- * On a phone (< 768 px) the header is compact: Home and Admin area become icon buttons, the
+ * Supervisors and admins reach the admin area through the "Switch screen" picker of the account
+ * button (AccountButton), so there is no separate "Admin area" button crowding the header.
+ * A "gate closed" message shows as a full-width bar under the header (GateClosedNotice).
+ * On a phone (< 768 px) the header is compact: Home becomes an icon button, the
  * account button is icon-only and the header wraps instead of overflowing; the page padding
  * shrinks and the bottom safe-area inset is honoured.
  * Also hosts the offline check-out queue: it sends saved check-outs when the connection returns
@@ -18,15 +19,14 @@
  */
 import { lazy, Suspense } from 'react';
 import { Button, Flex, theme } from 'antd';
-import { DashboardOutlined, HomeOutlined } from '@ant-design/icons';
+import { HomeOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router';
 import { AccountButton } from '@/components/AccountButton';
-import { GateSelector } from '@/components/GateSelector';
+import { GateClosedNotice, GateSelector } from '@/components/GateSelector';
 import { PendingSyncChip } from '@/components/PendingSyncChip';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { PreferencesButton } from '@/components/PreferencesPanel';
 import { useAuth, useCan } from '@/auth/authContext';
-import { ADMIN_AREA_PERMISSIONS } from '@/auth/roles';
 import { useLabel } from '@/i18n/labels';
 import { useIsMobile, useMediaQuery } from '@/lib/useMediaQuery';
 import { CHECKIN_MAX_WIDTH } from '@/pages/guard/checkin/useCheckinLayout';
@@ -50,8 +50,6 @@ export default function GuardLayout() {
   // 768-900 px (tablet portrait): the brand keeps its width and drops the site line instead of being squeezed.
   const narrow = useMediaQuery('(max-width: 900px)');
   const homeLabel = useLabel('nav.guard.home');
-  const adminLabel = useLabel('nav.guard.admin');
-  const canAdmin = useCan(ADMIN_AREA_PERMISSIONS);
   const onHome = pathname === '/guard' || pathname === '/guard/';
   const canCheckIn = useCan('visit.checkin');
   const callRequests = useCallHostRequests();
@@ -108,18 +106,6 @@ export default function GuardLayout() {
           )}
         </Flex>
         <Flex align="center" gap={mobile ? 4 : 8}>
-          {canAdmin && (
-            <Link to="/admin">
-              <Button
-                size="large"
-                icon={<DashboardOutlined />}
-                aria-label={mobile ? adminLabel : undefined}
-                title={adminLabel}
-              >
-                {mobile ? null : adminLabel}
-              </Button>
-            </Link>
-          )}
           <PendingSyncChip />
           <GateSelector />
           <NotificationBell />
@@ -127,6 +113,7 @@ export default function GuardLayout() {
           <AccountButton compact={mobile} />
         </Flex>
       </header>
+      <GateClosedNotice />
       {canCheckIn && callRequests.some((r) => !r.dismissed) && (
         <Suspense fallback={null}>
           <CallHostPrompt />

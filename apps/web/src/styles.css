@@ -245,3 +245,9 @@ body {
     overflow: visible;
   }
 }
+
+/* Ant Design draws the "0 / 500" counter of a TextArea with showCount absolutely, 22 px below the
+   box, without reserving that space: at the end of a card it sat on the card's border. Reserve it. */
+.ant-input-textarea-show-count {
+  margin-bottom: 22px;
+}
