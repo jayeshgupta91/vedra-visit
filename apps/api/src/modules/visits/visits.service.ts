@@ -83,7 +83,12 @@ import { type ResolvedIdentifier, VisitorsService } from '../visitors/visitors.s
 import { NotificationRouter } from '../notifications/notification-router.service.js';
 import { NotificationSender } from '../notifications/notification-sender.service.js';
 import { type ClaimedTask, SchedulerService } from '../scheduler/scheduler.service.js';
-import { AfterCommit, ApprovalChainService, type Chain, type ChainVisit } from './approval-chain.service.js';
+import {
+  AfterCommit,
+  ApprovalChainService,
+  type Chain,
+  type ChainVisit,
+} from './approval-chain.service.js';
 import { afterApproval, afterTimeout, afterSkip, canDecideRow } from './approval-engine.js';
 import { planVisitEdit, visitNotEditable } from './visit-edit.js';
 import { visitAuditLabel } from './visit-label.js';
@@ -115,6 +120,9 @@ type SummaryRow = Prisma.VisitGetPayload<{ include: typeof SUMMARY_INCLUDE }>;
 const SEARCH_LIMIT = 200;
 /** Max rows of the inside/pending lists (a large site's evacuation list still fits). */
 const LIST_LIMIT = 1000;
+
+/** A user re-opening (or a screen polling) the same visit within this time is audited once. */
+const VISIT_VIEW_DEDUPE_MS = 10 * 60_000;
 /**
  * Statuses of invited people who never reached the gate (ADR-038). The gate log, search and the
  * host's "my visitors" leave them out unless a status filter asks for them; their own lists are
@@ -251,7 +259,10 @@ export class VisitsService implements OnModuleInit {
   }
 
   /** Sends `visit.updated` for a committed change (ids + status only, no personal data). */
-  private notify(visit: { id: string; siteId: string; hostEmployeeId: string }, status: VisitStatus): void {
+  private notify(
+    visit: { id: string; siteId: string; hostEmployeeId: string },
+    status: VisitStatus,
+  ): void {
     this.events.visitUpdated(RequestContext.requireTenantId(), {
       visitId: visit.id,
       siteId: visit.siteId,
@@ -327,9 +338,7 @@ export class VisitsService implements OnModuleInit {
       body.customData,
       await this.ruleContext(type.code, site, ctx.gateId ?? null, body.purpose),
     );
-    const purposeItemId = body.purposeItemId
-      ? await this.purposeItem(body.purposeItemId)
-      : null;
+    const purposeItemId = body.purposeItemId ? await this.purposeItem(body.purposeItemId) : null;
     const flow = await this.flows.resolve({
       visitorTypeId: type.id,
       siteId: site.id,
@@ -441,7 +450,11 @@ export class VisitsService implements OnModuleInit {
       assertTransition(fromStatus, VisitStatus.BLOCKED);
       await this.db.client.$transaction(async (tx) => {
         const visitor = await this.upsertVisitor(tx, { ...visitorArgs, countVisit: false });
-        await this.putVisit(tx, invite, { ...base, visitorId: visitor.id, status: VisitStatus.BLOCKED });
+        await this.putVisit(tx, invite, {
+          ...base,
+          visitorId: visitor.id,
+          status: VisitStatus.BLOCKED,
+        });
         await this.audit.record(tx, {
           action: 'WATCHLIST.MATCHED',
           entity: 'Visit',
@@ -457,7 +470,14 @@ export class VisitsService implements OnModuleInit {
           entityLabel: visitAuditLabel(null),
           meta: { visitorType: type.code, watchlistEntryId: hit.id, ...inviteMeta },
         });
-        if (invite) inviteRefresh = await refreshInviteStatus(tx, this.audit, invite.inviteId, now, 'ARRIVAL');
+        if (invite)
+          inviteRefresh = await refreshInviteStatus(
+            tx,
+            this.audit,
+            invite.inviteId,
+            now,
+            'ARRIVAL',
+          );
       });
       this.notify({ id: base.id, siteId: site.id, hostEmployeeId: host.id }, VisitStatus.BLOCKED);
       this.notifyInvite(inviteRefresh);
@@ -482,7 +502,9 @@ export class VisitsService implements OnModuleInit {
           gateId: ctx.gateId ?? null,
           purpose: body.purpose,
           host,
-          visitor: existing ? { visitCount: existing.visitCount, lastVisitAt: existing.lastVisitAt } : null,
+          visitor: existing
+            ? { visitCount: existing.visitCount, lastVisitAt: existing.lastVisitAt }
+            : null,
           watchlist: hit?.action === 'ALERT' ? 'ALERT' : 'NONE',
           now,
         });
@@ -501,7 +523,12 @@ export class VisitsService implements OnModuleInit {
             entity: 'Visit',
             entityId: base.id,
             entityLabel: visitAuditLabel(admission.badgeNo),
-            meta: { policyId: plan.policy.id, policyVersion: plan.policy.version, rule: 'autoApproveIf', ...inviteMeta },
+            meta: {
+              policyId: plan.policy.id,
+              policyVersion: plan.policy.version,
+              rule: 'autoApproveIf',
+              ...inviteMeta,
+            },
           });
         } else if (inviteAuto) {
           await this.audit.record(tx, {
@@ -526,9 +553,18 @@ export class VisitsService implements OnModuleInit {
           },
         });
         // The host is told "your visitor is here" (also for an auto-approved invited visitor).
-        await this.notifyArrived(tx, { id: base.id, siteId: site.id, hostEmployeeId: host.id }, now);
+        await this.notifyArrived(
+          tx,
+          { id: base.id, siteId: site.id, hostEmployeeId: host.id },
+          now,
+        );
       } else if (plan?.kind === 'CHAIN') {
-        await this.putVisit(tx, invite, { ...base, visitorId: visitor.id, status, approvalRequestedAt: now });
+        await this.putVisit(tx, invite, {
+          ...base,
+          visitorId: visitor.id,
+          status,
+          approvalRequestedAt: now,
+        });
         await this.audit.record(tx, {
           action: 'VISIT.APPROVAL_REQUESTED',
           entity: 'Visit',
@@ -562,7 +598,8 @@ export class VisitsService implements OnModuleInit {
           now,
         );
       }
-      if (invite) inviteRefresh = await refreshInviteStatus(tx, this.audit, invite.inviteId, now, 'ARRIVAL');
+      if (invite)
+        inviteRefresh = await refreshInviteStatus(tx, this.audit, invite.inviteId, now, 'ARRIVAL');
     });
     after.run();
     this.notify({ id: base.id, siteId: site.id, hostEmployeeId: host.id }, finalStatus);
@@ -877,7 +914,9 @@ export class VisitsService implements OnModuleInit {
     const byQr = 'qrToken' in body;
     const visit = await this.db.client.visit.findFirst({
       where: {
-        ...(byQr ? { qrToken: body.qrToken, status: VisitStatus.CHECKED_IN } : { id: body.visitId }),
+        ...(byQr
+          ? { qrToken: body.qrToken, status: VisitStatus.CHECKED_IN }
+          : { id: body.visitId }),
         ...siteWhere(),
       },
       select: {
@@ -891,9 +930,16 @@ export class VisitsService implements OnModuleInit {
     });
     if (!visit) throw visitNotFound();
     const serverNow = new Date();
-    const maxHours = await this.config.resolve('visit.offlineCheckoutMaxHours', { siteId: visit.siteId });
+    const maxHours = await this.config.resolve('visit.offlineCheckoutMaxHours', {
+      siteId: visit.siteId,
+    });
     const clientAt = body.clientCheckedOutAt ? new Date(body.clientCheckedOutAt) : null;
-    const time = effectiveCheckoutTime({ serverNow, checkInAt: visit.checkInAt, clientAt, maxHours });
+    const time = effectiveCheckoutTime({
+      serverNow,
+      checkInAt: visit.checkInAt,
+      clientAt,
+      maxHours,
+    });
     const now = time.at;
     await this.db.client.$transaction(async (tx) => {
       await this.transition(
@@ -956,10 +1002,19 @@ export class VisitsService implements OnModuleInit {
   async undoCheckout(id: string, reason: string): Promise<VisitSummary> {
     const visit = await this.db.client.visit.findFirst({
       where: { id, ...siteWhere() },
-      select: { id: true, status: true, badgeNo: true, siteId: true, hostEmployeeId: true, checkOutAt: true, checkInGateId: true },
+      select: {
+        id: true,
+        status: true,
+        badgeNo: true,
+        siteId: true,
+        hostEmployeeId: true,
+        checkOutAt: true,
+        checkInGateId: true,
+      },
     });
     if (!visit) throw visitNotFound();
-    if (visit.status !== VisitStatus.CHECKED_OUT) throw invalidState('Only a checked-out visit can be restored.');
+    if (visit.status !== VisitStatus.CHECKED_OUT)
+      throw invalidState('Only a checked-out visit can be restored.');
     const seconds = await this.config.resolve('visit.checkoutUndoSeconds', {
       siteId: visit.siteId,
       gateId: RequestContext.get().gateId ?? visit.checkInGateId,
@@ -976,7 +1031,12 @@ export class VisitsService implements OnModuleInit {
       await this.chain.lockVisit(tx, visit.id);
       const { count } = await tx.visit.updateMany({
         where: { id: visit.id, status: VisitStatus.CHECKED_OUT },
-        data: { status: VisitStatus.CHECKED_IN, checkOutAt: null, checkOutGateId: null, checkOutBy: null },
+        data: {
+          status: VisitStatus.CHECKED_IN,
+          checkOutAt: null,
+          checkOutGateId: null,
+          checkOutBy: null,
+        },
       });
       if (count !== 1) throw invalidState();
       await this.audit.record(tx, {
@@ -987,7 +1047,9 @@ export class VisitsService implements OnModuleInit {
         reason,
         meta: {
           checkedOutAt: visit.checkOutAt?.toISOString() ?? null,
-          secondsAfterCheckout: visit.checkOutAt ? Math.round((Date.now() - visit.checkOutAt.getTime()) / 1000) : null,
+          secondsAfterCheckout: visit.checkOutAt
+            ? Math.round((Date.now() - visit.checkOutAt.getTime()) / 1000)
+            : null,
         },
       });
     });
@@ -1121,7 +1183,11 @@ export class VisitsService implements OnModuleInit {
       }
     }
     const now = new Date();
-    const flags = await this.visitFlags(visit.visitorType, visit.siteId, ctx.gateId ?? visit.checkInGateId);
+    const flags = await this.visitFlags(
+      visit.visitorType,
+      visit.siteId,
+      ctx.gateId ?? visit.checkInGateId,
+    );
     await this.db.client.$transaction(async (tx) => {
       await this.chain.lockVisit(tx, visit.id);
       const cancelled = await this.chain.closeOpen(tx, visit.id, 'CANCELLED', now);
@@ -1188,9 +1254,17 @@ export class VisitsService implements OnModuleInit {
   }
 
   /** The caller as an approver (user, employee, role). */
-  private async approverMe(): Promise<{ userId: string; employeeId: string | null; roleCode: string }> {
+  private async approverMe(): Promise<{
+    userId: string;
+    employeeId: string | null;
+    roleCode: string;
+  }> {
     const principal = requirePrincipal();
-    return { userId: principal.userId, employeeId: await this.myEmployeeId(), roleCode: principal.roleCode };
+    return {
+      userId: principal.userId,
+      employeeId: await this.myEmployeeId(),
+      roleCode: principal.roleCode,
+    };
   }
 
   /**
@@ -1205,9 +1279,16 @@ export class VisitsService implements OnModuleInit {
       { approverType: 'USER', approverUserId: me.userId },
       { approverType: 'ROLE', approverRoleCode: me.roleCode },
     ];
-    if (me.employeeId) mine.push({ approverType: { in: ['HOST', 'HOST_MANAGER'] }, approverEmployeeId: me.employeeId });
+    if (me.employeeId)
+      mine.push({
+        approverType: { in: ['HOST', 'HOST_MANAGER'] },
+        approverEmployeeId: me.employeeId,
+      });
     const rows = await this.db.client.visit.findMany({
-      where: { status: VisitStatus.PENDING_APPROVAL, approvals: { some: { status: 'PENDING', OR: mine } } },
+      where: {
+        status: VisitStatus.PENDING_APPROVAL,
+        approvals: { some: { status: 'PENDING', OR: mine } },
+      },
       include: SUMMARY_INCLUDE,
       orderBy: { approvalRequestedAt: 'asc' },
       take: LIST_LIMIT,
@@ -1241,7 +1322,9 @@ export class VisitsService implements OnModuleInit {
     });
     if (!visit) throw visitNotFound();
     const rows = await this.db.client.approval.findMany({ where: { visitId } });
-    const related = (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) || rows.some((r) => canDecideRow(r, me));
+    const related =
+      (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) ||
+      rows.some((r) => canDecideRow(r, me));
     if (!related) throw visitNotFound();
     if (visit.status !== VisitStatus.PENDING_APPROVAL)
       throw invalidState('This visit has already been decided.');
@@ -1289,14 +1372,27 @@ export class VisitsService implements OnModuleInit {
       const target = { id: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId };
       if (!approved) {
         await this.transition(tx, visit, VisitStatus.REJECTED, {}, [
-          { action: 'APPROVAL.REJECTED', entity: 'Visit', entityId: visit.id, entityLabel: visitAuditLabel(null), meta },
+          {
+            action: 'APPROVAL.REJECTED',
+            entity: 'Visit',
+            entityId: visit.id,
+            entityLabel: visitAuditLabel(null),
+            meta,
+          },
         ]);
-        await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ctxOf(target), vars: { decision: 'Rejected' } }, now);
+        await this.router.dispatch(
+          tx,
+          'APPROVAL_DECIDED',
+          { ...ctxOf(target), vars: { decision: 'Rejected' } },
+          now,
+        );
         status = VisitStatus.REJECTED;
         return;
       }
       const chain = await this.chain.loadChain(tx, visitId, visit.siteId);
-      const next = chain ? afterApproval(chain.mode, row.stepIndex, chain.steps.length) : { kind: 'ADMIT' as const };
+      const next = chain
+        ? afterApproval(chain.mode, row.stepIndex, chain.steps.length)
+        : { kind: 'ADMIT' as const };
       if (next.kind === 'NEXT_STEP' && chain) {
         await this.audit.record(tx, {
           action: 'APPROVAL.STEP_APPROVED',
@@ -1305,13 +1401,26 @@ export class VisitsService implements OnModuleInit {
           entityLabel: visitAuditLabel(null),
           meta: { ...meta, nextStep: next.stepIndex },
         });
-        status = await this.continueChain(tx, { ...target, badgeNo: null }, chain, next.stepIndex, now, after);
+        status = await this.continueChain(
+          tx,
+          { ...target, badgeNo: null },
+          chain,
+          next.stepIndex,
+          now,
+          after,
+        );
         return;
       }
       const admission = await this.admissionData(tx, visit.site, flags.maxDurationMinutes, now);
       const label = visitAuditLabel(admission.badgeNo);
       await this.transition(tx, visit, VisitStatus.CHECKED_IN, admission, [
-        { action: 'APPROVAL.APPROVED', entity: 'Visit', entityId: visit.id, entityLabel: label, meta },
+        {
+          action: 'APPROVAL.APPROVED',
+          entity: 'Visit',
+          entityId: visit.id,
+          entityLabel: label,
+          meta,
+        },
         {
           action: 'VISIT.CHECKED_IN',
           entity: 'Visit',
@@ -1320,7 +1429,12 @@ export class VisitsService implements OnModuleInit {
           meta: { via: 'APPROVAL', badgeNo: admission.badgeNo },
         },
       ]);
-      await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ctxOf(target), vars: { decision: 'Approved' } }, now);
+      await this.router.dispatch(
+        tx,
+        'APPROVAL_DECIDED',
+        { ...ctxOf(target), vars: { decision: 'Approved' } },
+        now,
+      );
       await this.notifyArrived(tx, target, now);
       status = VisitStatus.CHECKED_IN;
     });
@@ -1349,7 +1463,8 @@ export class VisitsService implements OnModuleInit {
       const { opened } = await this.chain.openStep(tx, visit, chain, i, now, after);
       if (opened) return VisitStatus.PENDING_APPROVAL;
       const next = afterSkip(i, chain.steps.length, chain.onFinalTimeout);
-      if (next.kind === 'FINAL') return this.applyFinal(tx, visit, chain, next.action, i, now, 'NO_APPROVER');
+      if (next.kind === 'FINAL')
+        return this.applyFinal(tx, visit, chain, next.action, i, now, 'NO_APPROVER');
       i = next.stepIndex;
     }
   }
@@ -1375,26 +1490,57 @@ export class VisitsService implements OnModuleInit {
       // WAIT keeps the last step open (an approver may still answer); GUARD_OVERRIDE closes it
       // so a gate user may admit (override route).
       if (action === 'GUARD_OVERRIDE') await this.chain.closeOpen(tx, visit.id, 'TIMED_OUT', now);
-      await this.audit.record(tx, { action: 'APPROVAL.TIMED_OUT', entity: 'Visit', entityId: visit.id, entityLabel: label, meta });
-      await this.router.dispatch(tx, 'APPROVAL_TIMEOUT', { ...ref, stepKey: `final${stepIndex}` }, now);
+      await this.audit.record(tx, {
+        action: 'APPROVAL.TIMED_OUT',
+        entity: 'Visit',
+        entityId: visit.id,
+        entityLabel: label,
+        meta,
+      });
+      await this.router.dispatch(
+        tx,
+        'APPROVAL_TIMEOUT',
+        { ...ref, stepKey: `final${stepIndex}` },
+        now,
+      );
       return VisitStatus.PENDING_APPROVAL;
     }
     await this.chain.closeOpen(tx, visit.id, 'TIMED_OUT', now);
     await this.chain.cancelTimers(tx, visit.id);
-    const row = await tx.visit.findFirst({ where: { id: visit.id }, include: { visitorType: true, site: true } });
+    const row = await tx.visit.findFirst({
+      where: { id: visit.id },
+      include: { visitorType: true, site: true },
+    });
     if (!row) throw visitNotFound();
     if (action === 'AUTO_REJECT') {
       await this.transition(tx, row, VisitStatus.REJECTED, {}, [
-        { action: 'APPROVAL.AUTO_REJECTED', entity: 'Visit', entityId: visit.id, entityLabel: label, meta },
+        {
+          action: 'APPROVAL.AUTO_REJECTED',
+          entity: 'Visit',
+          entityId: visit.id,
+          entityLabel: label,
+          meta,
+        },
       ]);
-      await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ref, vars: { decision: 'Rejected (no answer)' } }, now);
+      await this.router.dispatch(
+        tx,
+        'APPROVAL_DECIDED',
+        { ...ref, vars: { decision: 'Rejected (no answer)' } },
+        now,
+      );
       return VisitStatus.REJECTED;
     }
     const flags = await this.visitFlags(row.visitorType, row.siteId, row.checkInGateId);
     const admission = await this.admissionData(tx, row.site, flags.maxDurationMinutes, now);
     const admitted = visitAuditLabel(admission.badgeNo);
     await this.transition(tx, row, VisitStatus.CHECKED_IN, admission, [
-      { action: 'APPROVAL.AUTO_APPROVED', entity: 'Visit', entityId: visit.id, entityLabel: admitted, meta },
+      {
+        action: 'APPROVAL.AUTO_APPROVED',
+        entity: 'Visit',
+        entityId: visit.id,
+        entityLabel: admitted,
+        meta,
+      },
       {
         action: 'VISIT.CHECKED_IN',
         entity: 'Visit',
@@ -1403,7 +1549,12 @@ export class VisitsService implements OnModuleInit {
         meta: { via: 'AUTO_APPROVE', badgeNo: admission.badgeNo },
       },
     ]);
-    await this.router.dispatch(tx, 'APPROVAL_DECIDED', { ...ref, vars: { decision: 'Approved (no answer)' } }, now);
+    await this.router.dispatch(
+      tx,
+      'APPROVAL_DECIDED',
+      { ...ref, vars: { decision: 'Approved (no answer)' } },
+      now,
+    );
     await this.notifyArrived(tx, row, now);
     return VisitStatus.CHECKED_IN;
   }
@@ -1422,7 +1573,12 @@ export class VisitsService implements OnModuleInit {
     const stepIndex = Number(task.payload.stepIndex ?? 0);
     const after = new AfterCommit();
     let result: Record<string, unknown> = { skipped: 'NOT_PENDING' };
-    let notifyTarget: { id: string; siteId: string; hostEmployeeId: string; status: VisitStatus } | null = null;
+    let notifyTarget: {
+      id: string;
+      siteId: string;
+      hostEmployeeId: string;
+      status: VisitStatus;
+    } | null = null;
     await this.db.client.$transaction(async (tx) => {
       await this.chain.lockVisit(tx, visitId);
       const visit = await tx.visit.findFirst({
@@ -1434,14 +1590,25 @@ export class VisitsService implements OnModuleInit {
       if (open === 0) return;
       const chain = await this.chain.loadChain(tx, visitId, visit.siteId);
       if (!chain) return;
-      const cv: ChainVisit = { id: visit.id, siteId: visit.siteId, hostEmployeeId: visit.hostEmployeeId, badgeNo: visit.badgeNo };
+      const cv: ChainVisit = {
+        id: visit.id,
+        siteId: visit.siteId,
+        hostEmployeeId: visit.hostEmployeeId,
+        badgeNo: visit.badgeNo,
+      };
       const out = afterTimeout(chain.mode, stepIndex, chain.steps.length, chain.onFinalTimeout);
       let status: VisitStatus;
       if (out.kind === 'NEXT_STEP') {
         await this.chain.closeOpen(tx, visitId, 'TIMED_OUT', now, { stepIndex });
         await this.chain.cancelTimers(tx, visitId);
         const label = visitAuditLabel(null);
-        await this.audit.record(tx, { action: 'APPROVAL.TIMED_OUT', entity: 'Visit', entityId: visitId, entityLabel: label, meta: { stepIndex } });
+        await this.audit.record(tx, {
+          action: 'APPROVAL.TIMED_OUT',
+          entity: 'Visit',
+          entityId: visitId,
+          entityLabel: label,
+          meta: { stepIndex },
+        });
         await this.audit.record(tx, {
           action: 'APPROVAL.ESCALATED',
           entity: 'Visit',
@@ -1458,7 +1625,12 @@ export class VisitsService implements OnModuleInit {
       notifyTarget = { ...visit, status };
     });
     after.run();
-    const target = notifyTarget as { id: string; siteId: string; hostEmployeeId: string; status: VisitStatus } | null;
+    const target = notifyTarget as {
+      id: string;
+      siteId: string;
+      hostEmployeeId: string;
+      status: VisitStatus;
+    } | null;
     if (target) this.notify(target, target.status);
     return result;
   }
@@ -1485,8 +1657,11 @@ export class VisitsService implements OnModuleInit {
       include: { approver: { select: { name: true } }, approverUser: { select: { name: true } } },
     });
     const sites = principal.permissions.has('visit.view') ? visibleSiteIds() : [];
-    const canView = principal.permissions.has('visit.view') && (sites === null || sites.includes(visit.siteId));
-    const related = (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) || rows.some((r) => canDecideRow(r, me));
+    const canView =
+      principal.permissions.has('visit.view') && (sites === null || sites.includes(visit.siteId));
+    const related =
+      (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) ||
+      rows.some((r) => canDecideRow(r, me));
     if (!canView && !related) throw visitNotFound();
     const chain = await this.chain.loadChain(this.db.client, visitId, visit.siteId);
     const pending = visit.status === VisitStatus.PENDING_APPROVAL;
@@ -1495,11 +1670,17 @@ export class VisitsService implements OnModuleInit {
       stepIndex: r.stepIndex,
       approverType: r.approverType as ApprovalChainStep['approverType'],
       approverLabel:
-        r.approver?.name ?? r.approverUser?.name ?? (r.approverRoleCode ? `Role ${r.approverRoleCode}` : r.approverType),
+        r.approver?.name ??
+        r.approverUser?.name ??
+        (r.approverRoleCode ? `Role ${r.approverRoleCode}` : r.approverType),
       status: r.status as ApprovalChainStep['status'],
       dueAt: r.dueAt?.toISOString() ?? null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
-      canDecide: pending && r.status === 'PENDING' && principal.permissions.has('approval.decide') && canDecideRow(r, me),
+      canDecide:
+        pending &&
+        r.status === 'PENDING' &&
+        principal.permissions.has('approval.decide') &&
+        canDecideRow(r, me),
     }));
     return {
       visitId,
@@ -1507,7 +1688,10 @@ export class VisitsService implements OnModuleInit {
       onFinalTimeout: chain?.onFinalTimeout ?? 'WAIT',
       // Same test as override() for a caller without visit.override.
       guardMayAdmit:
-        pending && chain?.onFinalTimeout === 'GUARD_OVERRIDE' && rows.length > 0 && rows.every((r) => r.status !== 'PENDING'),
+        pending &&
+        chain?.onFinalTimeout === 'GUARD_OVERRIDE' &&
+        rows.length > 0 &&
+        rows.every((r) => r.status !== 'PENDING'),
       steps,
     };
   }
@@ -1617,16 +1801,21 @@ export class VisitsService implements OnModuleInit {
    * @param id - Visit id.
    * @returns The detail.
    * @throws AppException 404 VISIT_NOT_FOUND (also outside the user's sites).
-   * @sideeffect Queues `DATA_ACCESS.VISIT_VIEWED`.
+   * @sideeffect Queues `DATA_ACCESS.VISIT_VIEWED` (at most once per user and visit per 10 min).
    */
   async detail(id: string): Promise<VisitDetail> {
     const detail = await this.loadDetail(id);
-    this.audit.recordAccess({
-      action: 'DATA_ACCESS.VISIT_VIEWED',
-      entity: 'Visit',
-      entityId: detail.id,
-      entityLabel: visitAuditLabel(detail.badgeNo),
-    });
+    // One record per person and visit per 10 minutes: the guard's status page polls this every
+    // few seconds while a visit waits for approval, which wrote dozens of identical rows.
+    this.audit.recordAccess(
+      {
+        action: 'DATA_ACCESS.VISIT_VIEWED',
+        entity: 'Visit',
+        entityId: detail.id,
+        entityLabel: visitAuditLabel(detail.badgeNo),
+      },
+      { dedupeMs: VISIT_VIEW_DEDUPE_MS },
+    );
     return detail;
   }
 
@@ -1646,7 +1835,10 @@ export class VisitsService implements OnModuleInit {
         formVersion: { select: { definition: true } },
         approvals: {
           orderBy: [{ stepIndex: 'asc' }, { createdAt: 'asc' }],
-          include: { approver: { select: { name: true } }, approverUser: { select: { name: true } } },
+          include: {
+            approver: { select: { name: true } },
+            approverUser: { select: { name: true } },
+          },
         },
       },
     });
@@ -1660,7 +1852,9 @@ export class VisitsService implements OnModuleInit {
       approvals: row.approvals.map((a) => ({
         decision: a.status as VisitDetail['approvals'][number]['decision'],
         approverName:
-          a.approver?.name ?? a.approverUser?.name ?? (a.approverRoleCode ? `Role ${a.approverRoleCode}` : null),
+          a.approver?.name ??
+          a.approverUser?.name ??
+          (a.approverRoleCode ? `Role ${a.approverRoleCode}` : null),
         decidedAt: a.decidedAt?.toISOString() ?? null,
         remarks: a.remarks,
         stepIndex: a.stepIndex,
@@ -1677,9 +1871,17 @@ export class VisitsService implements OnModuleInit {
   /* ------------------------------------------------------------------------------ helpers -- */
 
   /** The undo deadline of a checked-out visit, if still open (detail screen button). */
-  private async undoUntil(row: { status: string; checkOutAt: Date | null; siteId: string; checkOutGateId: string | null }): Promise<string | null> {
+  private async undoUntil(row: {
+    status: string;
+    checkOutAt: Date | null;
+    siteId: string;
+    checkOutGateId: string | null;
+  }): Promise<string | null> {
     if (row.status !== VisitStatus.CHECKED_OUT) return null;
-    const seconds = await this.config.resolve('visit.checkoutUndoSeconds', { siteId: row.siteId, gateId: row.checkOutGateId });
+    const seconds = await this.config.resolve('visit.checkoutUndoSeconds', {
+      siteId: row.siteId,
+      gateId: row.checkOutGateId,
+    });
     const until = checkoutUndoWindow(row, seconds);
     return until && until.getTime() > Date.now() ? until.toISOString() : null;
   }

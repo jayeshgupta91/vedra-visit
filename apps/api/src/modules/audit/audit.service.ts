@@ -83,6 +83,8 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
   private flushing: Promise<void> | null = null;
   /** Records taken off the queue by the running flush and not yet written or re-queued. */
   private inFlight = 0;
+  /** Last time (ms) a de-duplicated access was queued, per tenant + actor + action + entity. */
+  private readonly lastAccess = new Map<string, number>();
 
   /**
    * @param prisma - Base client: audit rows carry an explicit tenant_id, and the tables are
@@ -179,15 +181,33 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
    * Never throws into the read path: a bad event is logged and skipped.
    *
    * @param event - What was viewed.
+   * @param options - `dedupeMs`: skip the record when the same person already viewed the same
+   *                  entity (same action) within this many ms. For screens that re-fetch while
+   *                  open (the guard's visit status page polls every few seconds): the trail
+   *                  keeps "who looked at what, when" without one identical row per poll.
    */
-  recordAccess(event: AuditEvent): void {
+  recordAccess(event: AuditEvent, options: { dedupeMs?: number } = {}): void {
     const accessedAt = new Date().toISOString();
+    let draft: Draft;
     try {
-      this.accessQueue.push(this.draft({ ...event, meta: { ...event.meta, accessedAt } }));
+      draft = this.draft({ ...event, meta: { ...event.meta, accessedAt } });
     } catch (err) {
       this.logger.error(`Access audit event dropped: ${(err as Error).message}`);
       return;
     }
+    if (options.dedupeMs && draft.entityId) {
+      const key = `${draft.tenantId}|${draft.actorUserId ?? draft.actorType}|${draft.action}|${draft.entityId}`;
+      const now = Date.now();
+      const last = this.lastAccess.get(key);
+      if (last !== undefined && now - last < options.dedupeMs) return;
+      this.lastAccess.set(key, now);
+      // Bounded memory: drop entries older than the window once the map grows.
+      if (this.lastAccess.size > ACCESS_QUEUE_MAX) {
+        for (const [k, at] of this.lastAccess)
+          if (now - at >= options.dedupeMs) this.lastAccess.delete(k);
+      }
+    }
+    this.accessQueue.push(draft);
     if (this.accessQueue.length > ACCESS_QUEUE_MAX) {
       const dropped = this.accessQueue.length - ACCESS_QUEUE_MAX;
       this.accessQueue.splice(0, dropped);

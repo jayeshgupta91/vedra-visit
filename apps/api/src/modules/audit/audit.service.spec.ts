@@ -181,4 +181,24 @@ describe('AuditService.recordAccess', () => {
     // meta passes the same normalisation (redactSecrets rebuilds it as JSON).
     expect(draft?.meta.q).toBe('a\uFFFD');
   });
+
+  it('dedupeMs: repeat views of the same entity within the window are recorded once', async () => {
+    const { audit, db } = setup();
+    const view = (entityId: string) =>
+      RequestContext.run(createContextStore({ tenantId: TENANT }), () =>
+        audit.recordAccess(
+          { action: 'DATA_ACCESS.VISIT_VIEWED', entity: 'Visit', entityId },
+          { dedupeMs: 60_000 },
+        ),
+      );
+    const visitA = '00000000-0000-4000-8000-00000000000a';
+    const visitB = '00000000-0000-4000-8000-00000000000b';
+    view(visitA);
+    view(visitA); // a poll a moment later: skipped
+    view(visitB); // another visit: recorded
+    vi.setSystemTime(Date.now() + 61_000);
+    view(visitA); // after the window: recorded again
+    await audit.flushAccess();
+    expect(db.written.flat()).toHaveLength(3);
+  });
 });
