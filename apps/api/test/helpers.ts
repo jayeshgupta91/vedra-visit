@@ -60,9 +60,8 @@ export async function createTestApp(authRateLimit = 10_000): Promise<TestApp> {
   };
 }
 
-/** The password and PIN of every fixture user (test data only). */
+/** The password of every fixture user (test data only). */
 export const FIXTURE_PASSWORD = 'Test@12345';
-export const FIXTURE_PIN = '4321';
 
 /** A fresh tenant with one user per role. */
 export interface TenantFixture {
@@ -74,7 +73,8 @@ export interface TenantFixture {
   foreignGateId: string;
   admin: { id: string; email: string };
   guard: { id: string; email: string };
-  host: { id: string; employeeCode: string; employeeId: string };
+  /** A HOST user who receives visitors; signs in with `email` or `phone` (ADR-041). */
+  host: { id: string; employeeCode: string; employeeId: string; email: string; phone: string };
 }
 
 /**
@@ -130,11 +130,19 @@ export async function createTenantFixture(
   };
 
   const passwordHash = await argon2.hash(FIXTURE_PASSWORD, ARGON2_OPTIONS);
-  const pinHash = await argon2.hash(FIXTURE_PIN, ARGON2_OPTIONS);
   const admin = { id: uuidv7(), email: options.adminEmail ?? `admin@${slug}.test` };
   const guard = { id: uuidv7(), email: `guard@${slug}.test` };
   const employeeId = uuidv7();
-  const host = { id: uuidv7(), employeeCode: 'E001', employeeId };
+  // A mobile of its own per fixture: login looks mobiles up across tenants, and a number shared
+  // by the fixtures of parallel test files would answer 409 TENANT_REQUIRED.
+  const phone = `9${String(randomBytes(4).readUInt32BE(0) % 1_000_000_000).padStart(9, '0')}`;
+  const host = {
+    id: uuidv7(),
+    employeeCode: 'E001',
+    employeeId,
+    email: `host@${slug}.test`,
+    phone,
+  };
   await prisma.employee.create({
     data: { id: employeeId, tenantId, code: 'E001', name: 'Host One', siteId },
   });
@@ -162,9 +170,11 @@ export async function createTenantFixture(
         id: host.id,
         tenantId,
         name: 'Host One',
+        email: host.email,
+        phone: host.phone,
         employeeCode: 'E001',
         employeeId,
-        pinHash,
+        passwordHash,
         roleId: role(RoleCode.HOST),
         siteIds: [siteId],
       },

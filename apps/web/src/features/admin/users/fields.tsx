@@ -2,12 +2,11 @@
  * @file features/admin/users/fields.tsx
  * @module web/features/admin/users
  *
- * Small building blocks shared by the staff and employee forms and the reset dialogs:
+ * Small building blocks shared by the user form and the password dialog:
  *   - `Field`: a labelled form row with an inline error (`role="alert"`) and optional hint;
- *   - `PolicyList`: the live password / PIN policy checklist (tick + text, never colour only);
+ *   - `PolicyList`: the live password policy checklist (tick + text, never colour only);
  *   - `CopyButton`: copies a value to the clipboard and says "Copied";
- *   - `PasswordField`: password input with a "Generate strong password" helper and a Copy button;
- *   - `PinField`: numeric PIN input with its 4 to 8 digit hint.
+ *   - `PasswordField`: password input with a "Generate strong password" helper and a Copy button.
  * Secrets stay in the caller's component state only; these components never store or log them.
  */
 import { useEffect, useState, type ReactNode } from 'react';
@@ -21,7 +20,7 @@ import {
 } from '@ant-design/icons';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
-import { generatePassword, isValidPin, passwordChecks, type PolicyCheck } from './usersModel';
+import { generatePassword, passwordChecks, type PolicyCheck } from './usersModel';
 
 /** Props of {@link Field}. */
 export interface FieldProps {
@@ -59,7 +58,7 @@ export function Field({ id, label, error, hint, required, children }: FieldProps
   );
 }
 
-/** The policy checklist (ticks as the value satisfies each rule; the icon AND the text carry the state). */
+/** The password policy checklist (ticks as the value satisfies each rule; the icon AND the text carry the state). */
 export function PolicyList({ checks, id }: { checks: readonly PolicyCheck[]; id?: string }) {
   const t = useLabels();
   return (
@@ -123,17 +122,27 @@ export interface PasswordFieldProps {
   onChange: (value: string) => void;
   error?: LabelKey;
   required?: boolean;
+  /** Hint under the field, e.g. what happens without a password. */
+  hint?: ReactNode;
 }
 
 /**
  * Password input with the live policy checklist, a "Generate strong password" button (the value
  * is then shown, so the admin can read it out or copy it) and a Copy button.
  */
-export function PasswordField({ id, label, value, onChange, error, required }: PasswordFieldProps) {
+export function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+  error,
+  required,
+  hint,
+}: PasswordFieldProps) {
   const t = useLabels();
   const [visible, setVisible] = useState(false);
   return (
-    <Field id={id} label={label} error={error} required={required}>
+    <Field id={id} label={label} error={error} required={required} hint={hint}>
       <Flex vertical gap={8}>
         <Input.Password
           id={id}
@@ -161,44 +170,6 @@ export function PasswordField({ id, label, value, onChange, error, required }: P
         </Flex>
         <PolicyList id={`${id}-policy`} checks={passwordChecks(value)} />
       </Flex>
-    </Field>
-  );
-}
-
-/** Props of {@link PinField}. */
-export interface PinFieldProps {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  error?: LabelKey;
-}
-
-/** PIN input: digits only, 4 to 8 of them (the shared `NewPinSchema` policy). */
-export function PinField({ id, label, value, onChange, error }: PinFieldProps) {
-  const t = useLabels();
-  return (
-    <Field
-      id={id}
-      label={label}
-      error={error}
-      hint={
-        <Typography.Text type={value !== '' && isValidPin(value) ? 'success' : 'secondary'}>
-          {value !== '' && isValidPin(value) ? '✓ ' : ''}
-          {t('users.rule.pin')}
-        </Typography.Text>
-      }
-    >
-      <Input.Password
-        id={id}
-        size="large"
-        inputMode="numeric"
-        autoComplete="new-password"
-        maxLength={8}
-        value={value}
-        status={error ? 'error' : undefined}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, ''))}
-      />
     </Field>
   );
 }

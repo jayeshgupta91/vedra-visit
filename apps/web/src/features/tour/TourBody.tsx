@@ -6,7 +6,7 @@
  * "Getting started" walk through the three or four places a user of that area needs first.
  *   - guard: Check in, Check out, Inside now;
  *   - host: Approvals and "turn on notifications later" (Settings);
- *   - admin: Config Studio, Users & hosts, Reports.
+ *   - admin: Config Studio, Users, Reports.
  * Each step points at the real navigation link (found in the page by its `href`); when it is not
  * on screen (e.g. the admin menu is a closed drawer on a phone) the step is simply shown centred.
  * Steps for screens the user may not open are skipped. Finishing, "Skip tour" and the close button

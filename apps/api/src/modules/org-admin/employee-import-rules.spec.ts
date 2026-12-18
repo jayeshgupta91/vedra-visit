@@ -2,17 +2,16 @@
  * @file employee-import-rules.spec.ts
  * @module org-admin
  *
- * Unit tests of the employee CSV import validation (ADR-027): row-level schema errors and the
- * cross-row / database rules (duplicate codes, unknown or inactive site, unknown manager, self
- * manager, manager loops through file and database rows, create vs upsert, code held by another
- * login), plus the managers-first ordering and the bounded-concurrency helper.
+ * Unit tests of the "Import users" CSV validation (ADR-027, ADR-041): row-level schema errors and
+ * the cross-row / database rules (duplicate codes, unknown or inactive site, unknown manager, self
+ * manager, manager loops through file and database rows, create vs upsert, code, email or mobile
+ * held by another user), plus the managers-first ordering.
  */
 import { describe, expect, it } from 'vitest';
 import {
   type ExistingEmployee,
   type ImportDbState,
   managersFirst,
-  mapWithConcurrency,
   normaliseImportRow,
   planEmployeeImport,
 } from './employee-import-rules.js';
@@ -36,6 +35,8 @@ function state(overrides: Partial<ImportDbState> = {}): ImportDbState {
       ['E002', employee('E002', 'id-2', 'id-1')],
     ]),
     userCodes: new Map([['E001', { userId: 'u-1', employeeId: 'id-1' }]]),
+    userEmails: new Map([['asha@demo.local', { userId: 'u-1', employeeId: 'id-1' }]]),
+    userPhones: new Map([['9820011001', { userId: 'u-1', employeeId: 'id-1' }]]),
     ...overrides,
   };
 }
@@ -55,13 +56,13 @@ describe('normaliseImportRow', () => {
 });
 
 describe('planEmployeeImport', () => {
-  it('accepts valid new rows and counts PIN logins', () => {
+  it('accepts valid new rows; an old `pin` column is ignored', () => {
     const plan = planEmployeeImport(
       [row({ code: 'e10', pin: '4826' }), row({ code: 'E11', managerCode: 'e10' })],
       'create',
       state(),
     );
-    expect(plan.counts).toEqual({ create: 2, update: 0, error: 0, pinLogins: 1 });
+    expect(plan.counts).toEqual({ create: 2, update: 0, error: 0 });
     expect(plan.results.map((r) => [r.row, r.code, r.status])).toEqual([
       [1, 'E10', 'create'],
       [2, 'E11', 'create'],
@@ -71,12 +72,12 @@ describe('planEmployeeImport', () => {
 
   it('reports schema problems per field', () => {
     const plan = planEmployeeImport(
-      [{ code: 'E12', name: 'A', siteCode: 'HQ', email: 'not-an-email', pin: '12' }],
+      [{ code: 'E12', name: 'A', siteCode: 'HQ', email: 'not-an-email', phone: '12' }],
       'create',
       state(),
     );
     const fields = (plan.results[0]?.errors ?? []).map((e) => e.field).sort();
-    expect(fields).toEqual(['email', 'name', 'pin']);
+    expect(fields).toEqual(['email', 'name', 'phone']);
     expect(plan.counts.error).toBe(1);
   });
 
@@ -110,21 +111,44 @@ describe('planEmployeeImport', () => {
     expect(upsert.valid[0]?.existing?.id).toBe('id-2');
   });
 
-  it('refuses a code held by a login that is not the employee’s own', () => {
+  it('refuses a code held by a user that is not the host’s own', () => {
     const s = state({
       userCodes: new Map([
         ['E001', { userId: 'u-1', employeeId: 'id-1' }],
         ['S900', { userId: 'u-9', employeeId: null }],
       ]),
     });
-    const plan = planEmployeeImport(
-      [row({ code: 'S900' }), row({ code: 'E001', pin: '5555' })],
-      'upsert',
-      s,
-    );
-    expect(errorsOf(plan, 1)).toEqual(['code: Code S900 is used by another login']);
-    // E001's own host login carries its code: that is not a clash.
+    const plan = planEmployeeImport([row({ code: 'S900' }), row({ code: 'E001' })], 'upsert', s);
+    expect(errorsOf(plan, 1)).toEqual(['code: Code S900 is used by another user']);
+    // E001's own host user carries its code: that is not a clash.
     expect(plan.results[1]?.status).toBe('update');
+  });
+
+  it('refuses an email or mobile of another user, or repeated in the file', () => {
+    const plan = planEmployeeImport(
+      [
+        row({ code: 'E30', email: 'Asha@demo.local' }),
+        row({ code: 'E31', phone: '+91 98200 11001' }),
+        row({ code: 'E32', email: 'new@demo.local', phone: '9820099999' }),
+        row({ code: 'E33', email: 'new@demo.local', phone: '9820099999' }),
+      ],
+      'upsert',
+      state(),
+    );
+    expect(errorsOf(plan, 1)).toEqual(['email: Another user already uses this email']);
+    expect(errorsOf(plan, 2)).toEqual(['phone: Another user already uses this mobile number']);
+    expect(plan.results[2]?.status).toBe('create');
+    expect(errorsOf(plan, 4)).toEqual([
+      'email: This email is also on row 3',
+      'phone: This mobile number is also on row 3',
+    ]);
+    // E001 keeps its own email and mobile.
+    const own = planEmployeeImport(
+      [row({ code: 'E001', email: 'asha@demo.local', phone: '9820011001' })],
+      'upsert',
+      state(),
+    );
+    expect(own.results[0]?.status).toBe('update');
   });
 
   it('needs the manager in the database or the file, and not the row itself', () => {
@@ -198,25 +222,5 @@ describe('managersFirst', () => {
       state(),
     );
     expect(managersFirst(plan.valid).map((r) => r.data.code)).toEqual(['E60', 'E61', 'E62']);
-  });
-});
-
-describe('mapWithConcurrency', () => {
-  it('keeps order and never exceeds the limit', async () => {
-    let inFlight = 0;
-    let peak = 0;
-    const out = await mapWithConcurrency([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
-      inFlight++;
-      peak = Math.max(peak, inFlight);
-      await new Promise((r) => setTimeout(r, 5 * (8 - n)));
-      inFlight--;
-      return n * 10;
-    });
-    expect(out).toEqual([10, 20, 30, 40, 50, 60, 70]);
-    expect(peak).toBe(3);
-  });
-
-  it('handles an empty list', async () => {
-    expect(await mapWithConcurrency([], 4, (n: number) => Promise.resolve(n))).toEqual([]);
   });
 });

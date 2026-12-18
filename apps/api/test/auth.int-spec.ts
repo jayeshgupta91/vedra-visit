@@ -2,8 +2,9 @@
  * @file test/auth.int-spec.ts
  * @module api/test
  *
- * Integration tests of the step-1 auth contract (ROADMAP §3.1) against entrygate_test:
- * password and PIN login, lockout (also under a parallel burst, review #2), refresh rotation
+ * Integration tests of the auth contract (ROADMAP §3.1, ADR-041) against entrygate_test:
+ * login by email or mobile (10-digit and +91 forms), the cross-tenant TENANT_REQUIRED fallback
+ * for email and mobile, no PIN route any more, lockout (also under a parallel burst, review #2), refresh rotation
  * with reuse detection (recorded once per dead session, n2), logout, `/me`,
  * the global JWT guard, the permission guard (403 + audit row), the gate header, tenant
  * isolation of the scoped client, and the audit rows each step writes.
@@ -19,7 +20,6 @@ import { RefreshTokenCrypto } from '../src/modules/auth/credentials.js';
 import { UsersService } from '../src/modules/users/users.service.js';
 import {
   FIXTURE_PASSWORD,
-  FIXTURE_PIN,
   type TenantFixture,
   type TestApp,
   auditRows,
@@ -150,7 +150,7 @@ describe('POST /auth/login', () => {
     expect(res.status).toBe(401);
     expect(res.body).toEqual({
       code: 'INVALID_CREDENTIALS',
-      message: 'Email or password is incorrect.',
+      message: 'Email, mobile number or password is incorrect.',
     });
     const rows = await auditRows(t.prisma, tenant.tenantId);
     const failed = rows.filter(
@@ -237,7 +237,9 @@ describe('POST /auth/login', () => {
         .post('/api/v1/auth/login')
         .send({ email: shared, password: FIXTURE_PASSWORD });
       expect(ambiguous.status).toBe(409);
-      expect(ambiguous.body.code).toBe('ACCOUNT_AMBIGUOUS');
+      expect(ambiguous.body.code).toBe('TENANT_REQUIRED');
+      // The organisations are never listed.
+      expect(ambiguous.body.details).toBeUndefined();
       expect(refreshCookie(ambiguous)).toBeUndefined();
 
       const scoped = await request(t.http)
@@ -378,11 +380,15 @@ describe('POST /auth/login', () => {
   });
 });
 
-describe('POST /auth/pin-login', () => {
-  it('logs a host in with tenant slug + employee code + PIN', async () => {
+describe('host login by email or mobile (ADR-041)', () => {
+  it.each([
+    ['email', () => tenant.host.email],
+    ['10-digit mobile', () => tenant.host.phone],
+    ['+91 mobile', () => `+91 ${tenant.host.phone.slice(0, 5)} ${tenant.host.phone.slice(5)}`],
+  ])('logs a host in with the %s + password', async (_kind, login) => {
     const res = await request(t.http)
-      .post('/api/v1/auth/pin-login')
-      .send({ tenantSlug: tenant.slug.toUpperCase(), employeeCode: 'E001', pin: FIXTURE_PIN });
+      .post('/api/v1/auth/login')
+      .send({ login: login(), password: FIXTURE_PASSWORD });
     expect(res.status).toBe(200);
     expect(res.body.user).toMatchObject({
       id: tenant.host.id,
@@ -394,54 +400,60 @@ describe('POST /auth/pin-login', () => {
     const row = (await auditRows(t.prisma, tenant.tenantId)).findLast(
       (r) => r.action === 'AUTH.LOGGED_IN',
     );
-    expect(row?.meta).toMatchObject({ method: 'PIN' });
+    expect(row?.meta).toMatchObject({ method: 'PASSWORD' });
     expect(row?.entityLabel).toBe('User E001');
   });
 
-  it('rejects a wrong PIN and an unknown employee code with 401 (both audited)', async () => {
-    const wrong = await request(t.http)
-      .post('/api/v1/auth/pin-login')
-      .send({ tenantSlug: tenant.slug, employeeCode: 'E001', pin: '0000' });
-    expect(wrong.status).toBe(401);
-    expect(wrong.body.message).toBe('Employee code or PIN is incorrect.');
-    const unknown = await request(t.http)
-      .post('/api/v1/auth/pin-login')
-      .send({ tenantSlug: tenant.slug, employeeCode: 'E999', pin: '1111' });
-    expect(unknown.status).toBe(401);
+  it('a wrong password by mobile is a 401 audited without the number', async () => {
+    const res = await request(t.http)
+      .post('/api/v1/auth/login')
+      .send({ login: tenant.host.phone, password: 'Wrong#Secret1' });
+    expect(res.status).toBe(401);
     const rows = (await auditRows(t.prisma, tenant.tenantId)).filter(
-      (r) => r.action === 'AUTH.LOGIN_FAILED',
+      (r) => r.action === 'AUTH.LOGIN_FAILED' && r.entityId === tenant.host.id,
     );
-    expect(rows.some((r) => r.entityId === tenant.host.id)).toBe(true);
-    const unknownRow = rows.find(
-      (r) => (r.meta as { reason?: string } | null)?.reason === 'UNKNOWN_ACCOUNT',
-    );
-    expect(unknownRow?.meta).toEqual({
-      method: 'PIN',
-      reason: 'UNKNOWN_ACCOUNT',
-      employeeCode: 'E999',
-    });
-    expect(JSON.stringify(rows.map((r) => r.meta))).not.toContain('0000');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(rows.map((r) => r.meta))).not.toContain(tenant.host.phone);
     // Clear the failure counter.
     await request(t.http)
-      .post('/api/v1/auth/pin-login')
-      .send({ tenantSlug: tenant.slug, employeeCode: 'E001', pin: FIXTURE_PIN })
+      .post('/api/v1/auth/login')
+      .send({ login: tenant.host.email, password: FIXTURE_PASSWORD })
       .expect(200);
   });
 
-  // Review #7: a NUL in the employee code used to crash the jsonb audit insert (500, unaudited).
-  it('rejects a malformed employee code with 400, not 500', async () => {
+  it('refuses a mobile shared by two tenants (409 TENANT_REQUIRED) unless tenantSlug is given', async () => {
+    const a = await createTenantFixture(t.prisma);
+    const b = await createTenantFixture(t.prisma);
+    try {
+      await t.prisma.user.update({ where: { id: b.host.id }, data: { phone: a.host.phone } });
+      const ambiguous = await request(t.http)
+        .post('/api/v1/auth/login')
+        .send({ login: a.host.phone, password: FIXTURE_PASSWORD });
+      expect(ambiguous.status).toBe(409);
+      expect(ambiguous.body.code).toBe('TENANT_REQUIRED');
+      const scoped = await request(t.http)
+        .post('/api/v1/auth/login')
+        .send({ login: a.host.phone, password: FIXTURE_PASSWORD, tenantSlug: b.slug });
+      expect(scoped.status).toBe(200);
+      expect(scoped.body.user.id).toBe(b.host.id);
+    } finally {
+      await retireFixtures(t.prisma, a, b);
+    }
+  });
+
+  it('rejects something that is neither an email nor a mobile with 400', async () => {
     const res = await request(t.http)
-      .post('/api/v1/auth/pin-login')
-      .send({ tenantSlug: tenant.slug, employeeCode: 'E\u0000\ud800', pin: '1111' });
+      .post('/api/v1/auth/login')
+      .send({ login: 'E\u0000\ud800', password: 'x' });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('VALIDATION_FAILED');
   });
 
-  it('rejects an unknown organisation with 401', async () => {
+  it('PIN login is gone (404)', async () => {
     const res = await request(t.http)
       .post('/api/v1/auth/pin-login')
-      .send({ tenantSlug: 'no-such-org-x1', employeeCode: 'E001', pin: FIXTURE_PIN });
-    expect(res.status).toBe(401);
+      .send({ tenantSlug: tenant.slug, employeeCode: 'E001', pin: '1234' });
+    expect(res.status).toBe(404);
   });
 });
 

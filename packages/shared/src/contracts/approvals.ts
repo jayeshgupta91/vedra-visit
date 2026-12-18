@@ -184,7 +184,12 @@ export type ApprovalChainStep = z.infer<typeof ApprovalChainStepSchema>;
 export const ApprovalChainSchema = z.object({
   visitId: Uuid,
   policy: z
-    .object({ id: Uuid, name: z.string(), version: z.number().int(), mode: z.enum(APPROVAL_CHAIN_MODES) })
+    .object({
+      id: Uuid,
+      name: z.string(),
+      version: z.number().int(),
+      mode: z.enum(APPROVAL_CHAIN_MODES),
+    })
     .nullable(),
   onFinalTimeout: z.enum(APPROVAL_FINAL_TIMEOUT_ACTIONS),
   /** True once the last step timed out with onFinalTimeout GUARD_OVERRIDE: a guard with check-in rights may admit. */

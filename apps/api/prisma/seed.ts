@@ -9,8 +9,10 @@
  * Creates (SYSTEM_DESIGN §7, ROADMAP §3 Step 1):
  *   - tenant `demo` ("Demo Corp"), site HQ (Asia/Kolkata), gates G1 "Main Gate" and G2 "Back Gate";
  *   - the tenant-level system roles with DEFAULT_ROLE_PERMISSIONS from @entrygate/shared;
- *   - password users admin / security / guard / auditor @demo.local;
- *   - employees E001–E005 (hosts, with department and phone), each with a PIN login and the HOST role;
+ *   - users admin / security / guard / auditor @demo.local (guard also by mobile 9820011010);
+ *   - hosts E001–E005 (department, email and mobile 9820011001–005), each a HOST user who signs
+ *     in with email or mobile + the demo password (ADR-041), and the director D001
+ *     (director@demo.local / 9820011006): ADMIN role AND receives visitors;
  *   - the visit demo data (visitor types + forms, visitors, ~66 visits, approvals, badge
  *     counters, avatar photos of the repeat visitor and the people inside now): see
  *     seed-visits.ts and seed-photos.ts (docs/DEMO_PLAN.md, wave D1);
@@ -45,7 +47,6 @@ import { seedWatchlist } from './seed-watchlist.js';
 // DEV/DEMO ONLY. These well-known credentials exist only in local and demo databases and are
 // published in docs/SETUP.md. Never run this seed against a production database.
 const DEMO_PASSWORD = 'Demo@1234';
-const DEMO_PIN = '1234';
 
 /**
  * argon2id parameters (OWASP minimum: 19 MiB memory, 2 iterations, 1 lane). The hash string
@@ -79,23 +80,82 @@ const TENANT_ROLES: ReadonlyArray<{ code: RoleCode; name: string; description: s
   { code: RoleCode.AUDITOR, name: 'Auditor', description: 'Read-only access to the audit trail.' },
 ];
 
-/** Password users of the demo tenant (email login). */
-const PASSWORD_USERS: ReadonlyArray<{ email: string; name: string; role: RoleCode }> = [
+/** Demo users who do not receive visitors (email login; the guard also by mobile). */
+const PASSWORD_USERS: ReadonlyArray<{
+  email: string;
+  name: string;
+  role: RoleCode;
+  phone?: string;
+}> = [
   { email: 'admin@demo.local', name: 'Demo Admin', role: RoleCode.ADMIN },
   { email: 'security@demo.local', name: 'Demo Security Admin', role: RoleCode.SECURITY_ADMIN },
-  { email: 'guard@demo.local', name: 'Demo Guard', role: RoleCode.GUARD },
+  { email: 'guard@demo.local', name: 'Demo Guard', role: RoleCode.GUARD, phone: '9820011010' },
   { email: 'auditor@demo.local', name: 'Demo Auditor', role: RoleCode.AUDITOR },
 ];
 
-/** Demo employees (hosts). E001 manages the others, to exercise the manager relation. */
-const EMPLOYEES: ReadonlyArray<{ code: string; name: string; department: string; phone: string }> =
-  [
-    { code: 'E001', name: 'Asha Rao', department: 'Management', phone: '9820011001' },
-    { code: 'E002', name: 'Vikram Singh', department: 'Engineering', phone: '9820011002' },
-    { code: 'E003', name: 'Priya Nair', department: 'Finance', phone: '9820011003' },
-    { code: 'E004', name: 'Rahul Mehta', department: 'Human Resources', phone: '9820011004' },
-    { code: 'E005', name: 'Neha Kapoor', department: 'Sales', phone: '9820011005' },
-  ];
+/**
+ * Demo hosts: users who receive visitors (host record + user, ADR-041). They sign in with their
+ * email or mobile. E001 manages E002–E005, to exercise the manager relation. D001 is a director:
+ * ADMIN role, so they land on the admin screens and can switch to the host screens. Mobiles
+ * 98200110xx stay clear of the seeded visitor (9876543210) and watchlist (900000000x) numbers.
+ */
+const EMPLOYEES: ReadonlyArray<{
+  code: string;
+  name: string;
+  department: string;
+  phone: string;
+  email: string;
+  role: RoleCode;
+}> = [
+  {
+    code: 'E001',
+    name: 'Asha Rao',
+    department: 'Management',
+    phone: '9820011001',
+    email: 'asha@demo.local',
+    role: RoleCode.HOST,
+  },
+  {
+    code: 'E002',
+    name: 'Vikram Singh',
+    department: 'Engineering',
+    phone: '9820011002',
+    email: 'vikram@demo.local',
+    role: RoleCode.HOST,
+  },
+  {
+    code: 'E003',
+    name: 'Priya Nair',
+    department: 'Finance',
+    phone: '9820011003',
+    email: 'priya@demo.local',
+    role: RoleCode.HOST,
+  },
+  {
+    code: 'E004',
+    name: 'Rahul Mehta',
+    department: 'Human Resources',
+    phone: '9820011004',
+    email: 'rahul@demo.local',
+    role: RoleCode.HOST,
+  },
+  {
+    code: 'E005',
+    name: 'Neha Kapoor',
+    department: 'Sales',
+    phone: '9820011005',
+    email: 'neha@demo.local',
+    role: RoleCode.HOST,
+  },
+  {
+    code: 'D001',
+    name: 'Demo Director',
+    department: 'Management',
+    phone: '9820011006',
+    email: 'director@demo.local',
+    role: RoleCode.ADMIN,
+  },
+];
 
 /** Seeds the demo tenant. Each step depends on the ids of the previous one. */
 async function seed(prisma: PrismaClient): Promise<void> {
@@ -171,13 +231,15 @@ async function seed(prisma: PrismaClient): Promise<void> {
       lockedUntil: null,
       isActive: true,
     };
+    const phone = u.phone ?? null;
     const user = await prisma.user.upsert({
       where: { tenantId_email: { tenantId, email: u.email } },
-      update: { name: u.name, roleId: roleId(u.role), siteIds, ...credentials },
+      update: { name: u.name, phone, roleId: roleId(u.role), siteIds, ...credentials },
       create: {
         id: uuidv7(),
         tenantId,
         email: u.email,
+        phone,
         name: u.name,
         roleId: roleId(u.role),
         siteIds,
@@ -190,53 +252,52 @@ async function seed(prisma: PrismaClient): Promise<void> {
   // Employees first (without manager), then the manager links, so E001 exists before others point to it.
   const employeeIds = new Map<string, string>();
   for (const e of EMPLOYEES) {
+    const record = {
+      name: e.name,
+      department: e.department,
+      phone: e.phone,
+      email: e.email,
+      siteId: site.id,
+      isActive: true,
+    };
     const employee = await prisma.employee.upsert({
       where: { tenantId_code: { tenantId, code: e.code } },
-      update: {
-        name: e.name,
-        department: e.department,
-        phone: e.phone,
-        siteId: site.id,
-        isActive: true,
-      },
-      create: { id: uuidv7(), tenantId, siteId: site.id, ...e },
+      update: record,
+      create: { id: uuidv7(), tenantId, code: e.code, ...record },
     });
     employeeIds.set(e.code, employee.id);
   }
   const managerId = employeeIds.get('E001');
   await prisma.employee.updateMany({
-    where: { tenantId, code: { in: EMPLOYEES.map((e) => e.code).filter((c) => c !== 'E001') } },
+    where: {
+      tenantId,
+      code: { in: EMPLOYEES.map((e) => e.code).filter((c) => c.startsWith('E') && c !== 'E001') },
+    },
     data: { managerId },
   });
 
-  // Host logins: PIN only (no email/password), linked to their employee record.
+  // Host users: email or mobile + password, linked to their host record. `employee_code`
+  // mirrors the record's code (audit labels; not a login, ADR-041); `pin_hash` is cleared so a
+  // re-seeded old database keeps no PIN.
   const hostUserIds = new Map<string, string>();
   for (const e of EMPLOYEES) {
-    const credentials = {
-      pinHash: await argon2.hash(DEMO_PIN, ARGON2_OPTIONS),
+    const fields = {
+      name: e.name,
+      email: e.email,
+      phone: e.phone,
+      roleId: roleId(e.role),
+      siteIds,
+      employeeId: employeeIds.get(e.code),
+      passwordHash: await argon2.hash(DEMO_PASSWORD, ARGON2_OPTIONS),
+      pinHash: null,
       failedLoginCount: 0,
       lockedUntil: null,
       isActive: true,
     };
     const hostUser = await prisma.user.upsert({
       where: { tenantId_employeeCode: { tenantId, employeeCode: e.code } },
-      update: {
-        name: e.name,
-        roleId: roleId(RoleCode.HOST),
-        siteIds,
-        employeeId: employeeIds.get(e.code),
-        ...credentials,
-      },
-      create: {
-        id: uuidv7(),
-        tenantId,
-        employeeCode: e.code,
-        name: e.name,
-        roleId: roleId(RoleCode.HOST),
-        siteIds,
-        employeeId: employeeIds.get(e.code),
-        ...credentials,
-      },
+      update: fields,
+      create: { id: uuidv7(), tenantId, employeeCode: e.code, ...fields },
     });
     hostUserIds.set(e.code, hostUser.id);
   }

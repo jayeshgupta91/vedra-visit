@@ -205,16 +205,6 @@ export const hiInvites: Readonly<Record<keyof typeof enInvites, string>> = {
   'inv.col.purpose': 'उद्देश्य',
   'inv.admin.open': 'खोलें',
 
-  // Staff users: "Also a host"
-  'inv.alsoHost.title': 'होस्ट भी हैं',
-  'inv.alsoHost.help':
-    'इस लॉगिन को किसी कर्मचारी से जोड़ें, ताकि यह व्यक्ति होस्ट चुना जा सके, मंज़ूरी के अनुरोध पा सके और विज़िटर को बुला सके।',
-  'inv.alsoHost.search': 'कर्मचारी को नाम या कोड से खोजें',
-  'inv.alsoHost.none': 'किसी कर्मचारी से जुड़ा नहीं है',
-  'inv.alsoHost.clear': 'जोड़ हटाएँ',
-  'inv.alsoHost.cannotApprove':
-    'यह रोल विज़िटर को मंज़ूर नहीं कर सकता, इसलिए यह व्यक्ति ऐसा होस्ट होगा जो मंज़ूरी के अनुरोधों का जवाब नहीं दे सकता। मंज़ूरी के अधिकार वाला रोल चुनें, या इसे स्वीकार करें।',
-
   // API errors
   'error.INVITE_NOT_FOUND':
     'वह इनवाइट नहीं मिला। हो सकता है हटा दिया गया हो। रिफ़्रेश करके फिर कोशिश करें।',
@@ -232,5 +222,4 @@ export const hiInvites: Readonly<Record<keyof typeof enInvites, string>> = {
   'error.INVITE_NOT_ACTIVE': 'यह इनवाइट रद्द हो चुका है या इस्तेमाल हो चुका है। सूची रिफ़्रेश करके फिर देखें।',
   'error.INVITE_NOT_ARRIVABLE': 'यह इनवाइट अभी इस्तेमाल नहीं हो सकता।',
   'error.INVITE_MISMATCH': 'यह जानकारी इनवाइट से मेल नहीं खाती।',
-  'error.EMPLOYEE_ALREADY_LINKED': 'उस कर्मचारी से कोई और लॉगिन पहले से जुड़ा है।',
 };

@@ -43,7 +43,6 @@ function renderWith(ui: React.ReactNode, user: AuthUser) {
     status: 'authenticated',
     user,
     login: () => Promise.reject(new Error('unused')),
-    pinLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
   };
   return render(

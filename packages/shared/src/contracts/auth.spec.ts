@@ -2,62 +2,50 @@
  * @file contracts/auth.spec.ts
  * @module shared/contracts
  *
- * Checks the step-1 auth contract schemas (ROADMAP §3.1): input normalisation, rejection of
+ * Checks the auth contract schemas (ROADMAP §3.1, ADR-041): input normalisation, rejection of
  * malformed input, and that a well-formed user payload parses.
  */
 import { describe, expect, it } from 'vitest';
-import { AuthTokenResponseSchema, LoginRequestSchema, PinLoginRequestSchema } from './auth.js';
+import { AuthTokenResponseSchema, LoginRequestSchema } from './auth.js';
 import { AUDIT_ACTIONS, categoryOfAction } from '../enums.js';
 
 describe('LoginRequestSchema', () => {
-  it('trims and lower-cases the email', () => {
-    const parsed = LoginRequestSchema.parse({ email: '  Admin@Example.COM ', password: 'x' });
-    expect(parsed.email).toBe('admin@example.com');
+  it('trims and lower-cases an email; the organisation is optional', () => {
+    const parsed = LoginRequestSchema.parse({ login: '  Admin@Example.COM ', password: 'x' });
+    expect(parsed).toEqual({ login: 'admin@example.com', password: 'x' });
   });
 
-  it('rejects an invalid email and an empty password', () => {
-    const result = LoginRequestSchema.safeParse({ email: 'nope', password: '' });
-    expect(result.success).toBe(false);
-    expect(result.error?.issues.map((i) => i.path.join('.'))).toEqual(['email', 'password']);
-  });
-});
-
-describe('PinLoginRequestSchema', () => {
-  it('accepts a 4–8 digit PIN and normalises the tenant slug', () => {
-    const parsed = PinLoginRequestSchema.parse({
-      tenantSlug: ' Demo-Corp ',
-      employeeCode: ' E001 ',
-      pin: '123456',
-    });
-    expect(parsed).toEqual({ tenantSlug: 'demo-corp', employeeCode: 'E001', pin: '123456' });
-  });
-
-  it.each(['123', '123456789', '12a4'])('rejects PIN %s', (pin) => {
-    const result = PinLoginRequestSchema.safeParse({ tenantSlug: 'demo', employeeCode: 'E1', pin });
-    expect(result.success).toBe(false);
-  });
-
-  it.each(['EMP-01', 'a.b_c', 'E001'])('accepts employee code %s', (employeeCode) => {
-    const result = PinLoginRequestSchema.safeParse({
-      tenantSlug: 'demo',
-      employeeCode,
-      pin: '1234',
-    });
-    expect(result.success).toBe(true);
-  });
-
-  // Review #7: NUL and lone surrogates would crash the jsonb audit insert of a failed login.
-  it.each(['E\u0000', 'E\ud800', 'E 001', 'É001', 'x'.repeat(65)])(
-    'rejects employee code %j',
-    (employeeCode) => {
-      const result = PinLoginRequestSchema.safeParse({
-        tenantSlug: 'demo',
-        employeeCode,
-        pin: '1234',
-      });
-      expect(result.success).toBe(false);
+  it.each(['9820011001', '+91 98200 11001', '+919820011001', '098200-11001'])(
+    'normalises the mobile %s to 10 digits',
+    (login) => {
+      expect(LoginRequestSchema.parse({ login, password: 'x' }).login).toBe('9820011001');
     },
   );
+
+  it('normalises the organisation code', () => {
+    const parsed = LoginRequestSchema.parse({
+      login: 'a@b.co',
+      password: 'x',
+      tenantSlug: ' Demo ',
+    });
+    expect(parsed.tenantSlug).toBe('demo');
+  });
+
+  it('still accepts the older `email` field (cached app versions)', () => {
+    expect(LoginRequestSchema.parse({ email: 'Guard@Demo.local', password: 'x' }).login).toBe(
+      'guard@demo.local',
+    );
+  });
+
+  it.each(['no@', '12345', 'E001', 'E\u0000'])('rejects %j', (login) => {
+    const result = LoginRequestSchema.safeParse({ login, password: 'x' });
+    expect(result.error?.issues.map((i) => i.path.join('.'))).toEqual(['login']);
+  });
+
+  it('rejects an empty password', () => {
+    const result = LoginRequestSchema.safeParse({ login: 'a@b.co', password: '' });
+    expect(result.error?.issues.map((i) => i.path.join('.'))).toEqual(['password']);
+  });
 });
 
 describe('AuthTokenResponseSchema', () => {

@@ -40,7 +40,7 @@ import {
   useSaveNotificationRule,
   useSetRuleStatus,
 } from '@/api/admin7';
-import { useStaffUsers } from '@/api/adminUsers';
+import { useAdminUsers } from '@/api/adminUsers';
 import { errorLabelKey } from '@/api/errors';
 import { useRoleList } from '@/api/orgAdmin';
 import { useCan } from '@/auth/authContext';
@@ -92,7 +92,7 @@ function RuleEditor({ rule, availability, onClose, onSaved }: RuleEditorProps) {
   const save = useSaveNotificationRule();
   const canReadPeople = useCan('user.manage');
   const roles = useRoleList(canReadPeople);
-  const users = useStaffUsers({}, canReadPeople);
+  const users = useAdminUsers({}, canReadPeople);
   const initial = useMemo(() => (rule ? draftFromRule(rule) : emptyRule()), [rule]);
   const [draft, setDraft] = useState<RuleDraft>(initial);
   const [showProblems, setShowProblems] = useState(false);

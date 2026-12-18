@@ -2,10 +2,10 @@
  * @file auth.controller.ts
  * @module auth
  *
- * Session endpoints of the step-1 contract (ROADMAP §3.1), all public (no access token) and
- * rate-limited per IP (AuthThrottlerGuard → 429 RATE_LIMITED):
- *   POST /api/v1/auth/login       { email, password, tenantSlug? } → 200 AuthTokenResponse
- *   POST /api/v1/auth/pin-login   { tenantSlug, employeeCode, pin } → 200 AuthTokenResponse
+ * Session endpoints (ROADMAP §3.1, ADR-041), all public (no access token) and rate-limited per
+ * IP (AuthThrottlerGuard → 429 RATE_LIMITED). PIN login (`/auth/pin-login`) was removed:
+ *   POST /api/v1/auth/login       { login, password, tenantSlug? } → 200 AuthTokenResponse
+ *                                 (login = email or mobile number)
  *   POST /api/v1/auth/refresh     (cookie eg_refresh)               → 200 AuthTokenResponse
  *   POST /api/v1/auth/logout      (cookie eg_refresh)               → 204, cookie cleared
  *
@@ -24,12 +24,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { CookieOptions, Request, Response } from 'express';
-import {
-  type AuthTokenResponse,
-  LoginRequestSchema,
-  PinLoginRequestSchema,
-  REFRESH_COOKIE_NAME,
-} from '@entrygate/shared';
+import { type AuthTokenResponse, LoginRequestSchema, REFRESH_COOKIE_NAME } from '@entrygate/shared';
 import { API_PREFIX } from '../../app.setup.js';
 import { Public } from '../../common/auth/auth.decorators.js';
 import { APP_ENV, type AppEnv } from '../../common/config/env.js';
@@ -40,8 +35,6 @@ import { AuthService, type IssuedSession } from './auth.service.js';
 
 /** Body of `POST /auth/login`. */
 class LoginDto extends createZodDto(LoginRequestSchema) {}
-/** Body of `POST /auth/pin-login`. */
-class PinLoginDto extends createZodDto(PinLoginRequestSchema) {}
 
 /** The cookie is only sent to the auth routes, never to the rest of the API. */
 const REFRESH_COOKIE_PATH = `/${API_PREFIX}/auth`;
@@ -58,7 +51,7 @@ function readRefreshCookie(req: Request): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-/** Login, PIN login, refresh, logout. */
+/** Login, refresh, logout. */
 @Controller('auth')
 @Public()
 @UseGuards(AuthThrottlerGuard)
@@ -72,7 +65,7 @@ export class AuthController {
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
-  /** Email + password login. */
+  /** (Email or mobile) + password login. */
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
@@ -81,17 +74,6 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthTokenResponse> {
     return this.respond(await this.auth.passwordLogin(body), req, res);
-  }
-
-  /** Tenant slug + employee code + PIN login (hosts, shared guard devices). */
-  @Post('pin-login')
-  @HttpCode(HttpStatus.OK)
-  async pinLogin(
-    @Body() body: PinLoginDto,
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-  ): Promise<AuthTokenResponse> {
-    return this.respond(await this.auth.pinLogin(body), req, res);
   }
 
   /** Rotates the refresh cookie and returns a new access token. Clears the cookie on a 401. */

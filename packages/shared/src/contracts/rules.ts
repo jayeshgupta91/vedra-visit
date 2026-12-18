@@ -20,7 +20,10 @@ export const RuleTestRequestSchema = z.object({
   rule: z.unknown(),
   context: z.enum(RULE_CONTEXT_KINDS).default('POLICY'),
   /** Field keys allowed as `form.<key>` (optional; any camelCase key when omitted). */
-  formKeys: z.array(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/)).max(40).optional(),
+  formKeys: z
+    .array(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/))
+    .max(40)
+    .optional(),
   /** Sample values, e.g. `{ visit: { typeCode: 'VENDOR' }, form: { laptop: true } }`. */
   data: z.record(z.string(), z.unknown()).default({}),
 });

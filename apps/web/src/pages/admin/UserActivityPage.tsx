@@ -2,16 +2,16 @@
  * @file pages/admin/UserActivityPage.tsx
  * @module web/pages/admin
  *
- * Admin and auditor: "User activity", everything one staff user did, from the audit trail
+ * Admin and auditor: "User activity", everything one user did, from the audit trail
  * (`GET /audit/logs?actorId=`; SYSTEM_DESIGN §11.7). The person is chosen in the URL
- * (`?user=<id>`, set by the "Activity" button of the staff drawer) or, with `user.manage`, from
+ * (`?user=<id>`, set by the "Activity" button of the user drawer) or, with `user.manage`, from
  * a search list on the page. Without `user.manage` the list of people cannot be read, so the page
  * says so instead of showing an empty picker. Viewing is itself audited by the server.
  * Governing permission: audit.view (route); the picker needs user.manage.
  */
 import { Flex, Select, Typography } from 'antd';
 import { useSearchParams } from 'react-router';
-import { useStaffUsers } from '@/api/adminUsers';
+import { useAdminUsers } from '@/api/adminUsers';
 import { useCan } from '@/auth/authContext';
 import { EmptyState } from '@/components/EmptyState';
 import { AuditLogView } from '@/features/audit/AuditLogView';
@@ -25,10 +25,10 @@ export default function UserActivityPage() {
   const t = useLabels();
   const [params, setParams] = useSearchParams();
   const canPick = useCan('user.manage');
-  const staff = useStaffUsers({}, canPick);
+  const users = useAdminUsers({}, canPick);
   const raw = params.get('user') ?? '';
   const userId = UUID.test(raw) ? raw : undefined;
-  const name = staff.data?.find((u) => u.id === userId)?.name;
+  const name = users.data?.find((u) => u.id === userId)?.name;
 
   return (
     <div style={{ maxWidth: 1300 }}>
@@ -48,10 +48,10 @@ export default function UserActivityPage() {
             style={{ width: '100%', maxWidth: 420 }}
             aria-label={t('a7.activity.pick')}
             placeholder={t('a7.activity.pick')}
-            loading={staff.isLoading}
+            loading={users.isLoading}
             value={userId}
             onChange={(id?: string) => setParams(id ? { user: id } : {}, { replace: true })}
-            options={(staff.data ?? []).map((u) => ({
+            options={(users.data ?? []).map((u) => ({
               value: u.id,
               label: `${u.name} (${u.role.name})`,
             }))}

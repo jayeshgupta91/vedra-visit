@@ -240,7 +240,9 @@ export const NotificationRuleStatusSchema = z.object({ isActive: z.boolean() });
 /** `PUT /admin/channels/:channel` body. `secrets` replaces the stored credentials (never returned). */
 export const ChannelConfigUpdateSchema = z.object({
   isEnabled: z.boolean(),
-  settings: z.record(z.string(), z.union([z.string().max(500), z.number(), z.boolean()])).default({}),
+  settings: z
+    .record(z.string(), z.union([z.string().max(500), z.number(), z.boolean()]))
+    .default({}),
   /** Provider credentials; `null` removes them; omitted keeps them. */
   secrets: z.record(z.string(), z.string().max(2000)).nullable().optional(),
 });
@@ -316,7 +318,10 @@ export type PushPublicKey = z.infer<typeof PushPublicKeySchema>;
 
 /** `POST /push/subscriptions` body: `PushSubscription.toJSON()` plus the app's device id. */
 export const PushSubscribeSchema = z.object({
-  endpoint: z.url().max(1000).refine((u) => u.startsWith('https://'), 'Must be https'),
+  endpoint: z
+    .url()
+    .max(1000)
+    .refine((u) => u.startsWith('https://'), 'Must be https'),
   keys: z.object({
     p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}={0,2}$/, 'Invalid p256dh key'),
     auth: z.string().regex(/^[A-Za-z0-9_-]{16,32}={0,2}$/, 'Invalid auth secret'),

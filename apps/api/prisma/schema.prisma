@@ -181,14 +181,18 @@ model User {
   id               String    @id @db.Uuid
   tenantId         String    @map("tenant_id") @db.Uuid
   name             String
+  /// Mobile number, a sign-in identifier like the email (ADR-041): stored normalised (10
+  /// digits, the check-in's normaliser), unique per tenant when present.
   phone            String?
   /// Login email, stored lowercase (CHECK in the migration). Unique per tenant when present.
   email            String?
-  /// Employee code for PIN login. Unique per tenant when present.
+  /// Mirror of the linked host record's employee code, for audit labels and display only; not
+  /// a login since ADR-041 (it was the PIN login id). Unique per tenant when present.
   employeeCode     String?   @map("employee_code")
-  /// argon2id hash; NULL means password login is disabled for this user.
+  /// argon2id hash; NULL means the user cannot sign in yet.
   passwordHash     String?   @map("password_hash")
-  /// argon2id hash; NULL means PIN login is disabled for this user.
+  /// Unused since PIN login was removed (ADR-041); kept so the removal needs no destructive
+  /// migration. Never read or written by the API.
   pinHash          String?   @map("pin_hash")
   roleId           String    @map("role_id") @db.Uuid
   /// Sites the user may act on. No foreign key (Postgres arrays can't have one): the API
@@ -234,12 +238,14 @@ model User {
 
   // NULLs never collide in a Postgres unique index, so "unique when present" needs no partial index.
   @@unique([tenantId, email])
+  @@unique([tenantId, phone])
   @@unique([tenantId, employeeCode])
   @@index([tenantId, roleId])
-  // `POST /auth/login` sends only { email, password } (ROADMAP §3.1), so login must find the
-  // user by email before the tenant is known. The same email may exist in several tenants;
-  // the auth service must treat more than one active match as ambiguous.
+  // `POST /auth/login` usually has no tenant (ADR-015, ADR-041), so login must find the user by
+  // email or mobile before the tenant is known. The same identifier may exist in several
+  // tenants; the auth service treats more than one active match as ambiguous.
   @@index([email])
+  @@index([phone])
   @@map("users")
 }
 
@@ -247,7 +253,8 @@ model User {
 model Employee {
   id               String   @id @db.Uuid
   tenantId         String   @map("tenant_id") @db.Uuid
-  /// Employee code (HR id), unique per tenant. Matches users.employee_code for hosts with a PIN login.
+  /// Employee code (HR id), unique per tenant: CSV import matching and display, not a login
+  /// (ADR-041). Made up (`H-…`) for a host created without one. Mirrored in users.employee_code.
   code             String
   name             String
   phone            String?

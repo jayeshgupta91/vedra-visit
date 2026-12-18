@@ -7,8 +7,8 @@
  *   - a refusal is answered as `429 RATE_LIMITED` in the standard error shape, with
  *     `details.retryAfterSeconds` (the Retry-After header is set too);
  *   - it is audited as `SECURITY.RATE_LIMITED` in the tenant the request was aimed at, if that
- *     can be told from the body or cookie (PIN login: slug; login: an email that maps to exactly
- *     one tenant; refresh/logout: the cookie's token). Otherwise it is only logged (ADR-016).
+ *     can be told from the body or cookie (login: the slug, or an email or mobile that maps to
+ *     exactly one tenant; refresh/logout: the cookie's token). Otherwise it is only logged (ADR-016).
  *     At most one audit row per IP and route per window, so a flood can't flood the trail.
  */
 import { type ExecutionContext, HttpStatus, Injectable, Logger } from '@nestjs/common';
@@ -21,7 +21,13 @@ import {
   type ThrottlerModuleOptions,
   type ThrottlerStorage,
 } from '@nestjs/throttler';
-import { ErrorCode, Outcome, REFRESH_COOKIE_NAME } from '@entrygate/shared';
+import {
+  ErrorCode,
+  isEmailLogin,
+  normalizeLoginMobile,
+  Outcome,
+  REFRESH_COOKIE_NAME,
+} from '@entrygate/shared';
 import type { Request, Response } from 'express';
 import { AppException } from '../../common/errors/app.exception.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
@@ -141,10 +147,13 @@ export class AuthThrottlerGuard extends ThrottlerGuard {
       const tenant = await this.prisma.tenant.findUnique({ where: { slug }, select: { id: true } });
       if (tenant) return tenant.id;
     }
-    const email = field('email');
-    if (email) {
+    // `login` (email or mobile, ADR-041); `email` is the older body still sent by cached apps.
+    const login = field('login') ?? field('email');
+    if (login) {
+      const mobile = isEmailLogin(login) ? null : normalizeLoginMobile(login);
+      if (!isEmailLogin(login) && !mobile) return null;
       const users = await this.prisma.user.findMany({
-        where: { email, isActive: true },
+        where: { ...(mobile ? { phone: mobile } : { email: login }), isActive: true },
         select: { tenantId: true },
         take: 2,
       });

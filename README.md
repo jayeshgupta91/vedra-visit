@@ -51,15 +51,22 @@ Other useful commands: `npm run test` (all tests), `npm run lint && npm run type
 
 Created by `npm run db:seed` for the organisation **`demo`** ("Demo Corp"). These credentials are public and exist **only in local development and demo databases**: never seed a production database (the seed refuses `NODE_ENV=production`).
 
-| Login | Method | Secret | Role |
-|---|---|---|---|
-| `admin@demo.local` | email + password | `Demo@1234` | Admin |
-| `security@demo.local` | email + password | `Demo@1234` | Security supervisor |
-| `guard@demo.local` | email + password | `Demo@1234` | Guard |
-| `auditor@demo.local` | email + password | `Demo@1234` | Auditor |
-| organisation `demo`, employee `E001` to `E005` | PIN | `1234` | Host |
+Everybody signs in the same way: **email or mobile number + password** (ADR-041). No organisation field is needed; it is asked only when the same email or mobile exists in two organisations.
 
-Hosts: E001 Asha Rao, E002 Vikram Singh, E003 Priya Nair, E004 Rahul Mehta, E005 Neha Kapoor.
+| Email | or mobile | Password | Role | Lands on |
+|---|---|---|---|---|
+| `admin@demo.local` | | `Demo@1234` | Admin | admin |
+| `security@demo.local` | | `Demo@1234` | Security supervisor | admin |
+| `guard@demo.local` | `9820011010` | `Demo@1234` | Guard | gate |
+| `auditor@demo.local` | | `Demo@1234` | Auditor | audit |
+| `asha@demo.local` (E001 Asha Rao) | `9820011001` | `Demo@1234` | Host | host |
+| `vikram@demo.local` (E002 Vikram Singh) | `9820011002` | `Demo@1234` | Host | host |
+| `priya@demo.local` (E003 Priya Nair) | `9820011003` | `Demo@1234` | Host | host |
+| `rahul@demo.local` (E004 Rahul Mehta) | `9820011004` | `Demo@1234` | Host | host |
+| `neha@demo.local` (E005 Neha Kapoor) | `9820011005` | `Demo@1234` | Host | host |
+| `director@demo.local` (D001 Demo Director) | `9820011006` | `Demo@1234` | Admin + receives visitors | admin, "Switch screen" → host |
+
+Mobiles can also be typed as `+91 98200 11001`.
 
 ## Demo walkthrough
 

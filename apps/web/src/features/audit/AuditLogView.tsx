@@ -10,7 +10,7 @@
  * Users with `audit.export` also get an "Export" button (CSV / Excel of the current filters, see
  * AuditExportModal). On a phone the table becomes tappable cards, the filters stack and the drawer
  * is full width. Props: `fixedCategory` (locks the category filter), `title`.
- * With `user.manage` an "Actor" filter lists staff logins (ADR-037); `actorId` locks the view to one
+ * With `user.manage` an "Actor" filter lists users (ADR-037); `actorId` locks the view to one
  * user (the User activity page). Governing permission: audit.view; the export button needs
  * audit.export; the actor list needs user.manage.
  */
@@ -23,7 +23,7 @@ import {
   SafetyOutlined,
 } from '@ant-design/icons';
 import { AUDIT_CATEGORIES, type AuditLogItem } from '@entrygate/shared';
-import { useStaffUsers } from '@/api/adminUsers';
+import { useAdminUsers } from '@/api/adminUsers';
 import { errorLabelKey } from '@/api/errors';
 import { useCan } from '@/auth/authContext';
 import { Can } from '@/auth/Can';
@@ -82,7 +82,7 @@ function IntegrityCheck() {
 export function AuditLogView({ fixedCategory, actorId, title }: AuditLogViewProps) {
   const t = useLabels();
   const canPickActor = useCan('user.manage') && actorId === undefined;
-  const staff = useStaffUsers({}, canPickActor);
+  const users = useAdminUsers({}, canPickActor);
   const [actor, setActor] = useState<string | undefined>();
   const drawerWidth = useDrawerWidth(560);
   const [category, setCategory] = useState<string | undefined>(fixedCategory);
@@ -151,8 +151,8 @@ export function AuditLogView({ fixedCategory, actorId, title }: AuditLogViewProp
             aria-label={t('a7.audit.actor')}
             value={actor}
             onChange={setActor}
-            loading={staff.isLoading}
-            options={(staff.data ?? []).map((u) => ({ value: u.id, label: u.name }))}
+            loading={users.isLoading}
+            options={(users.data ?? []).map((u) => ({ value: u.id, label: u.name }))}
           />
         )}
         <Input

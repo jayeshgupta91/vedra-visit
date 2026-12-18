@@ -2,34 +2,31 @@
  * @file api/mock/mockAdminUsers.ts
  * @module web/api/mock
  *
- * DEV ONLY. A mock of the people-admin API (packages/shared/src/contracts/admin-users.ts):
- * staff users, roles, sites and employees, with the contract's validation (the SAME shared Zod
- * schemas the real API uses) and business errors (EMAIL_TAKEN, EMPLOYEE_CODE_TAKEN,
- * CANNOT_MODIFY_SELF, PIN_NEEDS_EMPLOYEE_CODE, ...). Seeded like `npm run db:seed`: the four
- * demo staff logins (the guard also has employee code G001 + PIN) and hosts E001 to E005.
+ * DEV ONLY. A mock of the admin Users API (packages/shared/src/contracts/admin-users.ts,
+ * ADR-041): ONE list of people who can sign in, roles, sites, with the contract's validation (the
+ * SAME shared Zod schemas the real API uses) and business errors (EMAIL_TAKEN,
+ * PHONE_TAKEN, EMPLOYEE_CODE_TAKEN, CANNOT_MODIFY_SELF, MANAGER_CYCLE, ...). Seeded like `npm run db:seed`: the
+ * four demo logins (each with a mobile number too), hosts E001 to E005 (role HOST, receive
+ * visitors) and the director D001 (role ADMIN, also receives visitors).
  *
- * It also answers the guard's host picker (`GET /employees`) from the same state, so an employee
- * added or deactivated here shows up (or disappears) at the gate in mock mode.
+ * "Receives visitors" keeps a host-directory entry in step with the user, like the real API: the
+ * mock answers the guard's host picker (`GET /employees`) from the users that receive visitors and
+ * are active, so a host added, switched off or deactivated here shows up (or disappears) at the
+ * gate in mock mode.
  *
- * Passwords and PINs are accepted and validated but never stored or echoed: only the "has a
- * password / PIN" flags change. They do not change what the mock LOGIN accepts (that is
- * `mockData.ts`). State lives in localStorage (`eg.mock.adminUsers`, demo data only).
- * Reached only through `mockServer.ts` (DEV).
+ * Passwords are accepted and validated but never stored or echoed: only the "has a password" flag
+ * changes. They do not change what the mock LOGIN accepts (that is `mockServer.ts`). State lives
+ * in localStorage (`eg.mock.adminUsers`, demo data only). Reached only through `mockServer.ts`.
  */
 import {
-  CreateEmployeeSchema,
-  CreateStaffUserSchema,
+  CreateAdminUserSchema,
   DEFAULT_ROLE_PERMISSIONS,
   ResetPasswordSchema,
-  ResetPinSchema,
   SetActiveSchema,
-  UpdateEmployeeSchema,
-  UpdateStaffUserSchema,
-  type EmployeeAdmin,
+  UpdateAdminUserSchema,
+  type AdminUser,
   type Permission,
   type RoleCode,
-  type SiteOption,
-  type StaffUser,
 } from '@entrygate/shared';
 import { MOCK_ACCOUNTS } from './mockData';
 import { activeSiteOptions, allRoles, allSiteOptions, assignableRoles } from './mockOrgStore';
@@ -44,90 +41,86 @@ const json = (status: number, body: unknown) =>
 const err = (status: number, code: string, message: string) => json(status, { code, message });
 
 /**
- * Writes one audit record for a staff user or employee change into the visits mock's audit log, so
- * the "History" tab of the drawers has something to show. Like the real API the record carries
- * field NAMES, never values (CLAUDE.md rule 5).
+ * Writes one audit record for a user change into the visits mock's audit log, so the "History"
+ * tab of the drawer has something to show. Like the real API the record carries field NAMES,
+ * never values (CLAUDE.md rule 5).
  */
 function audit(
   req: MockRequest,
   action: string,
-  entity: 'User' | 'Employee',
   id: string,
-  label: string,
   changes: Record<string, unknown>,
 ): void {
   const visits = loadVisits();
-  addAudit(visits, { action, entity, entityId: id, entityLabel: label, changes }, req);
+  addAudit(visits, { action, entity: 'User', entityId: id, entityLabel: 'User', changes }, req);
   saveVisits(visits);
 }
 
-/** An employee of the mock (exported for the import mock). */
-export interface MockEmployee {
-  id: string;
-  code: string;
-  name: string;
-  phone: string | null;
-  email: string | null;
-  department: string | null;
-  siteId: string;
-  managerId: string | null;
-  isActive: boolean;
-  canLogin: boolean;
-  createdAt: string;
-}
-
-/** A staff login of the mock. */
-export interface MockStaff {
+/** A user of the mock, with the host details of its linked host-directory row. */
+export interface MockUser {
   id: string;
   name: string;
   email: string | null;
   phone: string | null;
+  /** Employee (HR) code of the host record; display only, not a login. */
   employeeCode: string | null;
   roleId: string;
   siteIds: string[];
-  /** Linked employee ("Also a host"); undefined in older saved state = matched by employee code. */
-  employeeId?: string | null;
   isActive: boolean;
   hasPassword: boolean;
-  hasPin: boolean;
   isLocked: boolean;
   lastLoginAt: string | null;
   createdAt: string;
+  /** The "Receives visitors" switch. */
+  receivesVisitors: boolean;
+  /** Linked host-directory row; kept (inactive) when the switch is turned off. */
+  employeeId: string | null;
+  homeSiteId: string | null;
+  department: string | null;
+  /** Manager's employee id. */
+  managerId: string | null;
 }
 
-/** The people-admin mock state. */
+/** The users mock state. */
 export interface State {
-  staff: MockStaff[];
-  employees: MockEmployee[];
+  users: MockUser[];
 }
 
 function seed(): State {
   const site = allSiteOptions()[0]?.id as string;
   const roleOf = (code: string) => (allRoles().find((r) => r.code === code) as { id: string }).id;
-  const account = (email: string) => MOCK_ACCOUNTS.find((a) => a.email === email);
-  const staff = (
+  const base = (over: Partial<MockUser> & Pick<MockUser, 'id' | 'name' | 'roleId'>): MockUser => ({
+    email: null,
+    phone: null,
+    employeeCode: null,
+    siteIds: [site],
+    isActive: true,
+    hasPassword: true,
+    isLocked: false,
+    lastLoginAt: null,
+    createdAt: minutesAgo(60 * 24 * 30),
+    receivesVisitors: false,
+    employeeId: null,
+    homeSiteId: null,
+    department: null,
+    managerId: null,
+    ...over,
+  });
+  const login = (
     email: string,
     roleCode: string,
     phone: string,
     lastLogin: number | null,
-    code: string | null = null,
-  ): MockStaff => {
-    const a = account(email);
-    return {
+  ): MockUser => {
+    const a = MOCK_ACCOUNTS.find((x) => x.email === email);
+    return base({
       id: a?.id ?? uuid(0),
       name: a?.name ?? email,
       email,
       phone,
-      employeeCode: code,
       roleId: roleOf(roleCode),
-      siteIds: [site],
-      isActive: true,
-      hasPassword: true,
-      hasPin: code !== null,
-      isLocked: false,
       lastLoginAt: lastLogin === null ? null : minutesAgo(lastLogin),
-      createdAt: minutesAgo(60 * 24 * 30),
-    };
+    });
   };
   const hosts: [string, string, string, string | null][] = [
     ['E001', 'Asha Rao', 'Management', null],
@@ -136,42 +129,62 @@ function seed(): State {
     ['E004', 'Rahul Mehta', 'HR', 'E001'],
     ['E005', 'Neha Kapoor', 'Sales', 'E002'],
   ];
-  const employees = hosts.map<MockEmployee>(([code, name, department, manager], i) => ({
-    id: uuid(301 + i),
-    code,
-    name,
-    phone: `981100000${i + 1}`,
-    email: `${name.split(' ')[0]?.toLowerCase()}@demo.local`,
-    department,
-    siteId: site,
-    managerId: manager ? uuid(301 + hosts.findIndex((h) => h[0] === manager)) : null,
-    isActive: true,
-    canLogin: true,
-    createdAt: minutesAgo(60 * 24 * 30),
-  }));
+  const hostUsers = hosts.map(([code, name, department, manager], i) =>
+    base({
+      id: uuid(201 + i),
+      name,
+      phone: `982001100${i + 1}`,
+      email: `${name.split(' ')[0]?.toLowerCase()}@demo.local`,
+      employeeCode: code,
+      roleId: roleOf('HOST'),
+      receivesVisitors: true,
+      employeeId: uuid(301 + i),
+      homeSiteId: site,
+      department,
+      managerId: manager ? uuid(301 + hosts.findIndex((h) => h[0] === manager)) : null,
+      lastLoginAt: i === 0 ? minutesAgo(12) : null,
+    }),
+  );
+  // A director: an admin who also receives visitors (admin + host screens from one login).
+  const director = base({
+    id: uuid(106),
+    name: 'Demo Director',
+    email: 'director@demo.local',
+    phone: '9820011006',
+    employeeCode: 'D001',
+    roleId: roleOf('ADMIN'),
+    receivesVisitors: true,
+    employeeId: uuid(306),
+    homeSiteId: site,
+    department: 'Management',
+  });
   return {
-    staff: [
-      staff('admin@demo.local', 'ADMIN', '9822000001', 5),
-      staff('security@demo.local', 'SECURITY_ADMIN', '9822000002', 240),
-      staff('guard@demo.local', 'GUARD', '9822000003', 35, 'G001'),
-      staff('auditor@demo.local', 'AUDITOR', '9822000004', 60 * 26),
+    users: [
+      login('admin@demo.local', 'ADMIN', '9822000001', 5),
+      login('security@demo.local', 'SECURITY_ADMIN', '9822000002', 240),
+      login('guard@demo.local', 'GUARD', '9820011010', 35),
+      login('auditor@demo.local', 'AUDITOR', '9822000004', 60 * 26),
+      director,
+      ...hostUsers,
     ],
-    employees,
   };
 }
 
-/** Loads the people-admin state (seeded on first use). */
+/** Loads the users state (seeded on first use, and when an older saved shape is found). */
 export function load(): State {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as State;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<State>;
+      if (Array.isArray(parsed.users)) return parsed as State;
+    }
   } catch {
     // Corrupt or unavailable storage: start from the seed.
   }
   return seed();
 }
 
-/** Saves the people-admin state. */
+/** Saves the users state. */
 export function save(state: State): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
@@ -182,70 +195,37 @@ export function save(state: State): void {
 
 const roleById = (id: string) => allRoles().find((r) => r.id === id);
 
-/**
- * "Also a host" link checks (contract: 404 EMPLOYEE_NOT_FOUND, 409 EMPLOYEE_INACTIVE, 409
- * EMPLOYEE_ALREADY_LINKED). The mock only counts other staff users as links: the seeded hosts'
- * own PIN logins are not, so the demo has employees to link.
- *
- * @param state - People-admin state.
- * @param employeeId - Requested employee, or null / undefined for none.
- * @param selfId - The staff user being updated (its own link is not a conflict).
- * @returns An error Response, or null when the link is allowed.
- */
-function checkLink(state: State, employeeId: string | null | undefined, selfId?: string) {
-  if (!employeeId) return null;
-  const employee = state.employees.find((e) => e.id === employeeId);
-  if (!employee) return err(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found');
-  if (!employee.isActive) return err(409, 'EMPLOYEE_INACTIVE', 'The employee is inactive');
-  if (state.staff.some((s) => s.id !== selfId && s.employeeId === employeeId))
-    return err(409, 'EMPLOYEE_ALREADY_LINKED', 'Another login is linked to this employee');
-  return null;
-}
+/** Is the user's host-directory row active (offered at the gate)? */
+const isHostActive = (u: MockUser) => u.receivesVisitors && u.isActive && u.employeeId !== null;
 
-function toStaff(s: MockStaff, state: State): StaffUser {
-  const role = roleById(s.roleId) as { id: string; code: string; name: string };
-  // An explicit link (or explicit null) wins; older saved state falls back to the employee code.
-  const employee =
-    s.employeeId !== undefined
-      ? state.employees.find((e) => e.id === s.employeeId)
-      : s.employeeCode
-        ? state.employees.find((e) => e.code === s.employeeCode)
-        : undefined;
+function toAdminUser(u: MockUser, state: State): AdminUser {
+  const role = roleById(u.roleId) as { id: string; code: string; name: string };
   const perms = DEFAULT_ROLE_PERMISSIONS[role.code as RoleCode];
+  const manager = u.managerId ? state.users.find((m) => m.employeeId === u.managerId) : undefined;
+  const sites = allSiteOptions();
   return {
-    id: s.id,
-    name: s.name,
-    email: s.email,
-    phone: s.phone,
-    employeeCode: s.employeeCode,
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    phone: u.phone,
+    employeeCode: u.employeeCode,
     role: { id: role.id, code: role.code, name: role.name },
-    sites: allSiteOptions().filter((x) => s.siteIds.includes(x.id)),
-    isActive: s.isActive,
-    hasPassword: s.hasPassword,
-    hasPin: s.hasPin,
-    isLocked: s.isLocked,
-    lastLoginAt: s.lastLoginAt,
-    employee: employee ? { id: employee.id, code: employee.code, name: employee.name } : null,
+    sites: sites.filter((x) => u.siteIds.includes(x.id)),
+    isActive: u.isActive,
+    hasPassword: u.hasPassword,
+    isLocked: u.isLocked,
+    lastLoginAt: u.lastLoginAt,
+    receivesVisitors: isHostActive(u),
+    employeeId: u.employeeId,
+    homeSite: u.employeeId ? (sites.find((x) => x.id === u.homeSiteId) ?? null) : null,
+    department: u.employeeId ? u.department : null,
+    manager:
+      manager?.employeeId && u.employeeId
+        ? { id: manager.employeeId, code: manager.employeeCode ?? '', name: manager.name }
+        : null,
     // Custom roles are not modelled in the mock: assume they can approve.
     canApprove: perms ? perms.includes('approval.decide') : true,
-    createdAt: s.createdAt,
-  };
-}
-
-function toEmployee(e: MockEmployee, state: State): EmployeeAdmin {
-  const manager = e.managerId ? state.employees.find((m) => m.id === e.managerId) : undefined;
-  return {
-    id: e.id,
-    code: e.code,
-    name: e.name,
-    phone: e.phone,
-    email: e.email,
-    department: e.department,
-    site: allSiteOptions().find((s) => s.id === e.siteId) ?? (allSiteOptions()[0] as SiteOption),
-    manager: manager ? { id: manager.id, code: manager.code, name: manager.name } : null,
-    isActive: e.isActive,
-    canLogin: e.canLogin && e.isActive,
-    createdAt: e.createdAt,
+    createdAt: u.createdAt,
   };
 }
 
@@ -260,28 +240,41 @@ function validationError(issues: readonly { path: readonly PropertyKey[]; messag
 const has = (req: MockRequest, permission: Permission): boolean =>
   (DEFAULT_ROLE_PERMISSIONS[req.account.roleCode as RoleCode] ?? []).includes(permission);
 
+/** True when `candidate` (an employee id) reports, directly or not, to `userEmployeeId`. */
+function reportsTo(state: State, candidate: string, userEmployeeId: string): boolean {
+  const seen = new Set<string>();
+  let cur: string | null = candidate;
+  while (cur && !seen.has(cur)) {
+    if (cur === userEmployeeId) return true;
+    seen.add(cur);
+    cur = state.users.find((u) => u.employeeId === cur)?.managerId ?? null;
+  }
+  return false;
+}
+
 /**
- * Handles one people-admin request.
+ * Handles one Users request.
  *
  * @returns A Response, or `null` when the path is not part of this mock.
  */
 export function handleAdminUsersApi(req: MockRequest): Response | null {
   const { method, path, query, body, account } = req;
-  const m = (re: RegExp) => re.exec(path);
 
-  // The guard's host picker reads the same employees (active ones only).
+  // The guard's host picker reads the users that receive visitors (active ones only).
   if (method === 'GET' && path === '/employees') {
     const q = (query.get('search') ?? '').toLowerCase();
-    const state = load();
-    const items = state.employees
-      .filter((e) => e.isActive)
-      .filter((e) => !q || `${e.name} ${e.code} ${e.department ?? ''}`.toLowerCase().includes(q))
-      .map((e) => ({
-        id: e.id,
-        code: e.code,
-        name: e.name,
-        department: e.department,
-        phone: e.phone,
+    const items = load()
+      .users.filter(isHostActive)
+      .filter(
+        (u) =>
+          !q || `${u.name} ${u.employeeCode ?? ''} ${u.department ?? ''}`.toLowerCase().includes(q),
+      )
+      .map((u) => ({
+        id: u.employeeId as string,
+        code: u.employeeCode ?? '',
+        name: u.name,
+        department: u.department,
+        phone: u.phone,
       }));
     return json(200, { items });
   }
@@ -300,249 +293,179 @@ export function handleAdminUsersApi(req: MockRequest): Response | null {
       : err(403, 'FORBIDDEN', 'Forbidden');
   }
 
-  // ---- staff users ---------------------------------------------------------------------
-  if (path === '/admin/users' || path.startsWith('/admin/users/')) {
-    if (!has(req, 'user.manage')) return err(403, 'FORBIDDEN', 'Forbidden');
-    const state = load();
+  // ---- users ---------------------------------------------------------------------------
+  if (!(path === '/admin/users' || path.startsWith('/admin/users/'))) return null;
+  if (!has(req, 'user.manage')) return err(403, 'FORBIDDEN', 'Forbidden');
+  const state = load();
 
-    if (method === 'GET' && path === '/admin/users') {
-      const q = (query.get('search') ?? '').toLowerCase();
-      const roleId = query.get('roleId');
-      const active = query.get('active');
-      const items = state.staff
-        .filter(
-          (s) =>
-            !q || `${s.name} ${s.email ?? ''} ${s.employeeCode ?? ''}`.toLowerCase().includes(q),
-        )
-        .filter((s) => !roleId || s.roleId === roleId)
-        .filter((s) => !active || String(s.isActive) === active)
-        .map((s) => toStaff(s, state));
-      return json(200, { items });
-    }
-
-    if (method === 'POST' && path === '/admin/users') {
-      const parsed = CreateStaffUserSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      const v = parsed.data;
-      if (!roleById(v.roleId)) return err(400, 'ROLE_NOT_ASSIGNABLE', 'Role not assignable');
-      if (v.siteIds.some((id) => !activeSiteOptions().some((s) => s.id === id)))
-        return err(400, 'SITE_NOT_FOUND', 'Site not found');
-      if (v.email && state.staff.some((s) => s.email === v.email))
-        return err(409, 'EMAIL_TAKEN', 'Email already used');
-      if (v.employeeCode && state.staff.some((s) => s.employeeCode === v.employeeCode))
-        return err(409, 'EMPLOYEE_CODE_TAKEN', 'Employee code already used');
-      const link = checkLink(state, v.employeeId, undefined);
-      if (link) return link;
-      const created: MockStaff = {
-        id: uuid(800 + state.staff.length + Math.floor(Math.random() * 100000)),
-        name: v.name,
-        email: v.email ?? null,
-        phone: v.phone ?? null,
-        employeeCode: v.employeeCode ?? null,
-        roleId: v.roleId,
-        siteIds: v.siteIds,
-        employeeId: v.employeeId ?? null,
-        isActive: true,
-        hasPassword: v.password !== undefined,
-        hasPin: v.pin !== undefined,
-        isLocked: false,
-        lastLoginAt: null,
-        createdAt: new Date().toISOString(),
-      };
-      state.staff.push(created);
-      save(state);
-      audit(req, 'ADMIN.USER_CREATED', 'User', created.id, 'Staff user', {
-        role: { from: null, to: v.roleId },
-      });
-      return json(201, toStaff(created, state));
-    }
-
-    const idMatch = m(/^\/admin\/users\/([\w-]+)(?:\/(password|pin|status|unlock))?$/);
-    if (!idMatch) return null;
-    const target = state.staff.find((s) => s.id === idMatch[1]);
-    if (!target) return err(404, 'NOT_FOUND', 'User not found');
-    const action = idMatch[2];
-    const isSelf = target.id === account.id;
-
-    if (method === 'PUT' && !action) {
-      const parsed = UpdateStaffUserSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      const v = parsed.data;
-      if (isSelf && v.roleId !== target.roleId)
-        return err(409, 'CANNOT_MODIFY_SELF', 'You cannot change your own role');
-      if (!roleById(v.roleId)) return err(400, 'ROLE_NOT_ASSIGNABLE', 'Role not assignable');
-      if (v.siteIds.some((id) => !activeSiteOptions().some((s) => s.id === id)))
-        return err(400, 'SITE_NOT_FOUND', 'Site not found');
-      if (v.email && state.staff.some((s) => s.id !== target.id && s.email === v.email))
-        return err(409, 'EMAIL_TAKEN', 'Email already used');
-      if (
-        v.employeeCode &&
-        state.staff.some((s) => s.id !== target.id && s.employeeCode === v.employeeCode)
+  if (method === 'GET' && path === '/admin/users') {
+    const q = (query.get('search') ?? '').toLowerCase();
+    const roleId = query.get('roleId');
+    const active = query.get('active');
+    const receives = query.get('receivesVisitors');
+    const items = state.users
+      .filter(
+        (u) => !q || `${u.name} ${u.email ?? ''} ${u.employeeCode ?? ''}`.toLowerCase().includes(q),
       )
-        return err(409, 'EMPLOYEE_CODE_TAKEN', 'Employee code already used');
-      const link = checkLink(state, v.employeeId, target.id);
-      if (link) return link;
-      // PUT replaces the whole user: clearing the email drops the password login, clearing the
-      // code drops the PIN login; with no login method left the API refuses (LOGIN_METHOD_REQUIRED).
-      const hasPassword = target.hasPassword && v.email !== undefined;
-      const hasPin = target.hasPin && v.employeeCode !== undefined;
-      if (!hasPassword && !hasPin)
-        return err(400, 'LOGIN_METHOD_REQUIRED', 'The user would have no way to log in');
-      target.hasPassword = hasPassword;
-      target.hasPin = hasPin;
-      Object.assign(target, {
-        name: v.name,
-        email: v.email ?? null,
-        phone: v.phone ?? null,
-        employeeCode: v.employeeCode ?? null,
-        roleId: v.roleId,
-        siteIds: v.siteIds,
-        // Omitted keeps the link; null unlinks.
-        ...(v.employeeId !== undefined ? { employeeId: v.employeeId } : {}),
-      });
-      save(state);
-      audit(req, 'ADMIN.USER_UPDATED', 'User', target.id, 'Staff user', {
-        fields: ['name', 'email', 'phone', 'role', 'sites'],
-      });
-      return json(200, toStaff(target, state));
-    }
-
-    if (method === 'POST' && action === 'password') {
-      const parsed = ResetPasswordSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      target.hasPassword = true;
-      save(state);
-      return new Response(null, { status: 204 });
-    }
-
-    if (method === 'POST' && action === 'pin') {
-      const parsed = ResetPinSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      if (!target.employeeCode)
-        return err(400, 'PIN_NEEDS_EMPLOYEE_CODE', 'A PIN login needs an employee code');
-      target.hasPin = true;
-      save(state);
-      return new Response(null, { status: 204 });
-    }
-
-    if (method === 'POST' && action === 'status') {
-      const parsed = SetActiveSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      if (isSelf && !parsed.data.isActive)
-        return err(409, 'CANNOT_MODIFY_SELF', 'You cannot deactivate your own account');
-      target.isActive = parsed.data.isActive;
-      save(state);
-      audit(req, 'ADMIN.USER_STATUS_CHANGED', 'User', target.id, 'Staff user', {
-        isActive: { from: !parsed.data.isActive, to: parsed.data.isActive },
-      });
-      return json(200, toStaff(target, state));
-    }
-
-    if (method === 'POST' && action === 'unlock') {
-      target.isLocked = false;
-      save(state);
-      return new Response(null, { status: 204 });
-    }
-    return null;
+      .filter((u) => !roleId || u.roleId === roleId)
+      .filter((u) => !active || String(u.isActive) === active)
+      .filter((u) => !receives || String(isHostActive(u)) === receives)
+      .map((u) => toAdminUser(u, state));
+    return json(200, { items });
   }
 
-  // ---- employees -----------------------------------------------------------------------
-  if (path === '/admin/employees' || path.startsWith('/admin/employees/')) {
-    if (!has(req, 'org.manage')) return err(403, 'FORBIDDEN', 'Forbidden');
-    const state = load();
-
-    if (method === 'GET' && path === '/admin/employees') {
-      const q = (query.get('search') ?? '').toLowerCase();
-      const siteId = query.get('siteId');
-      const active = query.get('active');
-      const items = state.employees
-        .filter((e) => !q || `${e.name} ${e.code} ${e.department ?? ''}`.toLowerCase().includes(q))
-        .filter((e) => !siteId || e.siteId === siteId)
-        .filter((e) => !active || String(e.isActive) === active)
-        .map((e) => toEmployee(e, state));
-      return json(200, { items });
-    }
-
-    if (method === 'POST' && path === '/admin/employees') {
-      const parsed = CreateEmployeeSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      const v = parsed.data;
-      if (!activeSiteOptions().some((s) => s.id === v.siteId))
-        return err(400, 'SITE_NOT_FOUND', 'Site not found');
-      if (v.managerId && !state.employees.some((e) => e.id === v.managerId))
+  /** Shared checks of create and update; returns an error Response or null. */
+  const check = (
+    v: {
+      roleId: string;
+      siteIds: string[];
+      email?: string;
+      phone?: string;
+      employeeCode?: string;
+      managerId?: string;
+    },
+    self?: MockUser,
+  ) => {
+    if (!roleById(v.roleId)) return err(400, 'ROLE_NOT_ASSIGNABLE', 'Role not assignable');
+    if (v.siteIds.some((id) => !activeSiteOptions().some((s) => s.id === id)))
+      return err(400, 'SITE_NOT_FOUND', 'Site not found');
+    const others = state.users.filter((u) => u.id !== self?.id);
+    if (v.email && others.some((u) => u.email === v.email))
+      return err(409, 'EMAIL_TAKEN', 'Email already used');
+    if (v.phone && others.some((u) => u.phone === v.phone))
+      return err(409, 'PHONE_TAKEN', 'Mobile number already used');
+    if (v.employeeCode && others.some((u) => u.employeeCode === v.employeeCode))
+      return err(409, 'EMPLOYEE_CODE_TAKEN', 'Employee code already used');
+    if (v.managerId) {
+      const manager = state.users.find((u) => u.employeeId === v.managerId);
+      if (!manager || manager.id === self?.id)
         return err(400, 'MANAGER_NOT_FOUND', 'Manager not found');
-      if (state.employees.some((e) => e.code === v.code))
-        return err(409, 'EMPLOYEE_CODE_TAKEN', 'Employee code already used');
-      const created: MockEmployee = {
-        id: uuid(900 + state.employees.length + Math.floor(Math.random() * 100000)),
-        code: v.code,
-        name: v.name,
-        phone: v.phone ?? null,
-        email: v.email ?? null,
-        department: v.department ?? null,
-        siteId: v.siteId,
-        managerId: v.managerId ?? null,
-        isActive: true,
-        canLogin: v.pin !== undefined,
-        createdAt: new Date().toISOString(),
-      };
-      state.employees.push(created);
-      save(state);
-      audit(req, 'ADMIN.EMPLOYEE_CREATED', 'Employee', created.id, 'Employee', {
-        site: { from: null, to: v.siteId },
-      });
-      return json(201, toEmployee(created, state));
-    }
-
-    const idMatch = m(/^\/admin\/employees\/([\w-]+)(?:\/(pin|status))?$/);
-    if (!idMatch) return null;
-    const target = state.employees.find((e) => e.id === idMatch[1]);
-    if (!target) return err(404, 'NOT_FOUND', 'Employee not found');
-    const action = idMatch[2];
-
-    if (method === 'PUT' && !action) {
-      const parsed = UpdateEmployeeSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      const v = parsed.data;
-      if (!activeSiteOptions().some((s) => s.id === v.siteId))
-        return err(400, 'SITE_NOT_FOUND', 'Site not found');
-      if (v.managerId && !state.employees.some((e) => e.id === v.managerId && e.id !== target.id))
-        return err(400, 'MANAGER_NOT_FOUND', 'Manager not found');
-      Object.assign(target, {
-        name: v.name,
-        phone: v.phone ?? null,
-        email: v.email ?? null,
-        department: v.department ?? null,
-        siteId: v.siteId,
-        managerId: v.managerId ?? null,
-      });
-      save(state);
-      audit(req, 'ADMIN.EMPLOYEE_UPDATED', 'Employee', target.id, 'Employee', {
-        fields: ['name', 'phone', 'email', 'department', 'site', 'manager'],
-      });
-      return json(200, toEmployee(target, state));
-    }
-
-    if (method === 'POST' && action === 'pin') {
-      const parsed = ResetPinSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      target.canLogin = true;
-      save(state);
-      return new Response(null, { status: 204 });
-    }
-
-    if (method === 'POST' && action === 'status') {
-      const parsed = SetActiveSchema.safeParse(body);
-      if (!parsed.success) return validationError(parsed.error.issues);
-      target.isActive = parsed.data.isActive;
-      save(state);
-      audit(req, 'ADMIN.EMPLOYEE_STATUS_CHANGED', 'Employee', target.id, 'Employee', {
-        isActive: { from: !parsed.data.isActive, to: parsed.data.isActive },
-      });
-      return json(200, toEmployee(target, state));
+      if (self?.employeeId && reportsTo(state, v.managerId, self.employeeId))
+        return err(400, 'MANAGER_CYCLE', 'The manager reports to this user');
     }
     return null;
+  };
+
+  /** Applies host details; the HOST role always receives visitors. */
+  const applyHost = (
+    target: MockUser,
+    v: {
+      roleId: string;
+      siteIds: string[];
+      receivesVisitors: boolean;
+      homeSiteId?: string;
+      department?: string;
+      managerId?: string;
+    },
+  ) => {
+    const isHostRole = roleById(v.roleId)?.code === 'HOST';
+    target.receivesVisitors = v.receivesVisitors || isHostRole;
+    // Details are kept while the switch is OFF so turning it on again restores them.
+    if (target.receivesVisitors || target.employeeId) {
+      target.homeSiteId = v.homeSiteId ?? v.siteIds[0] ?? null;
+      target.department = v.department ?? null;
+      target.managerId = v.managerId ?? null;
+    }
+    if (target.receivesVisitors && !target.employeeId) {
+      target.employeeId = uuid(950 + state.users.length + Math.floor(Math.random() * 100000));
+    }
+    // Like the API: a host without an employee code gets one made up.
+    if (target.receivesVisitors) {
+      target.employeeCode ??= `H${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    }
+  };
+
+  if (method === 'POST' && path === '/admin/users') {
+    const parsed = CreateAdminUserSchema.safeParse(body);
+    if (!parsed.success) return validationError(parsed.error.issues);
+    const v = parsed.data;
+    const bad = check(v);
+    if (bad) return bad;
+    const created: MockUser = {
+      id: uuid(800 + state.users.length + Math.floor(Math.random() * 100000)),
+      name: v.name,
+      email: v.email ?? null,
+      phone: v.phone ?? null,
+      employeeCode: v.employeeCode ?? null,
+      roleId: v.roleId,
+      siteIds: v.siteIds,
+      isActive: true,
+      hasPassword: v.password !== undefined,
+      isLocked: false,
+      lastLoginAt: null,
+      createdAt: new Date().toISOString(),
+      receivesVisitors: false,
+      employeeId: null,
+      homeSiteId: null,
+      department: null,
+      managerId: null,
+    };
+    applyHost(created, v);
+    state.users.push(created);
+    save(state);
+    audit(req, 'ADMIN.USER_CREATED', created.id, { role: { from: null, to: v.roleId } });
+    return json(201, toAdminUser(created, state));
   }
 
+  const idMatch = /^\/admin\/users\/([\w-]+)(?:\/(password|status|unlock))?$/.exec(path);
+  if (!idMatch) return null;
+  const target = state.users.find((u) => u.id === idMatch[1]);
+  if (!target) return err(404, 'USER_NOT_FOUND', 'User not found');
+  const action = idMatch[2];
+  const isSelf = target.id === account.id;
+
+  if (method === 'PUT' && !action) {
+    const parsed = UpdateAdminUserSchema.safeParse(body);
+    if (!parsed.success) return validationError(parsed.error.issues);
+    const v = parsed.data;
+    if (isSelf && v.roleId !== target.roleId)
+      return err(409, 'CANNOT_MODIFY_SELF', 'You cannot change your own role');
+    const bad = check(v, target);
+    if (bad) return bad;
+    Object.assign(target, {
+      name: v.name,
+      email: v.email ?? null,
+      phone: v.phone ?? null,
+      // An omitted code keeps the host record's code.
+      employeeCode: v.employeeCode ?? (target.employeeId ? target.employeeCode : null),
+      roleId: v.roleId,
+      siteIds: v.siteIds,
+    });
+    applyHost(target, v);
+    save(state);
+    audit(req, 'ADMIN.USER_UPDATED', target.id, {
+      fields: ['name', 'email', 'phone', 'role', 'sites', 'receivesVisitors'],
+    });
+    return json(200, toAdminUser(target, state));
+  }
+
+  if (method === 'POST' && action === 'password') {
+    const parsed = ResetPasswordSchema.safeParse(body);
+    if (!parsed.success) return validationError(parsed.error.issues);
+    if (!target.email && !target.phone)
+      return err(400, 'PASSWORD_NEEDS_EMAIL', 'Add an email or a mobile number first');
+    target.hasPassword = true;
+    save(state);
+    return new Response(null, { status: 204 });
+  }
+
+  if (method === 'POST' && action === 'status') {
+    const parsed = SetActiveSchema.safeParse(body);
+    if (!parsed.success) return validationError(parsed.error.issues);
+    if (isSelf && !parsed.data.isActive)
+      return err(409, 'CANNOT_MODIFY_SELF', 'You cannot deactivate your own account');
+    target.isActive = parsed.data.isActive;
+    save(state);
+    audit(req, 'ADMIN.USER_STATUS_CHANGED', target.id, {
+      isActive: { from: !parsed.data.isActive, to: parsed.data.isActive },
+    });
+    return json(200, toAdminUser(target, state));
+  }
+
+  if (method === 'POST' && action === 'unlock') {
+    target.isLocked = false;
+    save(state);
+    return new Response(null, { status: 204 });
+  }
   return null;
 }

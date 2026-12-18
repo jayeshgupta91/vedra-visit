@@ -2,12 +2,13 @@
  * @file auth.service.ts
  * @module auth
  *
- * Sessions (ROADMAP §3.1, SYSTEM_DESIGN §10): password login, PIN login, refresh-token rotation
- * with reuse detection, logout. Every outcome is audited (§11.1 `AUTH` / `SECURITY`).
+ * Sessions (ROADMAP §3.1, SYSTEM_DESIGN §10): password login with an email OR a mobile number
+ * (ADR-041; PIN login was removed), refresh-token rotation with reuse detection, logout. Every
+ * outcome is audited (§11.1 `AUTH` / `SECURITY`).
  *
- * Tenancy before login: `POST /auth/login` carries no tenant, so the account is first looked up
- * across tenants by email (ADR-015); PIN login and refresh identify the tenant by slug / token
- * hash. Those pre-authentication lookups use the base PrismaService with an explicit
+ * Tenancy before login: `POST /auth/login` usually carries no tenant, so the account is first
+ * looked up across tenants by its email or mobile (ADR-015, ADR-041; both are unique per tenant
+ * only); refresh identifies the tenant by the token hash. Those pre-authentication lookups use the base PrismaService with an explicit
  * `tenantId` in every write. Once the user is identified, the tenant and actor go into the
  * RequestContext and the session is created through the tenant-scoped client.
  *
@@ -19,9 +20,9 @@ import {
   ActorType,
   type AuthTokenResponse,
   ErrorCode,
+  isEmailLogin,
   type LoginRequest,
   Outcome,
-  type PinLoginRequest,
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -66,7 +67,6 @@ interface LoginCandidate {
   id: string;
   tenantId: string;
   passwordHash: string | null;
-  pinHash: string | null;
   lockedUntil: Date | null;
   employeeCode: string | null;
   role: { code: string };
@@ -76,14 +76,13 @@ const CANDIDATE_SELECT = {
   id: true,
   tenantId: true,
   passwordHash: true,
-  pinHash: true,
   lockedUntil: true,
   employeeCode: true,
   role: { select: { code: true } },
 } as const;
 
 /**
- * Most accounts one email can match across tenants before we stop looking. Each candidate costs
+ * Most accounts one email or mobile can match across tenants before we stop looking. Each candidate costs
  * an argon2 verification in the ambiguous case, so this bounds the work an attacker can cause.
  */
 const MAX_EMAIL_CANDIDATES = 5;
@@ -132,7 +131,7 @@ export class AuthService {
    * Expiry of a new refresh token: now + `auth.sessionDays` (default 7). Sliding: each rotation
    * issues a token valid this long again, so a device used at least that often stays signed in.
    * The key has a ROLE scope: resolved for the user's single role, falling back to the tenant
-   * value or the default. Used by the password and PIN logins and by every refresh rotation.
+   * value or the default. Used by the login and by every refresh rotation.
    *
    * @param tenantId - Explicit tenant (login runs before the request has a principal).
    * @param roleCode - The user's role code (a user has exactly one role).
@@ -146,18 +145,22 @@ export class AuthService {
   }
 
   /**
-   * `POST /auth/login`: email + password.
+   * `POST /auth/login`: (email OR mobile) + password.
    *
-   * @param dto - Validated body (email lower-cased; optional tenantSlug).
+   * @param dto - Validated body: `login` is a lower-cased email or 10 mobile digits; optional
+   *              tenantSlug (only needed after 409 TENANT_REQUIRED).
    * @returns The new session.
-   * @throws 401 INVALID_CREDENTIALS, 409 ACCOUNT_AMBIGUOUS, 423 ACCOUNT_LOCKED.
+   * @throws 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED, 423 ACCOUNT_LOCKED.
    */
   async passwordLogin(dto: LoginRequest): Promise<IssuedSession> {
-    // Cross-tenant by design (ADR-015): the email is unique per tenant only and the request has
-    // no tenant. Only active users of active tenants are candidates.
+    const identifier: Prisma.UserWhereInput = isEmailLogin(dto.login)
+      ? { email: dto.login }
+      : { phone: dto.login };
+    // Cross-tenant by design (ADR-015, ADR-041): email and mobile are unique per tenant only
+    // and the request usually has no tenant. Only active users of active tenants are candidates.
     const candidates: LoginCandidate[] = await this.prisma.user.findMany({
       where: {
-        email: dto.email,
+        ...identifier,
         isActive: true,
         tenant: { status: 'ACTIVE', ...(dto.tenantSlug ? { slug: dto.tenantSlug } : {}) },
       },
@@ -168,50 +171,14 @@ export class AuthService {
 
     const [only] = candidates;
     if (candidates.length === 0 || !only) {
+      // Same argon2 cost as a real check, so timing does not reveal unknown accounts.
       await this.hasher.verify(null, dto.password);
-      // No tenant, so no audit chain to write to (ADR-016); the log line has no email.
-      this.logger.warn('Password login failed: no active account for the email');
-      throw invalidCredentials('PASSWORD');
+      // No tenant, so no audit chain to write to (ADR-016); the log line has no identifier.
+      this.logger.warn('Password login failed: no active account for the email or mobile');
+      throw invalidCredentials();
     }
-    if (candidates.length === 1) return this.authenticate(only, dto.password, 'PASSWORD');
+    if (candidates.length === 1) return this.authenticate(only, dto.password);
     return this.ambiguousLogin(candidates, dto.password);
-  }
-
-  /**
-   * `POST /auth/pin-login`: tenant slug + employee code + PIN.
-   *
-   * @param dto - Validated body.
-   * @returns The new session.
-   * @throws 401 INVALID_CREDENTIALS, 423 ACCOUNT_LOCKED.
-   */
-  async pinLogin(dto: PinLoginRequest): Promise<IssuedSession> {
-    // Cross-tenant lookup of the tenant itself (by its public slug), before any tenant is known.
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { slug: dto.tenantSlug },
-      select: { id: true, status: true },
-    });
-    if (!tenant || tenant.status !== 'ACTIVE') {
-      await this.hasher.verify(null, dto.pin);
-      this.logger.warn('PIN login failed: unknown or inactive organisation');
-      throw invalidCredentials('PIN');
-    }
-    const user: LoginCandidate | null = await this.prisma.user.findFirst({
-      where: { tenantId: tenant.id, employeeCode: dto.employeeCode, isActive: true },
-      select: CANDIDATE_SELECT,
-    });
-    if (!user) {
-      await this.hasher.verify(null, dto.pin);
-      // The employee code is an org-assigned code, not a personal data value, and helps spot
-      // code-guessing; the PIN is never recorded.
-      await this.audit.recordOutcome({
-        tenantId: tenant.id,
-        action: 'AUTH.LOGIN_FAILED',
-        outcome: Outcome.FAILED,
-        meta: { method: 'PIN', reason: 'UNKNOWN_ACCOUNT', employeeCode: dto.employeeCode },
-      });
-      throw invalidCredentials('PIN');
-    }
-    return this.authenticate(user, dto.pin, 'PIN');
   }
 
   /**
@@ -382,17 +349,11 @@ export class AuthService {
    * a session: an attempt numbered above the limit is refused (and locks the account) whatever
    * its secret. The argon2 verification always runs, so timing doesn't reveal the lock.
    */
-  private async authenticate(
-    user: LoginCandidate,
-    secret: string,
-    method: LoginMethod,
-  ): Promise<IssuedSession> {
+  private async authenticate(user: LoginCandidate, secret: string): Promise<IssuedSession> {
+    const method: LoginMethod = 'PASSWORD';
     const now = new Date();
-    const slot = await this.reserveAttempt(user, method, now);
-    const valid = await this.hasher.verify(
-      method === 'PASSWORD' ? user.passwordHash : user.pinHash,
-      secret,
-    );
+    const slot = await this.reserveAttempt(user, now);
+    const valid = await this.hasher.verify(user.passwordHash, secret);
 
     if (slot.lockedUntil) {
       await this.recordLockedAttempt(user, method);
@@ -402,7 +363,7 @@ export class AuthService {
     if (!valid || slot.attempt > policy.maxAttempts) {
       const decision = await this.registerFailure(user, method, slot.attempt, now, policy);
       if (decision.lockedUntil) throw accountLocked(decision.lockedUntil, now);
-      throw invalidCredentials(method);
+      throw invalidCredentials();
     }
     return this.startSession(user, method, now);
   }
@@ -418,7 +379,6 @@ export class AuthService {
    */
   private async reserveAttempt(
     user: LoginCandidate,
-    method: LoginMethod,
     now: Date,
   ): Promise<{ attempt: number; lockedUntil: null } | { attempt: 0; lockedUntil: Date }> {
     // Two tries: if the lock expires between the refused UPDATE and the SELECT, the second
@@ -441,7 +401,7 @@ export class AuthService {
       if (!current) break;
     }
     // The account vanished mid-request: an ordinary failure, nothing to count.
-    throw invalidCredentials(method);
+    throw invalidCredentials();
   }
 
   /** Audits an attempt on a locked account (refused whatever the secret was). */
@@ -501,8 +461,7 @@ export class AuthService {
         ...target,
         meta: {
           method,
-          reason:
-            attempt > policy.maxAttempts ? 'ATTEMPT_LIMIT_EXCEEDED' : 'INVALID_CREDENTIALS',
+          reason: attempt > policy.maxAttempts ? 'ATTEMPT_LIMIT_EXCEEDED' : 'INVALID_CREDENTIALS',
           failedAttempts: attempt,
         },
       });
@@ -529,7 +488,7 @@ export class AuthService {
   }
 
   /**
-   * The same email exists in several tenants (ADR-015). If the password matches none of them
+   * The same email or mobile exists in several tenants (ADR-015, ADR-041). If the password matches none of them
    * this is an ordinary failure (counted for each account). If it matches, we know the caller
    * owns at least one account but not which one is meant: refuse with 409 so the client asks
    * for the organisation code. Never logs in on a guess.
@@ -559,7 +518,7 @@ export class AuthService {
     }> = [];
     const locked: Array<{ candidate: LoginCandidate; lockedUntil: Date }> = [];
     for (const candidate of candidates) {
-      const slot = await this.reserveAttempt(candidate, 'PASSWORD', now);
+      const slot = await this.reserveAttempt(candidate, now);
       const valid = await this.hasher.verify(candidate.passwordHash, password);
       if (slot.lockedUntil) locked.push({ candidate, lockedUntil: slot.lockedUntil });
       else {
@@ -576,14 +535,20 @@ export class AuthService {
       o.valid && o.attempt <= o.policy.maxAttempts;
     const matches = open.filter(isMatch).map((o) => o.candidate);
     for (const o of open.filter((x) => !isMatch(x))) {
-      const decision = await this.registerFailure(o.candidate, 'PASSWORD', o.attempt, now, o.policy);
+      const decision = await this.registerFailure(
+        o.candidate,
+        'PASSWORD',
+        o.attempt,
+        now,
+        o.policy,
+      );
       if (decision.lockedUntil) lockEnds.push(decision.lockedUntil);
     }
     if (matches.length === 0) {
       // Every account is locked now: same 423 as a single locked account, with the earliest
       // time one of them becomes usable again.
       if (lockEnds.length === candidates.length) throw accountLocked(earliest(lockEnds), now);
-      throw invalidCredentials('PASSWORD');
+      throw invalidCredentials();
     }
     for (const match of matches) {
       await this.audit.recordOutcome({
@@ -593,13 +558,14 @@ export class AuthService {
         entity: 'User',
         entityId: match.id,
         entityLabel: userAuditLabel(match),
-        meta: { method: 'PASSWORD', reason: 'ACCOUNT_AMBIGUOUS' },
+        meta: { method: 'PASSWORD', reason: 'TENANT_REQUIRED' },
       });
     }
+    // No details: the organisations are never listed to an unauthenticated caller.
     throw new AppException(
       HttpStatus.CONFLICT,
-      ErrorCode.ACCOUNT_AMBIGUOUS,
-      'This email is used in more than one organisation. Enter your organisation code and try again.',
+      ErrorCode.TENANT_REQUIRED,
+      'This sign-in is used in more than one organisation. Enter your organisation code and try again.',
     );
   }
 
@@ -614,7 +580,7 @@ export class AuthService {
   ): Promise<IssuedSession> {
     RequestContext.setTenant(candidate.tenantId);
     const user = await this.users.findActiveWithAccess(candidate.id);
-    if (!user) throw invalidCredentials(method); // deactivated a moment ago
+    if (!user) throw invalidCredentials(); // deactivated a moment ago
     this.setUserActor(user);
 
     const token = this.tokens.generate();
@@ -661,7 +627,7 @@ export class AuthService {
       // session was opened).
       RequestContext.setActor({ ...PUBLIC_ACTOR });
       const { lockedUntil } = lockedMeanwhile;
-      if (!lockedUntil || !isLocked(lockedUntil, now)) throw invalidCredentials(method);
+      if (!lockedUntil || !isLocked(lockedUntil, now)) throw invalidCredentials();
       await this.recordLockedAttempt(candidate, method);
       throw accountLocked(lockedUntil, now);
     }
@@ -729,7 +695,7 @@ export class AuthService {
   /**
    * Revokes every open session (all token families) of a user, inside the caller's transaction,
    * and records `AUTH.SESSION_REVOKED` there when something was revoked. Used by people
-   * administration (ADR-025) when a password or PIN is reset or a user is deactivated. Access
+   * administration (ADR-041) when a password is reset or a user is deactivated. Access
    * tokens die with their session: the JWT guard requires an unrevoked token of the family.
    *
    * @param tx      - The caller's tenant-scoped transaction (the admin change and the
@@ -808,11 +774,11 @@ function clientFacts(): {
   return { createdIp: ctx.ip, userAgent: ctx.userAgent, deviceId: ctx.deviceId };
 }
 
-function invalidCredentials(method: LoginMethod): AppException {
+function invalidCredentials(): AppException {
   return new AppException(
     HttpStatus.UNAUTHORIZED,
     ErrorCode.INVALID_CREDENTIALS,
-    method === 'PIN' ? 'Employee code or PIN is incorrect.' : 'Email or password is incorrect.',
+    'Email, mobile number or password is incorrect.',
   );
 }
 

@@ -27,7 +27,7 @@ import {
 import { PlusOutlined } from '@ant-design/icons';
 import type { ApprovalPolicy, ApprovalPolicyVersion } from '@entrygate/shared';
 import { useApprovalPolicies, usePolicyVersions, useSetPolicyStatus } from '@/api/admin7';
-import { useStaffUsers } from '@/api/adminUsers';
+import { useAdminUsers } from '@/api/adminUsers';
 import { errorLabelKey } from '@/api/errors';
 import { useRoleList } from '@/api/orgAdmin';
 import { useCan } from '@/auth/authContext';
@@ -109,7 +109,7 @@ export default function ApprovalPoliciesTab() {
   const setStatus = useSetPolicyStatus();
   const canReadPeople = useCan('user.manage');
   const roles = useRoleList(canReadPeople);
-  const users = useStaffUsers({}, canReadPeople);
+  const users = useAdminUsers({}, canReadPeople);
   const [editor, setEditor] = useState<EditorState>(null);
   const [versionsOf, setVersionsOf] = useState<ApprovalPolicy | null>(null);
   const [messageApi, holder] = message.useMessage();

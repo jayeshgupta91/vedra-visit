@@ -27,7 +27,6 @@ import { loadEnv } from '../src/common/config/env.js';
 import { hashIdNumber } from '../src/common/privacy/pii.js';
 import {
   FIXTURE_PASSWORD,
-  FIXTURE_PIN,
   type TenantFixture,
   type TestApp,
   auditRows,
@@ -89,10 +88,10 @@ beforeAll(async () => {
   t = await createTestApp();
   a = await createTenantFixture(t.prisma);
   [admin, guard] = await Promise.all([login(a.admin.email), login(a.guard.email)]);
-  const pin = await request(t.http)
-    .post(api('/auth/pin-login'))
-    .send({ tenantSlug: a.slug, employeeCode: 'E001', pin: FIXTURE_PIN });
-  host = (pin.body as { accessToken: string }).accessToken;
+  const hostLogin = await request(t.http)
+    .post(api('/auth/login'))
+    .send({ login: a.host.email, password: FIXTURE_PASSWORD });
+  host = (hostLogin.body as { accessToken: string }).accessToken;
   const created = await request(t.http).post(api('/admin/visitor-types')).set(bearer(admin)).send({
     code: 'GUEST',
     name: 'Guest',

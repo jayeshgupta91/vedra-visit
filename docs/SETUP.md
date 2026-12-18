@@ -79,7 +79,7 @@ Status verified 2026-12-17 (step 1, wave 1). Run from the repo root.
 | `npm run db:reset` | ✅ | Empties the **`entrygate` dev DB only** and restores the app-role grants. Refuses unless `MIGRATION_DATABASE_URL` points at a local host (`localhost`, `127.0.0.1`, `::1`, also checked in a `?host=` parameter), the DB is `entrygate` and the user `entrygate_owner`; also refuses `NODE_ENV=production`. No confirmation prompt, so it runs unattended. Then run `db:migrate && db:seed` |
 | `npm run db:studio` | wired, not run | Prisma Studio as owner |
 | `npm run dev` | ✅ api / ✅ web | API: `tsc -b -w` + `node --watch dist/main.js` on :4100. Web: Vite dev server on :5173 (also on the LAN, `host: true`), `/api` proxied to :4100. Log in with the demo accounts below (real auth API since wave 3); `dev:mock` below needs no server |
-| `npm run dev:mock -w @entrygate/web` | ✅ | Web only, with the in-app **mock API** (no server, no DB): log in with the demo accounts below (guard/auditor/security/admin with `Demo@1234`, employees E001-E005 with PIN `1234`, guard also `G001`/`1234`). Extras: `locked@demo.local` shows the locked message, `ratelimit@demo.local` the rate-limit message, 5 wrong tries lock a login until page reload. Dev server only: `vite build` forces the mock off and the demo credentials are not in `dist` |
+| `npm run dev:mock -w @entrygate/web` | ✅ | Web only, with the in-app **mock API** (no server, no DB): log in with the demo accounts below (everybody by email or mobile with `Demo@1234`, e.g. `asha@demo.local` or `+91 98200 11001`; `shared@demo.local` shows the "which organisation?" step). Extras: `locked@demo.local` shows the locked message, `ratelimit@demo.local` the rate-limit message, 5 wrong tries lock a login until page reload. Dev server only: `vite build` forces the mock off and the demo credentials are not in `dist` |
 | `npm run preview -w @entrygate/web` | ✅ | Serves the production build on :4173 (after `npm run build -w @entrygate/web`); the service worker only runs here and in real deployments, not in `dev` |
 | `node apps/web/scripts/route-size.mjs [area]` | ✅ | Gzipped JS per route area from `apps/web/dist`; fails when the guard route exceeds 250 KB (CONVENTIONS §7). `VERBOSE=1` lists the biggest chunks |
 | `npm run icons -w @entrygate/web` | ✅ | Regenerates the placeholder PWA icons in `apps/web/public/icons` (uses `sharp`) |
@@ -98,7 +98,7 @@ Health check: `curl http://localhost:4100/api/v1/health` → `{"status":"ok","db
 ### Demo accounts (local only)
 
 Created by `npm run db:seed` in tenant **`demo`** ("Demo Corp"), site **HQ** (Asia/Kolkata), gates G1 "Main Gate" and G2 "Back Gate".
-**Development and demo databases only.** These credentials are public; never seed a production database (the seed refuses `NODE_ENV=production`). Re-running the seed resets these passwords/PINs and clears lockouts.
+**Development and demo databases only.** These credentials are public; never seed a production database (the seed refuses `NODE_ENV=production`). Re-running the seed resets these passwords and clears lockouts. Everybody signs in with **email or mobile + password** (ADR-041; PIN login was removed).
 
 | Login | Method | Secret | Role | Sites |
 |---|---|---|---|---|
@@ -106,9 +106,10 @@ Created by `npm run db:seed` in tenant **`demo`** ("Demo Corp"), site **HQ** (As
 | `security@demo.local` | email + password | `Demo@1234` | SECURITY_ADMIN | HQ |
 | `guard@demo.local` | email + password | `Demo@1234` | GUARD | HQ |
 | `auditor@demo.local` | email + password | `Demo@1234` | AUDITOR | HQ |
-| org `demo`, employee `E001` … `E005` | PIN | `1234` | HOST | HQ |
+| `asha@`, `vikram@`, `priya@`, `rahul@`, `neha@demo.local` or mobiles `9820011001` … `005` | email or mobile + password | `Demo@1234` | HOST | HQ |
+| `director@demo.local` or `9820011006` | email or mobile + password | `Demo@1234` | ADMIN + receives visitors | HQ |
 
-Hosts: E001 Asha Rao (manager of E002–E005), E002 Vikram Singh, E003 Priya Nair, E004 Rahul Mehta, E005 Neha Kapoor.
+Hosts (employee codes): E001 Asha Rao (manager of E002–E005), E002 Vikram Singh, E003 Priya Nair, E004 Rahul Mehta, E005 Neha Kapoor; D001 Demo Director. The guard also signs in with `9820011010`.
 
 ## 5. Testing on a phone or tablet
 
@@ -121,8 +122,8 @@ Camera access, push notifications and PWA install need **HTTPS**:
 
 | Symptom | Fix |
 |---|---|
-| Login answers 423 `ACCOUNT_LOCKED` for a demo account | 5 wrong passwords/PINs lock it for 15 min. Wait, or re-run `npm run db:seed` (resets demo credentials and lockouts) |
-| Login answers 409 `ACCOUNT_AMBIGUOUS` | The email exists in more than one tenant; send `tenantSlug` too (ADR-015) |
+| Login answers 423 `ACCOUNT_LOCKED` for a demo account | 5 wrong passwords lock it for 15 min. Wait, or re-run `npm run db:seed` (resets demo credentials and lockouts) |
+| Login answers 409 `TENANT_REQUIRED` | The email or mobile (with that password) exists in more than one tenant; the login page then asks for the organisation and sends `tenantSlug` (ADR-015, ADR-041) |
 | Logged out in every tab at once after reloading two tabs | Strict refresh-token reuse detection: two tabs refreshed with the same cookie simultaneously (ADR-017). Confirmed by E2E in about 2 of 3 simultaneous reloads |
 | Timestamps read through Prisma are hours off | The connection isn't in UTC (ADR-018). PrismaService and the seed set `-c TimeZone=UTC`; `db:setup` also makes UTC the DB default. Re-run `npm run db:setup`, and give any new script with its own Prisma client the same option |
 | `db:reset failed: Refusing to reset: host "…" is not local` | By design: `db:reset` only wipes a DB on this machine. Fix `MIGRATION_DATABASE_URL` in `.env` (or the shell's env var, which overrides `.env`) |

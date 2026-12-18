@@ -6,7 +6,7 @@
  * component is in `AuthProvider.tsx`.
  */
 import { createContext, useContext } from 'react';
-import type { AuthUser, LoginRequest, Permission, PinLoginRequest } from '@entrygate/shared';
+import type { AuthUser, LoginRequestInput, Permission } from '@entrygate/shared';
 
 /** `loading` = the silent refresh on page load is still running. */
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
@@ -17,10 +17,11 @@ export interface AuthContextValue {
   status: AuthStatus;
   /** The logged-in user, or null. */
   user: AuthUser | null;
-  /** Staff login (email + password). Resolves with the user; rejects with ApiRequestError. */
-  login: (body: LoginRequest) => Promise<AuthUser>;
-  /** Employee PIN login. Resolves with the user; rejects with ApiRequestError. */
-  pinLogin: (body: PinLoginRequest) => Promise<AuthUser>;
+  /**
+   * The one login (ADR-041): email or mobile number + password (+ organisation after TENANT_REQUIRED). Resolves with the
+   * user; rejects with ApiRequestError.
+   */
+  login: (body: LoginRequestInput) => Promise<AuthUser>;
   /** Logs out on this device and clears cached data. */
   logout: () => Promise<void>;
 }

@@ -20,7 +20,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SchedulerService } from '../src/modules/scheduler/scheduler.service.js';
 import {
   FIXTURE_PASSWORD,
-  FIXTURE_PIN,
   type TenantFixture,
   type TestApp,
   auditRows,
@@ -59,15 +58,9 @@ function vid(invite: Invite, i: number): string {
 }
 
 async function login(email: string): Promise<string> {
-  const res = await request(t.http).post(api('/auth/login')).send({ email, password: FIXTURE_PASSWORD });
-  expect(res.status).toBe(200);
-  return (res.body as { accessToken: string }).accessToken;
-}
-
-async function pinLogin(slug: string, employeeCode: string): Promise<string> {
   const res = await request(t.http)
-    .post(api('/auth/pin-login'))
-    .send({ tenantSlug: slug, employeeCode, pin: FIXTURE_PIN });
+    .post(api('/auth/login'))
+    .send({ email, password: FIXTURE_PASSWORD });
   expect(res.status).toBe(200);
   return (res.body as { accessToken: string }).accessToken;
 }
@@ -77,12 +70,26 @@ async function makeType(code: string, requiresApproval: boolean): Promise<Visito
   const created = await request(t.http)
     .post(api('/admin/visitor-types'))
     .set(bearer(adminA))
-    .send({ code, name: code, color: '#1677FF', photoRequired: false, maxDurationMinutes: 240, isActive: true, sortOrder: 10, requiresApproval });
+    .send({
+      code,
+      name: code,
+      color: '#1677FF',
+      photoRequired: false,
+      maxDurationMinutes: 240,
+      isActive: true,
+      sortOrder: 10,
+      requiresApproval,
+    });
   expect(created.status).toBe(201);
   const published = await request(t.http)
     .put(api(`/admin/visitor-types/${(created.body as VisitorType).id}/form`))
     .set(bearer(adminA))
-    .send({ definition: { consentText: 'I consent.', fields: [{ key: 'company', label: 'Company', type: 'text', required: false }] } });
+    .send({
+      definition: {
+        consentText: 'I consent.',
+        fields: [{ key: 'company', label: 'Company', type: 'text', required: false }],
+      },
+    });
   expect(published.status).toBe(200);
   return published.body as VisitorType;
 }
@@ -114,36 +121,38 @@ function arrive(
   token = guardA,
   gateId = a.gateId,
 ) {
-  return request(t.http)
-    .post(api('/visits'))
-    .set(bearer(token))
-    .set('x-gate-id', gateId)
-    .send({
-      inviteVisitId: visitId,
-      visitorTypeId: type.id,
-      mobile: person.mobile,
-      fullName: person.name,
-      hostEmployeeId: a.host.employeeId,
-      purpose: 'Project review',
-      customData: {},
-      formVersionId: type.form.versionId,
-      consent: true,
-    });
+  return request(t.http).post(api('/visits')).set(bearer(token)).set('x-gate-id', gateId).send({
+    inviteVisitId: visitId,
+    visitorTypeId: type.id,
+    mobile: person.mobile,
+    fullName: person.name,
+    hostEmployeeId: a.host.employeeId,
+    purpose: 'Project review',
+    customData: {},
+    formVersionId: type.form.versionId,
+    consent: true,
+  });
 }
 
 function expected(token: string, query: string, gateId = a.gateId) {
-  return request(t.http).get(api(`/visits/expected${query}`)).set(bearer(token)).set('x-gate-id', gateId);
+  return request(t.http)
+    .get(api(`/visits/expected${query}`))
+    .set(bearer(token))
+    .set('x-gate-id', gateId);
 }
 
 function setConfig(key: string, value: unknown) {
-  return request(t.http).put(api(`/admin/config/${key}`)).set(bearer(adminA)).send({ scopeType: 'TENANT', value });
+  return request(t.http)
+    .put(api(`/admin/config/${key}`))
+    .set(bearer(adminA))
+    .send({ scopeType: 'TENANT', value });
 }
 
 beforeAll(async () => {
   t = await createTestApp();
   a = await createTenantFixture(t.prisma);
   b = await createTenantFixture(t.prisma);
-  // A second host in tenant A (same HOST role and PIN as the fixture host).
+  // A second host in tenant A (same HOST role and password as the fixture host).
   const hostRow = await t.prisma.user.findUniqueOrThrow({ where: { id: a.host.id } });
   const employee2 = uuidv7();
   await t.prisma.employee.create({
@@ -154,9 +163,10 @@ beforeAll(async () => {
       id: uuidv7(),
       tenantId: a.tenantId,
       name: 'Host Two',
+      email: `host2@${a.slug}.test`,
       employeeCode: 'E002',
       employeeId: employee2,
-      pinHash: hostRow.pinHash,
+      passwordHash: hostRow.passwordHash,
       roleId: hostRow.roleId,
       siteIds: [a.siteId],
     },
@@ -166,8 +176,8 @@ beforeAll(async () => {
     login(a.guard.email),
     login(b.guard.email),
     login(b.admin.email),
-    pinLogin(a.slug, 'E001'),
-    pinLogin(a.slug, 'E002'),
+    login(a.host.email),
+    login(`host2@${a.slug}.test`),
   ]);
   guest = await makeType('GUEST', false);
   vendor = await makeType('VENDOR', true);
@@ -205,7 +215,9 @@ describe('create and the expected list', () => {
     expect(text).not.toContain('Escort');
     // Invited visits stay out of the visit log until they arrive.
     const log = await request(t.http).get(api('/visits')).set(bearer(adminA));
-    expect((log.body as { items: VisitSummary[] }).items.some((v) => v.inviteId === invite.id)).toBe(false);
+    expect(
+      (log.body as { items: VisitSummary[] }).items.some((v) => v.inviteId === invite.id),
+    ).toBe(false);
   });
 
   it('the guard sees the full details today, searchable by name, mobile, company', async () => {
@@ -223,11 +235,13 @@ describe('create and the expected list', () => {
       arrival: 'ON_TIME',
     });
     for (const q of ['meera', '9811000201', 'acme']) {
-      const found = (await expected(guardA, `?siteId=${a.siteId}&q=${q}`)).body as ExpectedVisitList;
+      const found = (await expected(guardA, `?siteId=${a.siteId}&q=${q}`))
+        .body as ExpectedVisitList;
       expect(found.items.map((i) => i.name)).toEqual(['Meera Iyer']);
     }
     // Tomorrow's list does not include today's window.
-    const tomorrow = (await expected(guardA, `?siteId=${a.siteId}&date=${siteDate(1)}`)).body as ExpectedVisitList;
+    const tomorrow = (await expected(guardA, `?siteId=${a.siteId}&date=${siteDate(1)}`))
+      .body as ExpectedVisitList;
     expect(tomorrow.items.some((i) => i.inviteId === invite.id)).toBe(false);
   });
 
@@ -238,15 +252,24 @@ describe('create and the expected list', () => {
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ id: p.visitId, status: 'CHECKED_IN', inviteId: invite.id });
     }
-    const detail = await request(t.http).get(api(`/invites/${invite.id}`)).set(bearer(hostA));
+    const detail = await request(t.http)
+      .get(api(`/invites/${invite.id}`))
+      .set(bearer(hostA));
     expect(detail.body).toMatchObject({ status: 'COMPLETED', counts: { arrived: 3, invited: 0 } });
     const rows = await auditRows(t.prisma, a.tenantId);
-    const auto = rows.filter((r) => r.action === 'APPROVAL.AUTO_APPROVED' && r.entityId === people[0]?.visitId);
+    const auto = rows.filter(
+      (r) => r.action === 'APPROVAL.AUTO_APPROVED' && r.entityId === people[0]?.visitId,
+    );
     expect(auto).toHaveLength(1);
     expect(auto[0]?.meta).toMatchObject({ rule: 'invite.autoApprove', inviteId: invite.id });
-    expect(rows.some((r) => r.action === 'INVITE.COMPLETED' && r.entityId === invite.id)).toBe(true);
+    expect(rows.some((r) => r.action === 'INVITE.COMPLETED' && r.entityId === invite.id)).toBe(
+      true,
+    );
     // A second arrival of the same person is refused.
-    const again = await arrive(people[0]?.visitId ?? "", { name: 'Meera Iyer', mobile: '9811000201' });
+    const again = await arrive(people[0]?.visitId ?? '', {
+      name: 'Meera Iyer',
+      mobile: '9811000201',
+    });
     expect([again.status, again.body.code]).toEqual([409, 'INVITE_NOT_ACTIVE']);
   });
 });
@@ -254,8 +277,11 @@ describe('create and the expected list', () => {
 describe('arrival rules', () => {
   it('autoApprove = false → the approval chain runs (PENDING_APPROVAL)', async () => {
     expect((await setConfig('invite.autoApprove', false)).status).toBe(200);
-    const inv = (await createInvite(hostA, [{ name: 'Neha Shah', mobile: '9811000211' }], { visitorTypeId: vendor.id }))
-      .body as Invite;
+    const inv = (
+      await createInvite(hostA, [{ name: 'Neha Shah', mobile: '9811000211' }], {
+        visitorTypeId: vendor.id,
+      })
+    ).body as Invite;
     const res = await arrive(vid(inv, 0), { name: 'Neha Shah', mobile: '9811000211' }, vendor);
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('PENDING_APPROVAL');
@@ -263,9 +289,17 @@ describe('arrival rules', () => {
   });
 
   it('a watchlist BLOCK still blocks an invited visitor', async () => {
-    const inv = (await createInvite(hostA, [{ name: 'Blocked Person', mobile: '9811000221' }])).body as Invite;
+    const inv = (await createInvite(hostA, [{ name: 'Blocked Person', mobile: '9811000221' }]))
+      .body as Invite;
     await t.prisma.watchlistEntry.create({
-      data: { id: uuidv7(), tenantId: a.tenantId, mobile: '9811000221', name: 'Test', reason: 'test', action: 'BLOCK' },
+      data: {
+        id: uuidv7(),
+        tenantId: a.tenantId,
+        mobile: '9811000221',
+        name: 'Test',
+        reason: 'test',
+        action: 'BLOCK',
+      },
     });
     const res = await arrive(vid(inv, 0), { name: 'Blocked Person', mobile: '9811000221' });
     expect([res.status, res.body.code]).toEqual([409, 'WATCHLIST_BLOCKED']);
@@ -274,9 +308,14 @@ describe('arrival rules', () => {
   });
 
   it('refuses a different visitor type, and arrival long before the window', async () => {
-    const inv = (await createInvite(hostA, [{ name: 'Kiran Rao', mobile: '9811000231' }])).body as Invite;
+    const inv = (await createInvite(hostA, [{ name: 'Kiran Rao', mobile: '9811000231' }]))
+      .body as Invite;
     const wrong = await arrive(vid(inv, 0), { name: 'Kiran Rao', mobile: '9811000231' }, vendor);
-    expect([wrong.status, wrong.body.code, wrong.body.details?.field]).toEqual([409, 'INVITE_MISMATCH', 'visitorTypeId']);
+    expect([wrong.status, wrong.body.code, wrong.body.details?.field]).toEqual([
+      409,
+      'INVITE_MISMATCH',
+      'visitorTypeId',
+    ]);
     const later = (
       await createInvite(hostA, [{ name: 'Later Person', mobile: '9811000232' }], {
         expectedFrom: at(24 * 60),
@@ -284,7 +323,11 @@ describe('arrival rules', () => {
       })
     ).body as Invite;
     const early = await arrive(vid(later, 0), { name: 'Later Person', mobile: '9811000232' });
-    expect([early.status, early.body.code, early.body.details?.state]).toEqual([409, 'INVITE_NOT_ARRIVABLE', 'TOO_EARLY']);
+    expect([early.status, early.body.code, early.body.details?.state]).toEqual([
+      409,
+      'INVITE_NOT_ARRIVABLE',
+      'TOO_EARLY',
+    ]);
   });
 
   it('validates the window and invite.maxDaysAhead', async () => {
@@ -326,7 +369,10 @@ describe('edit and cancel', () => {
     expect(one.status).toBe(200);
     expect(one.body).toMatchObject({ status: 'ACTIVE', counts: { cancelled: 1, invited: 1 } });
 
-    const all = await request(t.http).post(api(`/invites/${inv.id}/cancel`)).set(bearer(hostA)).send({ reason: 'Meeting moved' });
+    const all = await request(t.http)
+      .post(api(`/invites/${inv.id}/cancel`))
+      .set(bearer(hostA))
+      .send({ reason: 'Meeting moved' });
     expect(all.status).toBe(200);
     expect(all.body).toMatchObject({ status: 'CANCELLED', counts: { cancelled: 2 } });
     const list = (await expected(guardA, `?siteId=${a.siteId}`)).body as ExpectedVisitList;
@@ -338,11 +384,21 @@ describe('edit and cancel', () => {
 
 describe('permissions and isolation', () => {
   it('a host only sees their own invites; invite.manage sees all; a guard cannot invite', async () => {
-    const inv = (await createInvite(hostA, [{ name: 'Own Guest', mobile: '9811000261' }])).body as Invite;
-    expect((await request(t.http).get(api(`/invites/${inv.id}`)).set(bearer(host2A))).status).toBe(404);
+    const inv = (await createInvite(hostA, [{ name: 'Own Guest', mobile: '9811000261' }]))
+      .body as Invite;
+    expect(
+      (
+        await request(t.http)
+          .get(api(`/invites/${inv.id}`))
+          .set(bearer(host2A))
+      ).status,
+    ).toBe(404);
     const mine2 = await request(t.http).get(api('/invites/mine')).set(bearer(host2A));
     expect((mine2.body as { items: Invite[] }).items).toHaveLength(0);
-    const cancel = await request(t.http).post(api(`/invites/${inv.id}/cancel`)).set(bearer(host2A)).send({});
+    const cancel = await request(t.http)
+      .post(api(`/invites/${inv.id}/cancel`))
+      .set(bearer(host2A))
+      .send({});
     expect(cancel.status).toBe(404);
     expect((await request(t.http).get(api('/invites')).set(bearer(host2A))).status).toBe(403);
     // Host two may not invite on host one's behalf.
@@ -352,12 +408,21 @@ describe('permissions and isolation', () => {
     expect(behalf.status).toBe(403);
     const all = await request(t.http).get(api('/invites')).set(bearer(adminA));
     expect((all.body as { items: Invite[] }).items.some((i) => i.id === inv.id)).toBe(true);
-    expect((await createInvite(guardA, [{ name: 'G Person', mobile: '9811000263' }])).status).toBe(403);
+    expect((await createInvite(guardA, [{ name: 'G Person', mobile: '9811000263' }])).status).toBe(
+      403,
+    );
   });
 
   it('another tenant sees nothing and cannot arrive an invited visitor', async () => {
-    const inv = (await createInvite(hostA, [{ name: 'Iso Person', mobile: '9811000271' }])).body as Invite;
-    expect((await request(t.http).get(api(`/invites/${inv.id}`)).set(bearer(adminB))).status).toBe(404);
+    const inv = (await createInvite(hostA, [{ name: 'Iso Person', mobile: '9811000271' }]))
+      .body as Invite;
+    expect(
+      (
+        await request(t.http)
+          .get(api(`/invites/${inv.id}`))
+          .set(bearer(adminB))
+      ).status,
+    ).toBe(404);
     const list = (await expected(guardB, '', b.gateId)).body as ExpectedVisitList;
     expect(list.items).toHaveLength(0);
     const foreignArrival = await request(t.http)
@@ -383,13 +448,22 @@ describe('permissions and isolation', () => {
 
 describe('no-show job', () => {
   it('marks people who never came NO_SHOW and expires the invite after the late grace', async () => {
-    const inv = (await createInvite(hostA, [{ name: 'Never Came', mobile: '9811000281' }], { expectedTo: at(30) }))
-      .body as Invite;
-    const queued = await request(t.http).post(api('/admin/jobs/INVITE_EXPIRY/run')).set(bearer(adminA));
+    const inv = (
+      await createInvite(hostA, [{ name: 'Never Came', mobile: '9811000281' }], {
+        expectedTo: at(30),
+      })
+    ).body as Invite;
+    const queued = await request(t.http)
+      .post(api('/admin/jobs/INVITE_EXPIRY/run'))
+      .set(bearer(adminA));
     expect(queued.status).toBeLessThan(300);
     const scheduler = t.app.get(SchedulerService);
     // Past the window + the default 240-minute late grace.
-    await scheduler.tick({ asOf: new Date(Date.now() + (30 + 241) * MIN), skipPlan: true, tenantId: a.tenantId });
+    await scheduler.tick({
+      asOf: new Date(Date.now() + (30 + 241) * MIN),
+      skipPlan: true,
+      tenantId: a.tenantId,
+    });
     const visit = await t.prisma.visit.findUniqueOrThrow({ where: { id: vid(inv, 0) } });
     expect(visit.status).toBe('NO_SHOW');
     const row = await t.prisma.invite.findUniqueOrThrow({ where: { id: inv.id } });

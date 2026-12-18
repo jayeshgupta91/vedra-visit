@@ -2,56 +2,47 @@
  * @file features/admin/users/usersModel.ts
  * @module web/features/admin/users
  *
- * Pure logic behind the Users & hosts screen (ADR-025), kept out of the components so it is unit
- * tested without a DOM:
+ * Pure logic behind the Users screen (ADR-041: ONE list of people who can sign in), kept out of
+ * the components so it is unit tested without a DOM:
  *   - turning form text into the request bodies and validating them with the SHARED Zod schemas
  *     (the same ones the API enforces), then mapping every issue to a plain-language label key;
- *   - the live password / PIN policy checklist, derived from `NewPasswordSchema` / `NewPinSchema`;
+ *   - the live password policy checklist, derived from `NewPasswordSchema`;
  *   - mapping server validation details (`400 VALIDATION_FAILED`) back onto form fields;
  *   - the strong-password generator (Web Crypto, no ambiguous characters);
- *   - the status of a staff login and the "is this my own row" protection.
+ *   - the status of a user and the "is this my own row" protection;
+ *   - whether a role can approve (the "this host cannot approve" warning).
  * Nothing here logs or stores a secret.
  */
 import {
-  CreateEmployeeSchema,
-  CreateStaffUserSchema,
+  CreateAdminUserSchema,
+  DEFAULT_ROLE_PERMISSIONS,
   NewPasswordSchema,
-  NewPinSchema,
-  UpdateEmployeeSchema,
-  UpdateStaffUserSchema,
-  type CreateEmployee,
-  type CreateStaffUser,
-  type StaffUser,
-  type UpdateEmployee,
-  type UpdateStaffUser,
+  UpdateAdminUserSchema,
+  type AdminUser,
+  type CreateAdminUser,
+  type RoleCode,
+  type UpdateAdminUser,
 } from '@entrygate/shared';
 import { ApiRequestError } from '@/api/client';
 import type { LabelKey } from '@/i18n/en';
 
-/** Text state of the staff form (all strings; empty = not given). */
-export interface StaffFormValues {
+/** Text state of the user form (all strings; empty = not given). */
+export interface UserFormValues {
   name: string;
   email: string;
   phone: string;
+  /** Optional employee (HR) code of the host record; the API makes one up when empty. */
   employeeCode: string;
   roleId: string | undefined;
   siteIds: string[];
-  /** "Also a host": the linked employee's id, or null for none (ADR-039). */
-  employeeId: string | null;
-  password: string;
-  pin: string;
-}
-
-/** Text state of the employee form. */
-export interface EmployeeFormValues {
-  code: string;
-  name: string;
-  phone: string;
-  email: string;
+  /** The "Receives visitors" switch (the user is a host). */
+  receivesVisitors: boolean;
+  homeSiteId: string | undefined;
   department: string;
-  siteId: string | undefined;
+  /** The manager's employee id (another host). */
   managerId: string | undefined;
-  pin: string;
+  /** Create only; empty = no password yet (needs an email or a mobile number to sign in). */
+  password: string;
 }
 
 /** Field name to label key of its error. */
@@ -60,30 +51,37 @@ export type FieldErrors = Readonly<Record<string, LabelKey>>;
 /** Result of validating a form. */
 export type Validated<T> = { ok: true; data: T } | { ok: false; errors: FieldErrors };
 
-/** Empty staff form. */
-export const EMPTY_STAFF_FORM: StaffFormValues = {
+/** Empty user form. */
+export const EMPTY_USER_FORM: UserFormValues = {
   name: '',
   email: '',
   phone: '',
   employeeCode: '',
   roleId: undefined,
   siteIds: [],
-  employeeId: null,
+  receivesVisitors: false,
+  homeSiteId: undefined,
+  department: '',
+  managerId: undefined,
   password: '',
-  pin: '',
 };
 
-/** Empty employee form. */
-export const EMPTY_EMPLOYEE_FORM: EmployeeFormValues = {
-  code: '',
-  name: '',
-  phone: '',
-  email: '',
-  department: '',
-  siteId: undefined,
-  managerId: undefined,
-  pin: '',
-};
+/** The form values of a saved user (for the edit drawer). */
+export function formFromUser(user: AdminUser): UserFormValues {
+  return {
+    name: user.name,
+    email: user.email ?? '',
+    phone: user.phone ?? '',
+    employeeCode: user.employeeCode ?? '',
+    roleId: user.role.id,
+    siteIds: user.sites.map((s) => s.id),
+    receivesVisitors: user.receivesVisitors,
+    homeSiteId: user.homeSite?.id,
+    department: user.department ?? '',
+    managerId: user.manager?.id,
+    password: '',
+  };
+}
 
 /** Trimmed text, or undefined when blank (the schemas treat "absent" and "" differently). */
 const text = (value: string): string | undefined => {
@@ -100,12 +98,12 @@ const MESSAGE_KEYS: Readonly<Record<string, LabelKey>> = {
   'At least 10 characters': 'users.rule.length',
   'Include a letter': 'users.rule.letter',
   'Include a digit': 'users.rule.digit',
-  'The PIN is 4 to 8 digits': 'users.rule.pin',
-  'Email is needed for a password login': 'users.err.emailForPassword',
-  'Employee code is needed for a PIN login': 'users.err.codeForPin',
-  'Give email + password, or employee code + PIN': 'users.err.loginMethod',
+  'Give an email or a mobile number so the user can sign in, or turn on "Receives visitors"':
+    'users.err.loginMethod',
+  'A password needs an email or a mobile number to sign in with': 'users.err.passwordNeedsContact',
+  'Enter a valid 10-digit mobile number': 'users.err.phone',
+  'The home site must be one of the allowed sites': 'users.err.homeSite',
   'Choose at least one site': 'users.err.sites',
-  'Enter a 10-digit mobile number': 'users.err.phone',
   'Letters, digits and dashes only': 'users.err.code',
 };
 
@@ -115,14 +113,12 @@ const FIELD_KEYS: Readonly<Record<string, LabelKey>> = {
   email: 'users.err.email',
   phone: 'users.err.phone',
   employeeCode: 'users.err.code',
-  code: 'users.err.code',
   roleId: 'users.err.role',
   siteIds: 'users.err.sites',
-  siteId: 'users.err.site',
+  homeSiteId: 'users.err.homeSite',
   department: 'users.err.department',
   managerId: 'users.err.manager',
   password: 'users.err.password',
-  pin: 'users.err.pin',
 };
 
 /** Label key for one issue of one field. */
@@ -143,73 +139,47 @@ function collect(
 }
 
 /**
- * Builds and validates the "create staff login" body.
+ * The profile part of the body, shared by create and update. Host details are sent whenever
+ * they are filled in (also with the switch OFF) so turning "Receives visitors" off and on again
+ * does not lose the department or manager; the home site is dropped when it is not one of the
+ * allowed sites any more.
+ */
+function profileBody(v: UserFormValues) {
+  const homeSiteId =
+    v.homeSiteId !== undefined && v.siteIds.includes(v.homeSiteId) ? v.homeSiteId : undefined;
+  return {
+    name: v.name,
+    email: text(v.email),
+    phone: text(v.phone),
+    employeeCode: text(v.employeeCode),
+    roleId: v.roleId ?? '',
+    siteIds: v.siteIds,
+    receivesVisitors: v.receivesVisitors,
+    ...(homeSiteId ? { homeSiteId } : {}),
+    department: text(v.department),
+    managerId: v.managerId,
+  };
+}
+
+/**
+ * Builds and validates the "create user" body.
  *
  * @param v - Form text.
- * @returns The parsed body (codes upper-cased, emails lower-cased by the schema) or field errors.
+ * @returns The parsed body (mobile normalised to 10 digits, code upper-cased, email lower-cased by the schema) or field errors.
  */
-export function validateStaffCreate(v: StaffFormValues): Validated<CreateStaffUser> {
-  const parsed = CreateStaffUserSchema.safeParse({
-    name: v.name,
-    email: text(v.email),
-    phone: text(v.phone),
-    employeeCode: text(v.employeeCode),
-    roleId: v.roleId ?? '',
-    siteIds: v.siteIds,
-    // Create: only a chosen employee is sent (absent = not a host).
-    ...(v.employeeId ? { employeeId: v.employeeId } : {}),
+export function validateUserCreate(v: UserFormValues): Validated<CreateAdminUser> {
+  const parsed = CreateAdminUserSchema.safeParse({
+    ...profileBody(v),
     password: v.password === '' ? undefined : v.password,
-    pin: text(v.pin),
   });
   return parsed.success
     ? { ok: true, data: parsed.data }
     : { ok: false, errors: collect(parsed.error.issues) };
 }
 
-/** Builds and validates the "edit staff login" body (no secrets). */
-export function validateStaffUpdate(v: StaffFormValues): Validated<UpdateStaffUser> {
-  const parsed = UpdateStaffUserSchema.safeParse({
-    name: v.name,
-    email: text(v.email),
-    phone: text(v.phone),
-    employeeCode: text(v.employeeCode),
-    roleId: v.roleId ?? '',
-    siteIds: v.siteIds,
-    // Update: always explicit; null unlinks, an id links or keeps the link.
-    employeeId: v.employeeId,
-  });
-  return parsed.success
-    ? { ok: true, data: parsed.data }
-    : { ok: false, errors: collect(parsed.error.issues) };
-}
-
-/** Builds and validates the "create employee" body. */
-export function validateEmployeeCreate(v: EmployeeFormValues): Validated<CreateEmployee> {
-  const parsed = CreateEmployeeSchema.safeParse({
-    code: v.code,
-    name: v.name,
-    phone: text(v.phone),
-    email: text(v.email),
-    department: text(v.department),
-    siteId: v.siteId ?? '',
-    managerId: v.managerId,
-    pin: text(v.pin),
-  });
-  return parsed.success
-    ? { ok: true, data: parsed.data }
-    : { ok: false, errors: collect(parsed.error.issues) };
-}
-
-/** Builds and validates the "edit employee" body (the code is the login id and cannot change). */
-export function validateEmployeeUpdate(v: EmployeeFormValues): Validated<UpdateEmployee> {
-  const parsed = UpdateEmployeeSchema.safeParse({
-    name: v.name,
-    phone: text(v.phone),
-    email: text(v.email),
-    department: text(v.department),
-    siteId: v.siteId ?? '',
-    managerId: v.managerId,
-  });
+/** Builds and validates the "edit user" body (no secrets; the API replaces the whole profile). */
+export function validateUserUpdate(v: UserFormValues): Validated<UpdateAdminUser> {
+  const parsed = UpdateAdminUserSchema.safeParse(profileBody(v));
   return parsed.success
     ? { ok: true, data: parsed.data }
     : { ok: false, errors: collect(parsed.error.issues) };
@@ -239,11 +209,6 @@ export function passwordChecks(value: string): PolicyCheck[] {
     key: MESSAGE_KEYS[message] ?? 'users.err.password',
     ok: !failing.has(message),
   }));
-}
-
-/** True when `value` satisfies the PIN policy (4 to 8 digits). */
-export function isValidPin(value: string): boolean {
-  return NewPinSchema.safeParse(value).success;
 }
 
 /** True when `value` satisfies the password policy. */
@@ -286,13 +251,21 @@ export function generatePassword(length = 14): string {
   return chars.join('');
 }
 
-/** Status shown in the staff table. A deactivated user is "inactive" even if also locked. */
-export type StaffStatus = 'active' | 'inactive' | 'locked';
+/** Status shown in the users table. */
+export type UserStatus = 'active' | 'inactive' | 'locked' | 'noPassword' | 'cannotSignIn';
 
-/** Staff status from the API flags. */
-export function staffStatus(user: Pick<StaffUser, 'isActive' | 'isLocked'>): StaffStatus {
+/**
+ * Status from the API flags. A deactivated user is "inactive" even if also locked. An active user
+ * with neither an email nor a mobile number "cannot sign in" (typically a host the gate can pick);
+ * one with a contact but no password is "no password", so an admin knows to set one.
+ */
+export function userStatus(
+  user: Pick<AdminUser, 'isActive' | 'isLocked' | 'hasPassword' | 'email' | 'phone'>,
+): UserStatus {
   if (!user.isActive) return 'inactive';
-  return user.isLocked ? 'locked' : 'active';
+  if (user.isLocked) return 'locked';
+  if (!user.email && !user.phone) return 'cannotSignIn';
+  return user.hasPassword ? 'active' : 'noPassword';
 }
 
 /**
@@ -301,6 +274,26 @@ export function staffStatus(user: Pick<StaffUser, 'isActive' | 'isLocked'>): Sta
  */
 export function isOwnAccount(rowId: string, currentUserId: string | undefined): boolean {
   return currentUserId !== undefined && rowId === currentUserId;
+}
+
+/**
+ * Can the chosen role answer approval requests? System roles are known from the shared defaults;
+ * a custom role keeps the server's answer for the stored role (`canApprove`). Used for the warning
+ * on a host whose role cannot approve.
+ *
+ * @param roleCode - Code of the chosen role.
+ * @param roleId - Id of the chosen role.
+ * @param saved - The user being edited, if any.
+ * @returns True / false when known; undefined for a new custom role (nothing to say yet).
+ */
+export function roleCanApprove(
+  roleCode: string | undefined,
+  roleId: string | undefined,
+  saved: Pick<AdminUser, 'role' | 'canApprove'> | undefined,
+): boolean | undefined {
+  const systemPerms = roleCode ? DEFAULT_ROLE_PERMISSIONS[roleCode as RoleCode] : undefined;
+  if (systemPerms) return systemPerms.includes('approval.decide');
+  return saved && roleId === saved.role.id ? saved.canApprove : undefined;
 }
 
 /**
@@ -330,48 +323,25 @@ export function serverFieldErrors(error: unknown): FieldErrors {
  * Which form field a business error code belongs to, so the message appears next to the input
  * the admin has to change (instead of only in a banner). Codes not listed show as a banner.
  */
-export function fieldOfErrorCode(
-  code: string,
-  form: 'staff' | 'employee' = 'staff',
-): string | undefined {
+export function fieldOfErrorCode(code: string): string | undefined {
   switch (code) {
     case 'EMAIL_TAKEN':
       return 'email';
+    case 'PHONE_TAKEN':
+      return 'phone';
     case 'EMPLOYEE_CODE_TAKEN':
-      return form === 'staff' ? 'employeeCode' : 'code';
+      return 'employeeCode';
     case 'ROLE_NOT_ASSIGNABLE':
       return 'roleId';
     case 'SITE_NOT_FOUND':
-      return form === 'staff' ? 'siteIds' : 'siteId';
+      return 'siteIds';
     case 'MANAGER_NOT_FOUND':
-      return 'managerId';
-    case 'PIN_NEEDS_EMPLOYEE_CODE':
-      return 'pin';
-    case 'PASSWORD_NEEDS_EMAIL':
-      return 'email';
     case 'MANAGER_CYCLE':
       return 'managerId';
     case 'LOGIN_METHOD_REQUIRED':
-      return 'password';
+    case 'PASSWORD_NEEDS_EMAIL':
+      return 'email';
     default:
       return undefined;
   }
-}
-
-/**
- * Which logins an edit would remove. The API treats PUT as a full replacement: clearing the email
- * also removes the password login, clearing the employee code removes the PIN login (and the
- * user's sessions are revoked), so the edit drawer warns before it happens.
- *
- * @param user - The saved user.
- * @param values - The form as edited.
- */
-export function clearedLogins(
-  user: Pick<StaffUser, 'email' | 'employeeCode' | 'hasPassword' | 'hasPin'>,
-  values: Pick<StaffFormValues, 'email' | 'employeeCode'>,
-): { password: boolean; pin: boolean } {
-  return {
-    password: user.hasPassword && !!user.email && values.email.trim() === '',
-    pin: user.hasPin && !!user.employeeCode && values.employeeCode.trim() === '',
-  };
 }

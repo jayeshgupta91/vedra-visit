@@ -46,21 +46,26 @@ const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 const STEPS = ['MOBILE', 'TYPE', 'FORM', 'HOST', 'REVIEW'].map((id) => ({ id, required: true }));
 
 async function login(email: string): Promise<string> {
-  const res = await request(t.http).post(api('/auth/login')).send({ email, password: FIXTURE_PASSWORD });
+  const res = await request(t.http)
+    .post(api('/auth/login'))
+    .send({ email, password: FIXTURE_PASSWORD });
   expect(res.status).toBe(200);
   return (res.body as { accessToken: string }).accessToken;
 }
 
 const adminReq = {
   get: (path: string) => request(t.http).get(api(path)).set(bearer(admin)),
-  post: (path: string, body: object = {}) => request(t.http).post(api(path)).set(bearer(admin)).send(body),
+  post: (path: string, body: object = {}) =>
+    request(t.http).post(api(path)).set(bearer(admin)).send(body),
   put: (path: string, body: object) => request(t.http).put(api(path)).set(bearer(admin)).send(body),
   del: (path: string) => request(t.http).delete(api(path)).set(bearer(admin)),
 };
 
 async function currentType(): Promise<VisitorType> {
   const list = await request(t.http).get(api('/visitor-types')).set(bearer(guard));
-  const items = (Array.isArray(list.body) ? list.body : (list.body as { items: VisitorType[] }).items) as VisitorType[];
+  const items = (
+    Array.isArray(list.body) ? list.body : (list.body as { items: VisitorType[] }).items
+  ) as VisitorType[];
   return items.find((v) => v.id === vendor.id) as VisitorType;
 }
 
@@ -121,7 +126,10 @@ describe('rule tester', () => {
       data: { visit: { typeCode: 'VENDOR' } },
     });
     expect(ok.body).toEqual({ valid: true, issues: [], result: true, matches: true });
-    const guardTry = await request(t.http).post(api('/admin/rules/test')).set(bearer(guard)).send({ rule: true });
+    const guardTry = await request(t.http)
+      .post(api('/admin/rules/test'))
+      .set(bearer(guard))
+      .send({ rule: true });
     expect(guardTry.status).toBe(403);
   });
 });
@@ -144,8 +152,10 @@ describe('forms draft → publish and showIf parity', () => {
   it('saves, publishes and lists versions', async () => {
     const before = await adminReq.get(`/admin/forms/${vendor.id}`);
     expect(before.status).toBe(200);
-    expect((before.body as FormAdmin)).toMatchObject({ draft: null, published: { version: 1 } });
-    expect((await adminReq.post(`/admin/forms/${vendor.id}/publish`)).body.code).toBe('FORM_NO_DRAFT');
+    expect(before.body as FormAdmin).toMatchObject({ draft: null, published: { version: 1 } });
+    expect((await adminReq.post(`/admin/forms/${vendor.id}/publish`)).body.code).toBe(
+      'FORM_NO_DRAFT',
+    );
     const unknownOp = await adminReq.put(`/admin/forms/${vendor.id}/draft`, {
       definition: { ...definition, fields: [{ ...definition.fields[1], showIf: { eval: [] } }] },
     });
@@ -159,21 +169,35 @@ describe('forms draft → publish and showIf parity', () => {
     expect(published.status).toBe(200);
     expect(published.body).toMatchObject({ draft: null, published: { version: 2 } });
     const versions = await adminReq.get(`/admin/forms/${vendor.id}/versions`);
-    expect((versions.body as { items: Array<{ version: number }> }).items.map((v) => v.version)).toEqual([2, 1]);
+    expect(
+      (versions.body as { items: Array<{ version: number }> }).items.map((v) => v.version),
+    ).toEqual([2, 1]);
     // Discard: save another draft, then drop it.
-    expect((await adminReq.put(`/admin/forms/${vendor.id}/draft`, { definition: { ...definition, fields: [] } })).status).toBe(200);
+    expect(
+      (
+        await adminReq.put(`/admin/forms/${vendor.id}/draft`, {
+          definition: { ...definition, fields: [] },
+        })
+      ).status,
+    ).toBe(200);
     expect((await adminReq.del(`/admin/forms/${vendor.id}/draft`)).body.draft).toBeNull();
     expect((await adminReq.del(`/admin/forms/${vendor.id}/draft`)).body.code).toBe('FORM_NO_DRAFT');
     const actions = (await auditRows(t.prisma, a.tenantId)).map((r) => r.action);
     expect(actions).toEqual(
-      expect.arrayContaining(['CONFIG.FORM_DRAFT_SAVED', 'CONFIG.FORM_PUBLISHED', 'CONFIG.FORM_DRAFT_DISCARDED']),
+      expect.arrayContaining([
+        'CONFIG.FORM_DRAFT_SAVED',
+        'CONFIG.FORM_PUBLISHED',
+        'CONFIG.FORM_DRAFT_DISCARDED',
+      ]),
     );
   });
 
   it('POST /visits ignores hidden fields and requires shown ones', async () => {
     const hidden = await checkIn({ carriesLaptop: false, laptopSerial: 'SHOULD-BE-DROPPED' });
     expect(hidden.status).toBe(201);
-    const row = await t.prisma.visit.findUniqueOrThrow({ where: { id: (hidden.body as VisitSummary).id } });
+    const row = await t.prisma.visit.findUniqueOrThrow({
+      where: { id: (hidden.body as VisitSummary).id },
+    });
     expect(row.customData).toEqual({ carriesLaptop: false });
     const missing = await checkIn({ carriesLaptop: true });
     expect(missing.status).toBe(400);
@@ -187,12 +211,21 @@ describe('check-in flows', () => {
   let typeFlow: CheckinFlow;
 
   it('falls back to the built-in flow, then resolves the most specific one', async () => {
-    const none = await request(t.http).get(api('/checkin-flow')).set(bearer(guard)).set('x-gate-id', a.gateId);
+    const none = await request(t.http)
+      .get(api('/checkin-flow'))
+      .set(bearer(guard))
+      .set('x-gate-id', a.gateId);
     expect(none.body).toMatchObject({ flowId: null, version: null });
-    const created = await adminReq.post('/admin/checkin-flows', { name: 'Default', definition: { steps: STEPS } });
+    const created = await adminReq.post('/admin/checkin-flows', {
+      name: 'Default',
+      definition: { steps: STEPS },
+    });
     expect(created.status).toBe(201);
     tenantFlow = created.body as CheckinFlow;
-    const dup = await adminReq.post('/admin/checkin-flows', { name: 'Dup', definition: { steps: STEPS } });
+    const dup = await adminReq.post('/admin/checkin-flows', {
+      name: 'Dup',
+      definition: { steps: STEPS },
+    });
     expect([dup.status, dup.body.code]).toEqual([409, 'FLOW_SCOPE_TAKEN']);
     const invalid = await adminReq.post('/admin/checkin-flows', {
       name: 'Bad',
@@ -204,7 +237,9 @@ describe('check-in flows', () => {
       name: 'Vendor at HQ',
       visitorTypeId: vendor.id,
       siteId: a.siteId,
-      definition: { steps: [...STEPS.slice(0, 2), { id: 'ID_PROOF', required: true }, ...STEPS.slice(2)] },
+      definition: {
+        steps: [...STEPS.slice(0, 2), { id: 'ID_PROOF', required: true }, ...STEPS.slice(2)],
+      },
     });
     expect(typed.status).toBe(201);
     typeFlow = typed.body as CheckinFlow;
@@ -213,35 +248,59 @@ describe('check-in flows', () => {
       .set(bearer(guard))
       .set('x-gate-id', a.gateId);
     expect(forType.body).toMatchObject({ flowId: typeFlow.id, version: 1 });
-    const generic = await request(t.http).get(api('/checkin-flow')).set(bearer(guard)).set('x-gate-id', a.gateId);
+    const generic = await request(t.http)
+      .get(api('/checkin-flow'))
+      .set(bearer(guard))
+      .set('x-gate-id', a.gateId);
     expect(generic.body).toMatchObject({ flowId: tenantFlow.id });
   });
 
   it('records the flow on the visit; publish and rollback bump the version', async () => {
     const visit = await checkIn({ carriesLaptop: false });
     expect(visit.status).toBe(201);
-    const row = await t.prisma.visit.findUniqueOrThrow({ where: { id: (visit.body as VisitSummary).id } });
+    const row = await t.prisma.visit.findUniqueOrThrow({
+      where: { id: (visit.body as VisitSummary).id },
+    });
     expect([row.checkinFlowId, row.flowVersion]).toEqual([typeFlow.id, 1]);
 
-    const newDef = { steps: [...STEPS.slice(0, 2), { id: 'PHOTO', required: false }, ...STEPS.slice(2)] };
-    expect((await adminReq.put(`/admin/checkin-flows/${typeFlow.id}/draft`, { definition: newDef })).status).toBe(200);
+    const newDef = {
+      steps: [...STEPS.slice(0, 2), { id: 'PHOTO', required: false }, ...STEPS.slice(2)],
+    };
+    expect(
+      (await adminReq.put(`/admin/checkin-flows/${typeFlow.id}/draft`, { definition: newDef }))
+        .status,
+    ).toBe(200);
     const pub = await adminReq.post(`/admin/checkin-flows/${typeFlow.id}/publish`);
     expect(pub.body).toMatchObject({ version: 2, draftDefinition: null });
-    expect((await adminReq.post(`/admin/checkin-flows/${typeFlow.id}/publish`)).body.code).toBe('FLOW_NO_DRAFT');
+    expect((await adminReq.post(`/admin/checkin-flows/${typeFlow.id}/publish`)).body.code).toBe(
+      'FLOW_NO_DRAFT',
+    );
     const versions = await adminReq.get(`/admin/checkin-flows/${typeFlow.id}/versions`);
-    expect((versions.body as { items: Array<{ version: number }> }).items.map((v) => v.version)).toEqual([2, 1]);
+    expect(
+      (versions.body as { items: Array<{ version: number }> }).items.map((v) => v.version),
+    ).toEqual([2, 1]);
 
-    const history = await adminReq.get(`/admin/config/history?entity=CheckinFlow&entityId=${typeFlow.id}`);
-    const createdRow = (history.body as ConfigHistoryPage).items.find((i) => i.action === 'CREATED');
+    const history = await adminReq.get(
+      `/admin/config/history?entity=CheckinFlow&entityId=${typeFlow.id}`,
+    );
+    const createdRow = (history.body as ConfigHistoryPage).items.find(
+      (i) => i.action === 'CREATED',
+    );
     expect(createdRow?.canRollback).toBe(true);
-    const rb = await adminReq.post('/admin/config/rollback', { historyId: createdRow?.id, reason: 'ID proof only again' });
+    const rb = await adminReq.post('/admin/config/rollback', {
+      historyId: createdRow?.id,
+      reason: 'ID proof only again',
+    });
     expect(rb.status).toBe(200);
     const flows = await adminReq.get('/admin/checkin-flows');
     const after = (flows.body.items as CheckinFlow[]).find((f) => f.id === typeFlow.id);
     expect(after?.version).toBe(3);
     expect(after?.definition.steps.map((s) => s.id)).toContain('ID_PROOF');
 
-    expect((await adminReq.post(`/admin/checkin-flows/${typeFlow.id}/status`, { isActive: false })).status).toBe(200);
+    expect(
+      (await adminReq.post(`/admin/checkin-flows/${typeFlow.id}/status`, { isActive: false }))
+        .status,
+    ).toBe(200);
     const fallback = await request(t.http)
       .get(api(`/checkin-flow?visitorTypeId=${vendor.id}`))
       .set(bearer(guard))
@@ -264,19 +323,41 @@ describe('badge templates', () => {
     const first = await adminReq.post('/admin/badge-templates', body);
     expect(first.status).toBe(201);
     expect(first.body).toMatchObject({ isDefault: true, version: 1 });
-    expect((await adminReq.post('/admin/badge-templates', body)).body.code).toBe('BADGE_TEMPLATE_NAME_TAKEN');
-    const second = await adminReq.post('/admin/badge-templates', { ...body, name: 'Large', paper: 'A6' });
-    expect(second.body.isDefault).toBe(false);
-    const off = await adminReq.post(`/admin/badge-templates/${first.body.id}/status`, { isActive: false });
-    expect(off.body.code).toBe('BADGE_TEMPLATE_IS_DEFAULT');
-    expect((await adminReq.post(`/admin/badge-templates/${second.body.id}/default`)).body.isDefault).toBe(true);
-    const print = await request(t.http).get(api(`/badge-template?visitorTypeId=${vendor.id}`)).set(bearer(guard));
-    expect(print.body).toMatchObject({ id: second.body.id, paper: 'A6' });
-    const upd = await adminReq.put(`/admin/badge-templates/${second.body.id}`, { ...body, name: 'Large', copies: 2 });
-    expect(upd.body).toMatchObject({ version: 2, copies: 2 });
-    expect((await adminReq.put(`/admin/badge-templates/${second.body.id}`, { ...body, name: 'Large', copies: 2 })).body.code).toBe(
-      'BADGE_TEMPLATE_UNCHANGED',
+    expect((await adminReq.post('/admin/badge-templates', body)).body.code).toBe(
+      'BADGE_TEMPLATE_NAME_TAKEN',
     );
+    const second = await adminReq.post('/admin/badge-templates', {
+      ...body,
+      name: 'Large',
+      paper: 'A6',
+    });
+    expect(second.body.isDefault).toBe(false);
+    const off = await adminReq.post(`/admin/badge-templates/${first.body.id}/status`, {
+      isActive: false,
+    });
+    expect(off.body.code).toBe('BADGE_TEMPLATE_IS_DEFAULT');
+    expect(
+      (await adminReq.post(`/admin/badge-templates/${second.body.id}/default`)).body.isDefault,
+    ).toBe(true);
+    const print = await request(t.http)
+      .get(api(`/badge-template?visitorTypeId=${vendor.id}`))
+      .set(bearer(guard));
+    expect(print.body).toMatchObject({ id: second.body.id, paper: 'A6' });
+    const upd = await adminReq.put(`/admin/badge-templates/${second.body.id}`, {
+      ...body,
+      name: 'Large',
+      copies: 2,
+    });
+    expect(upd.body).toMatchObject({ version: 2, copies: 2 });
+    expect(
+      (
+        await adminReq.put(`/admin/badge-templates/${second.body.id}`, {
+          ...body,
+          name: 'Large',
+          copies: 2,
+        })
+      ).body.code,
+    ).toBe('BADGE_TEMPLATE_UNCHANGED');
   });
 });
 
@@ -285,16 +366,27 @@ describe('lookups, labels and badge number format', () => {
     const list = await adminReq.post('/admin/lookups', { code: 'purpose', name: 'Purpose' });
     expect(list.status).toBe(201);
     expect((list.body as LookupList).code).toBe('PURPOSE');
-    const withItem = await adminReq.post(`/admin/lookups/${list.body.id}/items`, { code: 'DELIVERY', label: 'Delivery' });
+    const withItem = await adminReq.post(`/admin/lookups/${list.body.id}/items`, {
+      code: 'DELIVERY',
+      label: 'Delivery',
+    });
     expect(withItem.status).toBe(201);
     const item = (withItem.body as LookupList).items?.[0];
-    const dupItem = await adminReq.post(`/admin/lookups/${list.body.id}/items`, { code: 'DELIVERY', label: 'Again' });
+    const dupItem = await adminReq.post(`/admin/lookups/${list.body.id}/items`, {
+      code: 'DELIVERY',
+      label: 'Again',
+    });
     expect(dupItem.body.code).toBe('LOOKUP_ITEM_CODE_TAKEN');
     const visit = await checkIn({ carriesLaptop: false }, { purposeItemId: item?.id });
     expect(visit.status).toBe(201);
-    const row = await t.prisma.visit.findUniqueOrThrow({ where: { id: (visit.body as VisitSummary).id } });
+    const row = await t.prisma.visit.findUniqueOrThrow({
+      where: { id: (visit.body as VisitSummary).id },
+    });
     expect(row.purposeItemId).toBe(item?.id);
-    const bad = await checkIn({ carriesLaptop: false }, { purposeItemId: '00000000-0000-4000-8000-000000000000' });
+    const bad = await checkIn(
+      { carriesLaptop: false },
+      { purposeItemId: '00000000-0000-4000-8000-000000000000' },
+    );
     expect([bad.status, bad.body.code]).toEqual([400, 'PURPOSE_NOT_FOUND']);
     const snap = await request(t.http).get(api('/config/snapshot')).set(bearer(guard));
     const purpose = (snap.body as ConfigSnapshot).lookups.find((l) => l.code === 'PURPOSE');
@@ -302,11 +394,21 @@ describe('lookups, labels and badge number format', () => {
   });
 
   it('label overrides reach the snapshot', async () => {
-    const set = await adminReq.put('/admin/labels', { locale: 'en', key: 'visitor.singular', text: 'Guest' });
+    const set = await adminReq.put('/admin/labels', {
+      locale: 'en',
+      key: 'visitor.singular',
+      text: 'Guest',
+    });
     expect(set.status).toBe(200);
-    expect((await adminReq.put('/admin/labels', { locale: 'en', key: 'visitor.singular', text: 'Guest' })).body.code).toBe(
-      'LABEL_UNCHANGED',
-    );
+    expect(
+      (
+        await adminReq.put('/admin/labels', {
+          locale: 'en',
+          key: 'visitor.singular',
+          text: 'Guest',
+        })
+      ).body.code,
+    ).toBe('LABEL_UNCHANGED');
     const snap = await request(t.http).get(api('/config/snapshot')).set(bearer(guard));
     expect((snap.body as ConfigSnapshot).labels.en?.['visitor.singular']).toBe('Guest');
     expect((await adminReq.del('/admin/labels/en/visitor.singular')).status).toBe(204);
@@ -348,7 +450,16 @@ describe('lookups, labels and badge number format', () => {
       distinct: ['entity'],
     });
     expect(entities.map((e) => e.entity).sort()).toEqual(
-      ['BadgeTemplate', 'CheckinFlow', 'ConfigEntry', 'Form', 'LabelOverride', 'LookupItem', 'LookupList', 'VisitorType'].sort(),
+      [
+        'BadgeTemplate',
+        'CheckinFlow',
+        'ConfigEntry',
+        'Form',
+        'LabelOverride',
+        'LookupItem',
+        'LookupList',
+        'VisitorType',
+      ].sort(),
     );
   });
 });

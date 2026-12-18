@@ -18,7 +18,11 @@
  *   GET  /pwa/manifest.webmanifest?tenant=<slug>   PUBLIC → Web App Manifest from `branding.*`
  */
 import { z } from 'zod';
-import { MANUAL_JOB_TYPES, SCHEDULED_TASK_STATUSES, SCHEDULED_TASK_TYPES } from '../config/codes.js';
+import {
+  MANUAL_JOB_TYPES,
+  SCHEDULED_TASK_STATUSES,
+  SCHEDULED_TASK_TYPES,
+} from '../config/codes.js';
 
 const Uuid = z.uuid();
 const IsoDateTime = z.iso.datetime({ offset: true });

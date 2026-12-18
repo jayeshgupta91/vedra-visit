@@ -17,7 +17,7 @@
  */
 import { networkInterfaces } from 'node:os';
 import { type Page, type Response } from '@playwright/test';
-import { DEMO, expect, pinLogin, test, withDb } from './support';
+import { DEMO, HOST_LOGIN, expect, staffLogin, test, withDb } from './support';
 
 const POLL = /\/api\/v1\/approvals\/mine/;
 
@@ -48,7 +48,7 @@ test('STRICT two tabs: both refresh at the same instant, neither is logged out',
   context,
   page,
 }) => {
-  await pinLogin(page, 'E003', DEMO.pin);
+  await staffLogin(page, HOST_LOGIN['E003']!, DEMO.password);
   await expect(page).toHaveURL(/\/host$/);
   const second = await context.newPage();
   await second.goto('/host');

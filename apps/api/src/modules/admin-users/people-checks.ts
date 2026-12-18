@@ -2,15 +2,16 @@
  * @file people-checks.ts
  * @module admin-users
  *
- * Database checks shared by staff-user and employee administration (ADR-025). Each runs inside
- * the caller's tenant-scoped transaction, so the check and the write see the same data, and
- * throws the contract's error code (`AdminPeopleErrorCode` in contracts/admin-users.ts):
+ * Database checks of people administration (ADR-025, ADR-041), shared by the Users screen and
+ * the CSV import. Each runs inside the caller's tenant-scoped transaction, so the check and the
+ * write see the same data, and throws the contract's error code (`AdminPeopleErrorCode` in
+ * contracts/admin-users.ts):
  *   - sites must be sites of the tenant (400 SITE_NOT_FOUND; `users.site_ids` has no FK);
- *   - a role must exist and be assignable (400 ROLE_NOT_ASSIGNABLE); for an employee's login
- *     HOST is allowed and the role's permissions must be held by the actor (403, ADR-041);
- *   - an email is unique among the tenant's users (409 EMAIL_TAKEN);
- *   - an employee code is one namespace across users AND employees (409 EMPLOYEE_CODE_TAKEN),
- *     because PIN login finds the account by code and a host login reuses its employee's code.
+ *   - a role must exist and be assignable (400 ROLE_NOT_ASSIGNABLE: unknown or SUPER_ADMIN);
+ *   - an email and a mobile are sign-in identifiers, unique among the tenant's users
+ *     (409 EMAIL_TAKEN / PHONE_TAKEN);
+ *   - an employee code is one namespace across users AND host records (409 EMPLOYEE_CODE_TAKEN):
+ *     a host user carries its record's code.
  * The unique indexes stay the last line of defence: a race between two admins ends in a P2002
  * that the services turn into 409 CONFLICT.
  */
@@ -43,58 +44,28 @@ export async function assertSitesExist(
   return ids;
 }
 
-/** Options of {@link assertAssignableRole}. */
-export interface AssignableRoleOptions {
-  /** The employee screen gives a login HOST (the default there); the staff screen may not. */
-  allowHost?: boolean;
-  /**
-   * The actor's permissions. When given, the role may hold only permissions in this set (no
-   * escalation, the same rule as the roles editor, ADR-027): an admin with `org.manage` but
-   * not, say, `user.manage` cannot hand an employee a role that has it.
-   */
-  held?: ReadonlySet<string>;
-}
-
 /**
- * @param tx      - Transaction.
- * @param roleId  - Requested role.
- * @param options - Employee-login mode (HOST allowed, no-escalation check).
+ * @param tx     - Transaction.
+ * @param roleId - Requested role.
  * @returns The role.
- * @throws AppException 400 ROLE_NOT_ASSIGNABLE for an unknown role or SUPER_ADMIN / HOST,
- *         403 ROLE_NOT_ASSIGNABLE when the role holds a permission outside `options.held`.
+ * @throws AppException 400 ROLE_NOT_ASSIGNABLE for an unknown role or SUPER_ADMIN.
  */
 export async function assertAssignableRole(
   tx: TenantTx,
   roleId: string,
-  options: AssignableRoleOptions = {},
 ): Promise<{ id: string; code: string; name: string }> {
   const role = await tx.role.findFirst({
     where: { id: roleId },
-    select: { id: true, code: true, name: true, permissions: { select: { permission: true } } },
+    select: { id: true, code: true, name: true },
   });
-  const hostAllowed = options.allowHost === true && role?.code === RoleCode.HOST;
-  if (!role || (!hostAllowed && !isAssignableRoleCode(role.code))) {
+  if (!role || !isAssignableRoleCode(role.code)) {
     throw new AppException(
       HttpStatus.BAD_REQUEST,
       AdminPeopleErrorCode.ROLE_NOT_ASSIGNABLE,
-      role?.code === RoleCode.HOST
-        ? 'Hosts get their login on the Employees screen.'
-        : 'This role cannot be given here.',
+      'This role cannot be given here.',
     );
   }
-  const held = options.held;
-  if (held) {
-    const notHeld = role.permissions.map((p) => p.permission).filter((p) => !held.has(p));
-    if (notHeld.length > 0) {
-      throw new AppException(
-        HttpStatus.FORBIDDEN,
-        AdminPeopleErrorCode.ROLE_NOT_ASSIGNABLE,
-        'You can only give a role whose permissions you have yourself.',
-        { permissions: notHeld.sort() },
-      );
-    }
-  }
-  return { id: role.id, code: role.code, name: role.name };
+  return role;
 }
 
 /**
@@ -122,6 +93,30 @@ export async function assertEmailFree(
 }
 
 /**
+ * @param tx           - Transaction.
+ * @param phone        - Normalised mobile (10 digits).
+ * @param exceptUserId - The user being edited (may keep their own mobile).
+ * @throws AppException 409 PHONE_TAKEN.
+ */
+export async function assertPhoneFree(
+  tx: TenantTx,
+  phone: string,
+  exceptUserId?: string,
+): Promise<void> {
+  const other = await tx.user.findFirst({
+    where: { phone, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) },
+    select: { id: true },
+  });
+  if (other) {
+    throw new AppException(
+      HttpStatus.CONFLICT,
+      AdminPeopleErrorCode.PHONE_TAKEN,
+      'Another user already uses this mobile number.',
+    );
+  }
+}
+
+/**
  * @param tx      - Transaction.
  * @param code    - Upper-cased employee code.
  * @param except  - The user and/or employee being edited, and the account linked to it.
@@ -137,9 +132,9 @@ export async function assertEmployeeCodeFree(
     where: {
       employeeCode: code,
       ...(except.userId ? { id: { not: except.userId } } : {}),
-      // The host login of the employee carries the employee's code by design. Spelled with an
+      // The host record's own user carries the record's code by design. Spelled with an
       // explicit null branch: `employeeId: { not: x }` alone is `<> x` in SQL, which drops the
-      // NULL rows (unlinked staff logins) that must still count as taken.
+      // NULL rows (unlinked users) that must still count as taken.
       ...(except.employeeId
         ? { OR: [{ employeeId: null }, { employeeId: { not: except.employeeId } }] }
         : {}),
@@ -160,7 +155,7 @@ export async function assertEmployeeCodeFree(
 }
 
 /**
- * The tenant's HOST role, for the login of an employee.
+ * The tenant's HOST role, the default role of imported hosts.
  *
  * @param tx - Transaction.
  * @returns Its id and code.
@@ -175,7 +170,7 @@ export async function hostRole(tx: TenantTx): Promise<{ id: string; code: string
     throw new AppException(
       HttpStatus.CONFLICT,
       ErrorCode.CONFLICT,
-      'This organisation has no Host role, so employees cannot get a login yet.',
+      'This organisation has no Host role, so hosts cannot be imported yet.',
     );
   }
   return role;
@@ -194,7 +189,7 @@ export function concurrentSaveConflict(): AppException {
   return new AppException(
     HttpStatus.CONFLICT,
     ErrorCode.CONFLICT,
-    'Another account was saved with the same email or code a moment ago. Reload and try again.',
+    'Another user was saved with the same email, mobile or code a moment ago. Reload and try again.',
   );
 }
 

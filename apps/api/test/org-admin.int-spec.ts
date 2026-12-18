@@ -13,9 +13,10 @@
  *     user.manage but not config.manage cannot grant config.manage, can still remove), a
  *     custom-role user signs in and uses exactly its permissions, and a permission change
  *     applies on that user's next request;
- *   - employee import: dryRun writes nothing, cross-row errors, all-or-nothing apply, create vs
- *     upsert, empty cells keep stored values, re-activation, PIN login after import, PIN reset
- *     ends sessions, IMPORT_TOO_LARGE, one audit row per import with counts only;
+ *   - "Import users" (ADR-041): dryRun writes nothing, cross-row errors (codes, emails, mobiles),
+ *     all-or-nothing apply, every row becomes a HOST user without a password plus its host
+ *     record, create vs upsert, empty cells keep stored values, re-activation of record and
+ *     user, IMPORT_TOO_LARGE, guards, one audit row per import with counts only;
  *   - an optional 2000-row timing run (`IMPORT_PERF=1`).
  */
 import {
@@ -54,9 +55,7 @@ let branchSiteId: string;
 const api = (path: string) => `/api/v1${path}`;
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-// Personal values and secrets of this file; none may appear in an audit row.
-const IMPORT_PIN = '482615';
-const NEW_IMPORT_PIN = '739104';
+// Personal values of this file; none may appear in an audit row.
 const PERSONAL = [
   'Meera Iyer',
   'Meera I. Iyer',
@@ -67,20 +66,12 @@ const PERSONAL = [
   '9811100002',
   'farah@',
   'Logistics',
-  IMPORT_PIN,
-  NEW_IMPORT_PIN,
 ];
 
 async function login(email: string, password = FIXTURE_PASSWORD): Promise<string> {
   const res = await request(t.http).post(api('/auth/login')).send({ email, password });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return (res.body as { accessToken: string }).accessToken;
-}
-
-function pinLogin(employeeCode: string, pin: string) {
-  return request(t.http)
-    .post(api('/auth/pin-login'))
-    .send({ tenantSlug: a.slug, employeeCode, pin });
 }
 
 const get = (path: string, token = admin) => request(t.http).get(api(path)).set(bearer(token));
@@ -409,11 +400,11 @@ describe('roles & permissions', () => {
     expect([unknown.status, unknown.body.code]).toEqual([400, 'UNKNOWN_PERMISSION']);
   });
 
-  it('custom roles are offered on the staff form; SUPER_ADMIN and HOST are not', async () => {
+  it('custom roles and HOST are offered on the user form; SUPER_ADMIN is not', async () => {
     const options = (await get('/admin/roles')).body as RoleOption[];
     const codes = options.map((r) => r.code);
     expect(codes).toContain('RECEPTION_DESK');
-    expect(codes).not.toContain('HOST');
+    expect(codes).toContain('HOST');
     expect(codes).not.toContain('SUPER_ADMIN');
   });
 
@@ -449,7 +440,6 @@ describe('roles & permissions', () => {
       name: 'Gate Keeper',
       email,
       password: 'Keeper2026secure',
-      employeeCode: 'S500',
       roleId: gatekeeper.id,
       siteIds: [a.siteId],
     });
@@ -541,22 +531,28 @@ describe('roles & permissions', () => {
   });
 });
 
-/* ------------------------------------------------------------------------ employee import -- */
+/* --------------------------------------------------------------------------- users import -- */
 
-describe('employee CSV import', () => {
+describe('"Import users" CSV', () => {
   const base: Record<string, string>[] = [
-    { code: 'e100', name: 'Meera Iyer', department: 'Logistics', siteCode: 'hq', pin: IMPORT_PIN },
+    // An old template's `pin` column is ignored (PIN login is gone, ADR-041).
+    { code: 'e100', name: 'Meera Iyer', department: 'Logistics', siteCode: 'hq', pin: '482615' },
     { code: 'E101', name: 'Arjun Rao', siteCode: 'HQ', managerCode: 'E100' },
     {
       code: 'E102',
       name: 'Farah Khan',
-      phone: '9811100001',
+      phone: '+91 98111 00001',
       email: 'farah@example.com',
       siteCode: 'HQ',
     },
   ];
 
   const employeeCount = () => t.prisma.employee.count({ where: { tenantId: a.tenantId } });
+  const userOf = (code: string) =>
+    t.prisma.user.findFirst({
+      where: { tenantId: a.tenantId, employeeCode: code },
+      include: { role: true },
+    });
 
   it('dryRun validates and writes nothing', async () => {
     const before = await employeeCount();
@@ -566,7 +562,7 @@ describe('employee CSV import', () => {
     expect(body).toMatchObject({
       dryRun: true,
       applied: false,
-      counts: { create: 3, update: 0, error: 0, pinLogins: 1 },
+      counts: { create: 3, update: 0, error: 0 },
     });
     expect(await employeeCount()).toBe(before);
   });
@@ -582,7 +578,7 @@ describe('employee CSV import', () => {
         { code: 'E104', name: 'Closed Site', siteCode: 'WH' },
         { code: 'E105', name: 'No Boss', siteCode: 'HQ', managerCode: 'E999' },
         { code: 'E001', name: 'Existing', siteCode: 'HQ' },
-        { code: 'S500', name: 'Staff Code', siteCode: 'HQ' },
+        { code: 'E108', name: 'Taken Mail', siteCode: 'HQ', email: a.admin.email },
       ],
     });
     const body = res.body as EmployeeImportResult;
@@ -596,7 +592,7 @@ describe('employee CSV import', () => {
       6: 'Site WH is inactive',
       7: 'Unknown manager E999',
       8: 'Employee E001 already exists',
-      9: 'Code S500 is used by another login',
+      9: 'Another user already uses this email',
     });
   });
 
@@ -612,12 +608,9 @@ describe('employee CSV import', () => {
     expect(await employeeCount()).toBe(before);
   });
 
-  it('applies valid rows: employees, manager line, and a working PIN login', async () => {
+  it('applies valid rows: host records, manager line, and HOST users without a password', async () => {
     const res = await importRows({ mode: 'create', dryRun: false, rows: base });
-    expect(res.body).toMatchObject({
-      applied: true,
-      counts: { create: 3, update: 0, error: 0, pinLogins: 1 },
-    });
+    expect(res.body).toMatchObject({ applied: true, counts: { create: 3, update: 0, error: 0 } });
     const e100 = await t.prisma.employee.findFirst({
       where: { tenantId: a.tenantId, code: 'E100' },
     });
@@ -625,14 +618,18 @@ describe('employee CSV import', () => {
       where: { tenantId: a.tenantId, code: 'E101' },
     });
     expect(e101?.managerId).toBe(e100?.id);
-    const loginRes = await pinLogin('E100', IMPORT_PIN);
-    expect(loginRes.status).toBe(200);
-    const me = await get('/me', (loginRes.body as { accessToken: string }).accessToken);
-    expect(me.body.role.code).toBe('HOST');
-    expect(me.body.employeeId).toBe(e100?.id);
-    // Hosts without a PIN got no login.
-    expect((await pinLogin('E101', IMPORT_PIN)).status).toBe(401);
-    // The importer's host picker sees them.
+    const u100 = await userOf('E100');
+    expect(u100).toMatchObject({ employeeId: e100?.id, passwordHash: null, pinHash: null });
+    expect(u100?.role.code).toBe('HOST');
+    // The mobile is stored normalised, on the user and the host record.
+    const u102 = await userOf('E102');
+    expect(u102).toMatchObject({ email: 'farah@example.com', phone: '9811100001' });
+    // No password yet: they cannot sign in until an admin sets one.
+    const noPassword = await request(t.http)
+      .post(api('/auth/login'))
+      .send({ login: '9811100001', password: FIXTURE_PASSWORD });
+    expect(noPassword.status).toBe(401);
+    // The guards' host picker sees them.
     const picker = (await get('/employees?search=E10', guard)).body as { code: string }[];
     expect(picker.map((e) => e.code).sort()).toEqual(['E100', 'E101', 'E102']);
   });
@@ -642,20 +639,15 @@ describe('employee CSV import', () => {
     expect((res.body as EmployeeImportResult).counts.error).toBe(3);
   });
 
-  it('upsert updates, keeps empty cells, re-activates, and resets the PIN (sessions end)', async () => {
-    const oldSession = (await pinLogin('E100', IMPORT_PIN)).body as { accessToken: string };
-    const e102 = await t.prisma.employee.findFirst({
-      where: { tenantId: a.tenantId, code: 'E102' },
-    });
-    expect((await post(`/admin/employees/${e102?.id}/status`, { isActive: false })).status).toBe(
-      200,
-    );
+  it('upsert updates, keeps empty cells, and re-activates record and user', async () => {
+    const u102 = await userOf('E102');
+    expect((await post(`/admin/users/${u102?.id}/status`, { isActive: false })).status).toBe(200);
 
     const res = await importRows({
       mode: 'upsert',
       dryRun: false,
       rows: [
-        { code: 'E100', name: 'Meera I. Iyer', siteCode: 'HQ', pin: NEW_IMPORT_PIN },
+        { code: 'E100', name: 'Meera I. Iyer', siteCode: 'HQ' },
         { code: 'E102', name: 'Farah Khan', siteCode: 'B2' },
         {
           code: 'E107',
@@ -666,10 +658,7 @@ describe('employee CSV import', () => {
         },
       ],
     });
-    expect(res.body).toMatchObject({
-      applied: true,
-      counts: { create: 1, update: 2, error: 0, pinLogins: 1 },
-    });
+    expect(res.body).toMatchObject({ applied: true, counts: { create: 1, update: 2, error: 0 } });
     const e100 = await t.prisma.employee.findFirst({
       where: { tenantId: a.tenantId, code: 'E100' },
     });
@@ -684,14 +673,9 @@ describe('employee CSV import', () => {
       phone: '9811100001',
       email: 'farah@example.com',
     });
-    // PIN reset: old PIN fails, new works, the old session is gone; the login followed the name.
-    expect((await pinLogin('E100', IMPORT_PIN)).status).toBe(401);
-    expect((await pinLogin('E100', NEW_IMPORT_PIN)).status).toBe(200);
-    expect((await get('/me', oldSession.accessToken)).status).toBe(401);
-    const login100 = await t.prisma.user.findFirst({
-      where: { tenantId: a.tenantId, employeeCode: 'E100' },
-    });
-    expect(login100?.name).toBe('Meera I. Iyer');
+    expect(await userOf('E102')).toMatchObject({ isActive: true, siteIds: [branchSiteId] });
+    expect((await userOf('E100'))?.name).toBe('Meera I. Iyer');
+    expect((await userOf('E107'))?.phone).toBe('9811100002');
   });
 
   it('refuses more than 2000 rows (400 IMPORT_TOO_LARGE) and guards', async () => {
@@ -708,55 +692,13 @@ describe('employee CSV import', () => {
     ).toBe(403);
   });
 
-  it('allows at most 500 rows with a PIN (400 IMPORT_TOO_MANY_PINS), also on a dry run', async () => {
-    const pinRows = (n: number) =>
-      Array.from({ length: n }, (_, i) => ({
-        code: `Q${i}`,
-        name: 'Pin Row',
-        siteCode: 'HQ',
-        pin: String(100000 + i),
-      }));
-    const before = await employeeCount();
-    const over = await importRows({ mode: 'create', dryRun: true, rows: pinRows(501) });
-    expect([over.status, over.body.code]).toEqual([400, 'IMPORT_TOO_MANY_PINS']);
-    expect(over.body.details).toEqual({ max: 500, found: 501 });
-    const applyOver = await importRows({ mode: 'create', dryRun: false, rows: pinRows(501) });
-    expect(applyOver.body.code).toBe('IMPORT_TOO_MANY_PINS');
-    // Exactly 500 is fine (dry run: nothing is hashed or written).
-    const atCap = await importRows({ mode: 'create', dryRun: true, rows: pinRows(500) });
-    expect(atCap.status).toBe(200);
-    expect((atCap.body as EmployeeImportResult).counts.pinLogins).toBe(500);
-    expect(await employeeCount()).toBe(before);
-  });
-
   it('writes one audit row per applied import, with counts only', async () => {
     const rows = await auditRows(t.prisma, a.tenantId);
     const imports = rows.filter((r) => r.action === 'ADMIN.EMPLOYEES_IMPORTED');
     expect(imports.map((r) => r.meta)).toEqual([
-      {
-        mode: 'create',
-        rows: 3,
-        created: 3,
-        updated: 0,
-        reactivated: 0,
-        loginsCreated: 1,
-        pinsReset: 0,
-        sessionsRevoked: 0,
-      },
-      {
-        mode: 'upsert',
-        rows: 3,
-        created: 1,
-        updated: 2,
-        reactivated: 1,
-        loginsCreated: 0,
-        pinsReset: 1,
-        sessionsRevoked: expect.any(Number) as number,
-      },
+      { mode: 'create', rows: 3, created: 3, updated: 0, reactivated: 0, usersCreated: 3 },
+      { mode: 'upsert', rows: 3, created: 1, updated: 2, reactivated: 1, usersCreated: 1 },
     ]);
-    expect(
-      (imports[1]?.meta as { sessionsRevoked: number }).sessionsRevoked,
-    ).toBeGreaterThanOrEqual(1);
     // No per-employee rows for imported people.
     expect(
       rows.filter((r) => r.action === 'ADMIN.EMPLOYEE_CREATED' && r.entityLabel?.includes('E10')),
@@ -768,9 +710,9 @@ describe('employee CSV import', () => {
 
 /* --------------------------------------------------------------------------- import timing -- */
 
-describe.runIf(process.env.IMPORT_PERF === '1')('employee import timing (IMPORT_PERF=1)', () => {
-  /** 2000 rows in a 10-wide manager tree; with PINs on the first 500 (the cap) or none. */
-  function perfRows(prefix: string, withPin: boolean): Record<string, string>[] {
+describe.runIf(process.env.IMPORT_PERF === '1')('users import timing (IMPORT_PERF=1)', () => {
+  /** 2000 rows in a 10-wide manager tree. */
+  function perfRows(prefix: string): Record<string, string>[] {
     const code = (i: number) => `${prefix}${String(i).padStart(4, '0')}`;
     return Array.from({ length: 2000 }, (_, i) => ({
       code: code(i),
@@ -778,33 +720,20 @@ describe.runIf(process.env.IMPORT_PERF === '1')('employee import timing (IMPORT_
       department: 'Operations',
       siteCode: 'HQ',
       ...(i > 0 ? { managerCode: code(Math.floor((i - 1) / 10)) } : {}),
-      ...(withPin && i < 500 ? { pin: String(100000 + i) } : {}),
     }));
   }
 
-  async function timedImport(rows: Record<string, string>[], label: string): Promise<void> {
+  it('imports 2000 rows', { timeout: 600_000 }, async () => {
     const token = await login(perf.admin.email);
     const started = performance.now();
     const res = await post(
       '/admin/employees/import',
-      { mode: 'create', dryRun: false, rows },
+      { mode: 'create', dryRun: false, rows: perfRows('N') },
       token,
     );
     const ms = Math.round(performance.now() - started);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ applied: true, counts: { create: 2000 } });
-    process.stderr.write(`IMPORT_PERF: ${label} applied in ${ms} ms\n`);
-  }
-
-  it('imports 2000 rows without PINs', { timeout: 600_000 }, async () => {
-    await timedImport(perfRows('N', false), '2000 rows, no PINs');
+    process.stderr.write(`IMPORT_PERF: 2000 rows applied in ${ms} ms\n`);
   });
-
-  it(
-    'imports 2000 rows with a PIN each (worst case: 2000 argon2id hashes)',
-    { timeout: 600_000 },
-    async () => {
-      await timedImport(perfRows('P', true), '2000 rows, 500 PINs');
-    },
-  );
 });

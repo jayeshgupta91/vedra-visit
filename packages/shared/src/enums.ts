@@ -116,8 +116,9 @@ export const AUDIT_CATEGORIES = Object.values(AuditCategory) as [AuditCategory, 
 
 /**
  * Audit actions for authentication (step 1). Naming: `CATEGORY.PAST_TENSE_VERB`
- * (CONVENTIONS §6). The login method (password or PIN) goes into the record's `meta`, not
- * into the action name, so reports can count all logins with one filter.
+ * (CONVENTIONS §6). The login method goes into the record's `meta`, not into the action name,
+ * so reports can count all logins with one filter. PIN login was removed (ADR-041); the PIN
+ * actions stay in the catalogue because existing audit rows use them.
  */
 export const AUTH_ACTIONS = [
   'AUTH.LOGGED_IN',
@@ -334,6 +335,7 @@ export const ADMIN_ACTIONS = [
   'ADMIN.USER_DEACTIVATED',
   'ADMIN.USER_REACTIVATED',
   'ADMIN.USER_PASSWORD_RESET',
+  /** Historical (PIN login removed, ADR-041): kept so older audit rows still label. */
   'ADMIN.USER_PIN_RESET',
   'ADMIN.USER_UNLOCKED',
   'ADMIN.EMPLOYEE_CREATED',

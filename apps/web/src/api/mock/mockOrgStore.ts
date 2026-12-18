@@ -163,10 +163,10 @@ export function allRoles(): OrgRole[] {
   return loadOrg().roles;
 }
 
-/** Roles an admin may assign to a staff login: not SUPER_ADMIN or HOST; custom roles included. */
+/** Roles an admin may assign to a user: not SUPER_ADMIN; HOST and custom roles included (ADR-041). */
 export function assignableRoles(): RoleOption[] {
   return loadOrg()
-    .roles.filter((r) => r.code !== 'SUPER_ADMIN' && r.code !== 'HOST')
+    .roles.filter((r) => r.code !== 'SUPER_ADMIN')
     .map((r) => ({ id: r.id, code: r.code, name: r.name, description: r.description }));
 }
 

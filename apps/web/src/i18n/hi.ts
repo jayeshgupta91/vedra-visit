@@ -38,12 +38,12 @@ export const hi: Readonly<Record<keyof typeof en, string>> = {
 
   // Errors
   'error.INVALID_CREDENTIALS': 'ये जानकारी मेल नहीं खाती। जाँचकर फिर कोशिश करें।',
-  'error.INVALID_CREDENTIALS.login': 'ईमेल या पासवर्ड सही नहीं है। जाँचकर फिर कोशिश करें।',
-  'error.INVALID_CREDENTIALS.pin': 'कर्मचारी कोड या पिन सही नहीं है। जाँचकर फिर कोशिश करें।',
+  'error.INVALID_CREDENTIALS.login': 'ईमेल, मोबाइल नंबर या पासवर्ड सही नहीं है। जाँचकर फिर कोशिश करें।',
   'error.ACCOUNT_LOCKED':
     'बहुत ज़्यादा गलत कोशिशों के कारण खाता कुछ समय के लिए बंद है। कुछ मिनट रुकें या अपने एडमिन से खाता खुलवाएँ।',
-  'error.ACCOUNT_AMBIGUOUS':
-    'यह ईमेल एक से अधिक संगठनों में है। नीचे अपना संगठन कोड दर्ज करें और फिर से लॉग इन करें।',
+  'error.TENANT_REQUIRED':
+    'यह ईमेल या मोबाइल नंबर एक से अधिक संगठनों में है। नीचे अपना संगठन दर्ज करें और फिर से लॉग इन करें।',
+
   'error.RATE_LIMITED': 'बहुत ज़्यादा कोशिशें। एक मिनट रुककर फिर कोशिश करें।',
   'error.VALIDATION_FAILED': 'कृपया दर्ज की गई जानकारी जाँच लें।',
   'error.UNAUTHENTICATED': 'आपका सत्र खत्म हो गया है। कृपया फिर से लॉग इन करें।',
@@ -63,28 +63,15 @@ export const hi: Readonly<Record<keyof typeof en, string>> = {
   'login.feature.approve': 'होस्ट अपने फ़ोन से विज़िट मंज़ूर करते हैं',
   'login.feature.audit': 'हर कार्रवाई छेड़छाड़-रोधी लॉग में दर्ज होती है',
   'login.productOf': 'एक उत्पाद',
-  'login.tab.staff': 'स्टाफ लॉगिन',
-  'login.tab.pin': 'कर्मचारी पिन',
-  'login.email': 'ईमेल',
-  'login.email.placeholder': 'name@company.com',
   'login.password': 'पासवर्ड',
   'login.submit': 'लॉग इन',
-  'login.tenant': 'संगठन कोड',
-  'login.tenant.help': 'यह आपके एडमिन से मिलता है। यह डिवाइस इसे याद रखेगा।',
-  'login.employeeCode': 'कर्मचारी कोड',
-  'login.employeeCode.placeholder': 'जैसे E001',
-  'login.pin': 'पिन',
-  'login.pin.enter': 'अपना पिन दर्ज करें',
-  'login.pin.digits': '{count} अंक दर्ज किए',
-  'login.pin.delete': 'आखिरी अंक मिटाएँ',
-  'login.pin.clear': 'साफ़ करें',
-  'login.pin.key': 'अंक {digit}',
-  'login.pin.submit': 'लॉग इन',
-  'login.changeOrganisation': 'संगठन बदलें',
-  'login.validation.email': 'अपना ईमेल पता दर्ज करें, जैसे name@company.com',
+  'login.tenant': 'संगठन',
+  'login.tenant.help':
+    'यह ईमेल या मोबाइल नंबर एक से अधिक संगठनों में है। अपने एडमिन से मिला संगठन कोड दर्ज करें। यह डिवाइस इसे याद रखेगा।',
+  'login.id': 'ईमेल या मोबाइल नंबर',
+  'login.id.placeholder': 'name@company.com या 98200 11001',
+  'login.validation.id': 'अपना ईमेल या मोबाइल नंबर दर्ज करें',
   'login.validation.password': 'अपना पासवर्ड दर्ज करें',
-  'login.validation.tenant': 'संगठन कोड दर्ज करें',
-  'login.validation.code': 'अपना कर्मचारी कोड दर्ज करें',
 
   // Roles / navigation
   'role.guard': 'गेट',
@@ -102,7 +89,7 @@ export const hi: Readonly<Record<keyof typeof en, string>> = {
   'nav.host.settings': 'सेटिंग्स',
   'nav.admin.dashboard': 'डैशबोर्ड',
   'nav.admin.config': 'कॉन्फ़िग स्टूडियो',
-  'nav.admin.users': 'उपयोगकर्ता और होस्ट',
+  'nav.admin.users': 'उपयोगकर्ता',
   'nav.admin.sites': 'साइट और गेट',
   'nav.admin.reports': 'रिपोर्ट',
   'nav.admin.audit': 'ऑडिट',
@@ -132,7 +119,7 @@ export const hi: Readonly<Record<keyof typeof en, string>> = {
   // Admin
   'admin.dashboard.title': 'डैशबोर्ड',
   'admin.config.title': 'कॉन्फ़िग स्टूडियो',
-  'admin.users.title': 'उपयोगकर्ता और होस्ट',
+  'admin.users.title': 'उपयोगकर्ता',
   'admin.sites.title': 'साइट और गेट',
   'admin.reports.title': 'रिपोर्ट',
   'admin.audit.title': 'ऑडिट',

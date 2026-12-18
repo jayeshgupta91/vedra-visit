@@ -2,14 +2,13 @@
  * @file features/admin/import/importModel.spec.ts
  * @module web/features/admin/import
  *
- * Unit tests of the employee import preview model: the template, file rejection (empty, missing
+ * Unit tests of the users import preview model: the template, file rejection (empty, missing
  * columns, too many rows, too big), row and error mapping from a dry-run result, the errors-only
  * filter and when the Import button may be enabled.
  */
 import { describe, expect, it } from 'vitest';
 import {
   EMPLOYEE_IMPORT_COLUMNS,
-  EMPLOYEE_IMPORT_MAX_PIN_ROWS,
   EMPLOYEE_IMPORT_MAX_ROWS,
   parseCsv,
   type EmployeeImportResult,
@@ -29,9 +28,9 @@ describe('template', () => {
     expect(headers).toEqual([...EMPLOYEE_IMPORT_COLUMNS]);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ code: 'E101', name: 'Anita Desai', siteCode: 'HQ' });
-    // Empty cells are omitted, not sent as "".
-    expect(rows[0]).not.toHaveProperty('pin');
-    expect(rows[1]).toHaveProperty('pin');
+    // Empty cells are omitted, not sent as ""; there is no PIN column any more (ADR-041).
+    expect(rows[1]).not.toHaveProperty('email');
+    expect(headers).not.toContain('pin');
   });
 });
 
@@ -65,24 +64,6 @@ describe('parseImportFile', () => {
     expect(ok.ok).toBe(true);
   });
 
-  it('rejects more rows with a PIN than the per-file cap allows', () => {
-    const body = Array.from(
-      { length: EMPLOYEE_IMPORT_MAX_PIN_ROWS + 1 },
-      (_, i) => `E${i},N${i},HQ,4827`,
-    );
-    expect(parseImportFile(`code,name,siteCode,pin\n${body.join('\n')}`)).toEqual({
-      ok: false,
-      reason: 'TOO_MANY_PINS',
-      count: EMPLOYEE_IMPORT_MAX_PIN_ROWS + 1,
-      max: EMPLOYEE_IMPORT_MAX_PIN_ROWS,
-    });
-    expect(
-      parseImportFile(
-        `code,name,siteCode,pin\n${body.slice(0, EMPLOYEE_IMPORT_MAX_PIN_ROWS).join('\n')}`,
-      ).ok,
-    ).toBe(true);
-  });
-
   it('rejects a file over the size limit before parsing', () => {
     expect(parseImportFile(`${header}E1,A,HQ`, MAX_IMPORT_FILE_BYTES + 1)).toEqual({
       ok: false,
@@ -98,14 +79,13 @@ const result = (rows: EmployeeImportResult['rows']): EmployeeImportResult => ({
     create: rows.filter((r) => r.status === 'create').length,
     update: rows.filter((r) => r.status === 'update').length,
     error: rows.filter((r) => r.status === 'error').length,
-    pinLogins: 1,
   },
   rows,
 });
 
 describe('preview rows', () => {
   const sent: Record<string, string>[] = [
-    { code: 'E101', name: 'Anita Desai', siteCode: 'HQ', pin: '4827' },
+    { code: 'E101', name: 'Anita Desai', siteCode: 'HQ', phone: '9811000101' },
     { code: 'E102', name: 'Rohan Verma', siteCode: 'HQ2' },
     { code: 'E001', name: 'Asha Rao', siteCode: 'HQ' },
   ];
@@ -131,8 +111,8 @@ describe('preview rows', () => {
     expect(new Set(rows.map((r) => r.id)).size).toBe(3);
   });
 
-  it('never copies a PIN into the preview', () => {
-    expect(JSON.stringify(toPreviewRows(dry, sent))).not.toContain('4827');
+  it('copies only the name, never the phone or email, into the preview', () => {
+    expect(JSON.stringify(toPreviewRows(dry, sent))).not.toContain('9811000101');
   });
 
   it('tolerates a result row without a matching input row', () => {

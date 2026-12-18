@@ -2,12 +2,12 @@
  * @file features/admin/import/ImportPreview.tsx
  * @module web/features/admin/import
  *
- * Step 2 of the employee import: what the dry run found. Count chips (to create, to update, with
- * errors, PIN logins), a "Show errors only" switch and the rows: a table on wide screens, cards
+ * Step 2 of the users import: what the dry run found. Count chips (to create, to update, with
+ * errors), a "Show errors only" switch and the rows: a table on wide screens, cards
  * that lead with the errors on a phone. Long files are shown 50 rows at a time ("Show more").
  * Every status has an icon and a word, never colour alone. Pure presentation: the wizard owns the
  * data (`EmployeeImportModal.tsx`); row mapping and filtering are in `importModel.ts`.
- * Governing permission: org.manage (the Employees tab).
+ * Governing permission: user.manage (the Users screen).
  */
 import { useState } from 'react';
 import { Alert, Button, Card, Empty, Flex, Grid, Switch, Table, Tag, Typography } from 'antd';
@@ -123,7 +123,6 @@ export function ImportPreview({ counts, rows }: ImportPreviewProps) {
         <Count label={t('import.count.create')} value={counts.create} />
         <Count label={t('import.count.update')} value={counts.update} />
         <Count label={t('import.count.error')} value={counts.error} tone="error" />
-        <Count label={t('import.count.pin')} value={counts.pinLogins} />
       </Flex>
 
       {counts.error > 0 ? (

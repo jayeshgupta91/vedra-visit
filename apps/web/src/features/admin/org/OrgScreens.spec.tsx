@@ -5,7 +5,7 @@
  * Component tests of the organisation set-up screens against the in-app mock API (the same
  * contract the real API serves): Sites & gates (cards, add and deactivate a gate, the plain-language
  * refusal for the last active site), Roles & permissions (locked role read-only, create and delete a
- * custom role, permissions the admin lacks are disabled) and the employee CSV import wizard (dry-run
+ * custom role, permissions the admin lacks are disabled) and the users CSV import wizard (dry-run
  * preview with errors, Import disabled until the file is clean, then applied).
  */
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -44,7 +44,6 @@ function renderWith(ui: React.ReactNode, user: AuthUser = admin()) {
     status: 'authenticated',
     user,
     login: () => Promise.reject(new Error('unused')),
-    pinLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
   };
   return render(
@@ -72,7 +71,7 @@ describe('Sites & gates', () => {
     const card = await screen.findByRole('group', { name: /Head Office \(HQ\)/ });
     expect(within(card).getByText('Main Gate')).toBeInTheDocument();
     expect(within(card).getByText('Gate 2 (Goods)')).toBeInTheDocument();
-    expect(within(card).getByText(/Employees: 5/)).toBeInTheDocument();
+    expect(within(card).getByText(/Employees: 6/)).toBeInTheDocument();
     expect(within(card).getByText(/Gates \(2 of 2 active\)/)).toBeInTheDocument();
     expect(within(card).getByText('Asia/Kolkata')).toBeInTheDocument();
   });
@@ -178,7 +177,7 @@ describe('Roles & permissions', () => {
   });
 });
 
-describe('Employee CSV import', () => {
+describe('Users CSV import', () => {
   const upload = async (csv: string) => {
     const input = await screen.findByTestId('import-file');
     await userEvent.upload(input, new File([csv], 'staff.csv', { type: 'text/csv' }));
@@ -189,15 +188,13 @@ describe('Employee CSV import', () => {
     expect(await screen.findByText(/not uploaded or stored/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check file' })).toBeDisabled();
 
-    await upload(
-      'code,name,siteCode,pin\nE201,Test One,HQ,4827\nE202,Test Two,HQ\nE203,Test Three,NOPE\n',
-    );
+    await upload('code,name,siteCode\nE201,Test One,HQ\nE202,Test Two,HQ\nE203,Test Three,NOPE\n');
     expect(await screen.findByText(/staff.csv/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check file' }));
 
     expect(await screen.findByText('Errors found in 1 of 3 rows')).toBeInTheDocument();
     expect(screen.getByText(/Unknown site NOPE/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Import employees' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Import users' })).toBeDisabled();
 
     // Errors only hides the good rows.
     await userEvent.click(screen.getByRole('switch', { name: 'Show errors only' }));
@@ -206,19 +203,19 @@ describe('Employee CSV import', () => {
 
     // Fix the file and check again.
     await userEvent.click(screen.getByRole('button', { name: 'Choose another file' }));
-    await upload('code,name,siteCode,pin\nE201,Test One,HQ,4827\nE202,Test Two,HQ\n');
+    await upload('code,name,siteCode\nE201,Test One,HQ\nE202,Test Two,HQ\n');
     await userEvent.click(await screen.findByRole('button', { name: 'Check file' }));
-    const apply = await screen.findByRole('button', { name: 'Import 2 employees' });
+    const apply = await screen.findByRole('button', { name: 'Import 2 users' });
     expect(apply).toBeEnabled();
     await userEvent.click(apply);
     expect(await screen.findByText('Import complete')).toBeInTheDocument();
-    expect(screen.getByText(/2 created, 0 updated, 1 PIN logins set/)).toBeInTheDocument();
+    expect(screen.getByText(/2 created, 0 updated/)).toBeInTheDocument();
   });
 
   it('rejects an empty file and a file missing required columns before calling the API', async () => {
     renderWith(<EmployeeImportModal open onClose={() => undefined} />);
     await upload('code,name,siteCode\n');
-    expect(await screen.findByText(/header row but no employees/)).toBeInTheDocument();
+    expect(await screen.findByText(/header row but no users/)).toBeInTheDocument();
     await upload('code,department\nE1,Sales\n');
     expect(await screen.findByText(/missing required columns: name, siteCode/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check file' })).toBeDisabled();

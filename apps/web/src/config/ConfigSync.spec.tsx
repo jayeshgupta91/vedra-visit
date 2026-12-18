@@ -31,7 +31,6 @@ function authValue(id: string): AuthContextValue {
     status: 'authenticated',
     user: userOf('ADMIN', id),
     login: () => Promise.reject(new Error('unused')),
-    pinLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
   };
 }

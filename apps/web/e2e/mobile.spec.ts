@@ -14,7 +14,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { ApiSession, uniqueMobile } from './demo-support';
-import { DEMO, expect, pinLogin, randomIp, staffLogin as rawStaffLogin, test } from './support';
+import { DEMO, expect, randomIp, staffLogin as rawStaffLogin, HOST_LOGIN, test } from './support';
 import type { Browser, Locator, Page } from '@playwright/test';
 
 const SHOTS = path.resolve(import.meta.dirname, '../test-results/mobile-shots');
@@ -104,7 +104,7 @@ async function openHostPage(browser: Browser): Promise<Page> {
     extraHTTPHeaders: { 'X-Forwarded-For': randomIp() },
   });
   const hostPage = await ctx.newPage();
-  await pinLogin(hostPage, 'E001', DEMO.pin);
+  await rawStaffLogin(hostPage, HOST_LOGIN['E001']!, DEMO.password);
   await expect(hostPage).toHaveURL(/\/host/);
   await hostPage.locator('#main').waitFor();
   return hostPage;
@@ -113,12 +113,9 @@ async function openHostPage(browser: Browser): Promise<Page> {
 test.describe('mobile 390x844', () => {
   test('login, no-access and not-found', async ({ page }) => {
     await page.goto('/login');
-    await expect(page.getByRole('tab', { name: 'Staff login' })).toBeVisible();
-    await expectNoOverflow(page, 'login-staff');
-    await page.screenshot({ path: path.join(SHOTS, 'login-staff.png'), fullPage: true });
-    await page.getByRole('tab', { name: 'Employee PIN' }).click();
-    await expectNoOverflow(page, 'login-pin');
-    await page.screenshot({ path: path.join(SHOTS, 'login-pin.png'), fullPage: true });
+    await expect(page.getByLabel('Email or mobile number')).toBeVisible();
+    await expectNoOverflow(page, 'login');
+    await page.screenshot({ path: path.join(SHOTS, 'login.png'), fullPage: true });
     await page.goto('/no-such-page');
     await expect(page.locator('h1, h2, h3, [role=heading]').first()).toBeVisible();
     await expectNoOverflow(page, 'not-found');
@@ -183,11 +180,14 @@ test.describe('mobile 390x844', () => {
     await shot('cfg-identifier');
   });
 
-  test('admin: users tabs, drawers, secret modal', async ({ page }) => {
+  test('admin: users list, drawer, password dialog, import', async ({ page }) => {
     await staffLogin(page, DEMO.admin, DEMO.password);
-    await visit(page, '/admin/users', 'users-staff');
-    await expectTapTargets(page.locator('#main'), 'users-staff');
-    await page.getByRole('button', { name: 'Reset password' }).first().click();
+    await visit(page, '/admin/users', 'users');
+    await expectTapTargets(page.locator('#main'), 'users');
+    await page
+      .getByRole('button', { name: /(Reset|Set) password/ })
+      .first()
+      .click();
     await shotOverlay(page, 'users-secret-modal');
     await closeOverlay(page);
     await page
@@ -195,23 +195,12 @@ test.describe('mobile 390x844', () => {
       .first()
       .click();
     await expect(page.getByRole('dialog').last()).toBeVisible();
-    await shotOverlay(page, 'users-staff-drawer');
+    await shotOverlay(page, 'users-drawer');
     const box = await page.getByRole('dialog').last().boundingBox();
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(388);
     await closeOverlay(page);
-    await page.getByRole('tab', { name: /Employees/ }).click();
-    await page.waitForTimeout(600);
-    await expectNoOverflow(page, 'users-employees');
-    await page.screenshot({ path: path.join(SHOTS, 'users-employees.png'), fullPage: true });
-    await page
-      .getByRole('button', { name: /Add employee/i })
-      .first()
-      .click();
-    await expect(page.getByRole('dialog').last()).toBeVisible();
-    await shotOverlay(page, 'users-employee-drawer');
-    await closeOverlay(page);
-    // Import CSV wizard (another agent's screen): modal/drawer must fit the phone too.
-    await page.getByRole('button', { name: 'Import CSV' }).click();
+    // Import wizard (another agent's screen): modal/drawer must fit the phone too.
+    await page.getByRole('button', { name: 'Import users' }).click();
     await shotOverlay(page, 'users-import-csv');
     // A file with a valid, a duplicate-looking and an invalid row, to see the preview on a phone.
     await page.locator('input[type=file]').setInputFiles({
@@ -302,7 +291,7 @@ test.describe('mobile 390x844', () => {
   });
 
   test('host: home, approvals, settings', async ({ page }) => {
-    await pinLogin(page, 'E001', DEMO.pin);
+    await rawStaffLogin(page, HOST_LOGIN['E001']!, DEMO.password);
     await expect(page).toHaveURL(/\/host/);
     await page.locator('#main').waitFor();
     await visit(page, '/host', 'host-home');

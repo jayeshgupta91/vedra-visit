@@ -105,7 +105,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       user,
       login: async (body) => begin((await authApi.login(body)).user),
-      pinLogin: async (body) => begin((await authApi.pinLogin(body)).user),
       logout: async () => {
         // Stop this device's alerts for the signed-out user (best effort, at most 3 s, while the
         // token is still valid); a failure never blocks the logout.

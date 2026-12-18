@@ -90,7 +90,7 @@ describe('apiRequest', () => {
       Promise.resolve(ok({ accessToken: 'secret-token', expiresIn: 900, user })),
     );
     const { login } = await import('./auth');
-    await login({ email: 'a@b.co', password: 'x' });
+    await login({ login: 'a@b.co', password: 'x' });
     expect(tokenStore.get()).toBe('secret-token');
     expect(JSON.stringify({ ...localStorage })).not.toContain('secret-token');
     expect(JSON.stringify({ ...sessionStorage })).not.toContain('secret-token');

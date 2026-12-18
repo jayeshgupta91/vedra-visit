@@ -29,7 +29,7 @@ import {
   type ApiType,
   type FormDef,
 } from './demo-support';
-import { DEMO, expect, pinLogin, randomIp, staffLogin, test } from './support';
+import { DEMO, HOST_LOGIN, expect, randomIp, staffLogin, test } from './support';
 
 const WEB = 'http://localhost:5173';
 const TAG = runTag();
@@ -113,7 +113,7 @@ async function hostApproves(host: Page, visitor: string): Promise<void> {
 async function openHost(code: string): Promise<Page> {
   const ctx = await newCtx(S.browser!);
   const page = await ctx.newPage();
-  await pinLogin(page, code, DEMO.pin);
+  await staffLogin(page, HOST_LOGIN[code]!, DEMO.password);
   await expect(page).toHaveURL(/\/host$/);
   pages[`host-${code}`] = page;
   return page;
@@ -140,7 +140,7 @@ test.beforeAll(async ({ browser }) => {
   await expect(pages['admin']!).toHaveURL(/\/admin$/);
   await staffLogin(pages['guard']!, DEMO.guard, DEMO.password);
   await expect(pages['guard']!).toHaveURL(/\/guard$/);
-  await pinLogin(pages['host']!, S.hostCode, DEMO.pin);
+  await staffLogin(pages['host']!, HOST_LOGIN[S.hostCode]!, DEMO.password);
   await expect(pages['host']!).toHaveURL(/\/host$/);
 });
 

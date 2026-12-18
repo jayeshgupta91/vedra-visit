@@ -3,8 +3,8 @@
  * @module auth
  *
  * Secret handling for authentication:
- *   - {@link PasswordHasher}: argon2id verification of passwords and PINs. Unknown accounts and
- *     accounts without a password/PIN are verified against a dummy hash, so the response time
+ *   - {@link PasswordHasher}: argon2id verification of passwords. Unknown accounts and
+ *     accounts without a password are verified against a dummy hash, so the response time
  *     doesn't reveal whether an account exists (constant-time behaviour, §10).
  *   - {@link RefreshTokenCrypto}: opaque refresh tokens (256 random bits). Only an HMAC-SHA256
  *     of the token, keyed with JWT_REFRESH_SECRET, is stored (`refresh_tokens.token_hash`), so a
@@ -27,7 +27,7 @@ export class PasswordHasher implements OnModuleInit {
   }
 
   /**
-   * Hashes a new password or PIN.
+   * Hashes a new password.
    *
    * @param plain - The secret.
    * @returns The argon2id hash string (embeds its parameters and salt).

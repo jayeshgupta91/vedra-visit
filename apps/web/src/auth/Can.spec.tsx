@@ -15,7 +15,7 @@ import { Can, RequirePermission } from './Can';
 import { AuthContext, hasPermission, type AuthContextValue } from './authContext';
 import { areaFor, landingPathFor } from './roles';
 
-function makeUser(roleCode: string, permissions: Permission[]): AuthUser {
+function makeUser(roleCode: string, permissions: Permission[], employeeId?: string): AuthUser {
   return {
     id: '00000000-0000-4000-8000-000000000001',
     name: 'Test User',
@@ -23,6 +23,7 @@ function makeUser(roleCode: string, permissions: Permission[]): AuthUser {
     permissions,
     tenant: { id: '00000000-0000-4000-8000-0000000000a1', name: 'Demo', slug: 'demo' },
     sites: [],
+    ...(employeeId ? { employeeId } : {}),
   };
 }
 
@@ -31,7 +32,6 @@ function withAuth(user: AuthUser | null, children: ReactNode, status?: AuthConte
     status: status ?? (user ? 'authenticated' : 'anonymous'),
     user,
     login: () => Promise.reject(new Error('unused')),
-    pinLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
   };
   return <AuthContext value={value}>{children}</AuthContext>;
@@ -124,19 +124,29 @@ describe('<RequirePermission>', () => {
 
 describe('role landing', () => {
   it.each([
-    ['ADMIN', [], '/admin'],
-    ['SECURITY_ADMIN', [], '/admin'],
-    ['GUARD', [], '/guard'],
-    ['HOST', [], '/host'],
-    ['AUDITOR', [], '/auditor'],
+    ['ADMIN', ['config.manage', 'user.manage', 'approval.decide'], '/admin'],
+    ['SECURITY_ADMIN', ['visit.checkin', 'watchlist.manage'], '/admin'],
+    ['GUARD', ['visit.checkin', 'visit.view'], '/guard'],
+    // HOST is the host screen even when the role also holds other permissions.
+    ['HOST', ['approval.decide', 'invite.create'], '/host'],
+    ['HOST', ['approval.decide', 'visit.view', 'report.view'], '/host'],
+    ['AUDITOR', ['audit.view'], '/auditor'],
   ] as const)('%s lands on %s', (code, permissions, path) => {
     expect(landingPathFor(makeUser(code, [...permissions]))).toBe(path);
   });
 
-  it('places a custom role by its permissions', () => {
+  it('places a custom role by its permissions: admin, then guard, then host, then auditor', () => {
     expect(areaFor(makeUser('NIGHT_DESK', ['visit.checkin']))).toBe('guard');
-    expect(areaFor(makeUser('PA', ['approval.decide']))).toBe('host');
+    expect(areaFor(makeUser('SUPERVISOR', ['visit.checkin', 'watchlist.manage']))).toBe('admin');
     expect(areaFor(makeUser('NOTHING', []))).toBeNull();
     expect(landingPathFor(makeUser('NOTHING', []))).toBe('/no-access');
+  });
+
+  it('opens the host area only for a user who receives visitors', () => {
+    const emp = '00000000-0000-4000-8000-0000000000e1';
+    expect(areaFor(makeUser('PA', ['approval.decide']))).toBeNull();
+    expect(areaFor(makeUser('PA', ['approval.decide'], emp))).toBe('host');
+    // A guard who also receives visitors lands on the gate, with the host screens a tap away.
+    expect(areaFor(makeUser('GUARD', ['visit.checkin', 'approval.decide'], emp))).toBe('guard');
   });
 });

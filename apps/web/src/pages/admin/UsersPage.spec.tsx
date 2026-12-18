@@ -2,8 +2,8 @@
  * @file pages/admin/UsersPage.spec.tsx
  * @module web/pages/admin
  *
- * Users & hosts opened from the Ctrl+K palette: `?q=` pre-fills the search of the staff list and
- * of the employees tab, so the person just chosen is the only row; a search that matches nobody
+ * Users opened from the Ctrl+K palette: `?q=` pre-fills the search of the list, so the person just
+ * chosen is the only row (a guard, then a host: ONE list, ADR-041); a search that matches nobody
  * shows the filtered empty state with a hint and no create button.
  */
 import { screen } from '@testing-library/react';
@@ -15,18 +15,14 @@ beforeEach(() => localStorage.clear());
 afterEach(resetTestApi);
 
 describe('UsersPage ?q=', () => {
-  it('opens the staff list filtered on the given text', async () => {
+  it('opens the list filtered on the given text', async () => {
     renderWithUser(<UsersPage />, userOf('ADMIN', MOCK_IDS.admin), '/admin/users?q=Gopal');
     expect(await screen.findByText('Gopal Guard')).toBeInTheDocument();
     expect(screen.queryByText('Sanjay Security')).toBeNull();
   });
 
-  it('opens the employees tab filtered on the given text', async () => {
-    renderWithUser(
-      <UsersPage />,
-      userOf('ADMIN', MOCK_IDS.admin),
-      '/admin/users?tab=employees&q=Vikram',
-    );
+  it('opens a host from the same list filtered on the given text', async () => {
+    renderWithUser(<UsersPage />, userOf('ADMIN', MOCK_IDS.admin), '/admin/users?q=Vikram');
     expect(await screen.findByText('Vikram Singh')).toBeInTheDocument();
     expect(screen.queryByText('Asha Rao')).toBeNull();
   });

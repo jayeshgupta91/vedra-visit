@@ -2,9 +2,9 @@
  * @file contracts/org-admin.ts
  * @module shared/contracts
  *
- * Organisation set-up screens (ADR-027): sites & gates, roles & permissions, and employee CSV
- * import. Used by the API (`modules/org-admin`, `modules/admin-users`) and the web app
- * (`/admin/sites`, `/admin/roles`, `/admin/users?tab=employees` → Import).
+ * Organisation set-up screens (ADR-027): sites & gates, roles & permissions, and the users CSV
+ * import (ADR-041). Used by the API (`modules/org-admin`, `modules/admin-users`) and the web app
+ * (`/admin/sites`, `/admin/roles`, `/admin/users` → Import users).
  *
  *   Sites & gates (permission `org.manage`)
  *     GET  /admin/sites/tree                     → SiteTreeResponse (all sites with their gates, incl. inactive)
@@ -32,23 +32,27 @@
  *   and permissions can change. Nobody can grant a permission they do not hold themselves
  *   (403 CANNOT_GRANT_PERMISSION: no privilege escalation). Role codes are unique (409 ROLE_CODE_TAKEN).
  *   Permission changes apply to a user's next token (≤ 15 min) or next login.
- *   Custom roles are assignable to staff users (they appear in `GET /admin/roles`).
+ *   Custom roles are assignable to users (they appear in `GET /admin/roles`).
  *
- *   Employee CSV import (permission `org.manage`)
+ *   Import users (permission `user.manage`, ADR-041)
  *     POST /admin/employees/import               EmployeeImportRequest → EmployeeImportResult
  *   The browser parses the file with {@link parseCsv} and sends rows as JSON; the API validates
  *   every row again. `dryRun: true` only validates and reports; `dryRun: false` applies ALL rows in
  *   one transaction, or none if any row is invalid. Max 2000 rows (400 IMPORT_TOO_LARGE).
- *   Mode `create`: existing codes are errors. Mode `upsert`: existing codes are updated (name,
- *   phone, email, department, site, manager) and re-activated. A `pin` column creates or resets
- *   the HOST PIN login. One `ADMIN.EMPLOYEES_IMPORTED` audit record (counts only, no personal data).
+ *   Every row is a user who receives visitors: a new code creates a user (role HOST, the
+ *   row's email and mobile, no password: an admin sets one later to let them sign in) and its
+ *   host-directory row; the code is the host record's employee code, matched on re-import. An
+ *   email or mobile used by another user is a row error (they are sign-in identifiers). Mode
+ *   `create`: existing codes are errors. Mode `upsert`: existing codes are updated (name, phone,
+ *   email, department, site, manager) and re-activated, user and host row together. A `pin`
+ *   column of older templates is ignored. One `ADMIN.EMPLOYEES_IMPORTED` audit record (counts
+ *   only, no personal data).
  *
  * Audit: every write records its `ADMIN.*` action in the same transaction; `changes` hold field
  * names and non-personal values (codes, isActive, timezone, permission codes added/removed).
  */
 import { z } from 'zod';
-import { MobileSchema } from './forms.js';
-import { EmployeeCodeSchema, NewPinSchema } from './admin-users.js';
+import { EmployeeCodeSchema, UserMobileSchema } from './admin-users.js';
 
 const Uuid = z.uuid();
 const IsoDateTime = z.iso.datetime({ offset: true });
@@ -94,8 +98,6 @@ export const OrgAdminErrorCode = {
   UNKNOWN_PERMISSION: 'UNKNOWN_PERMISSION',
   /** 400: more than {@link EMPLOYEE_IMPORT_MAX_ROWS} rows. */
   IMPORT_TOO_LARGE: 'IMPORT_TOO_LARGE',
-  /** 400: more than {@link EMPLOYEE_IMPORT_MAX_PIN_ROWS} rows carry a PIN; details `{ max, found }`. */
-  IMPORT_TOO_MANY_PINS: 'IMPORT_TOO_MANY_PINS',
 } as const;
 /** An organisation set-up error code. */
 export type OrgAdminErrorCode = (typeof OrgAdminErrorCode)[keyof typeof OrgAdminErrorCode];
@@ -246,25 +248,17 @@ export const EMPLOYEE_IMPORT_COLUMNS = [
   'email',
   'siteCode',
   'managerCode',
-  'pin',
 ] as const;
 
 /** Max rows per import. */
 export const EMPLOYEE_IMPORT_MAX_ROWS = 2000;
-
-/**
- * Max rows with a `pin` per import (400 IMPORT_TOO_MANY_PINS). Each PIN is one argon2id hash at
- * the login parameters (~35 ms of CPU); 500 keeps an import well under a minute on one vCPU
- * (ADR-027). Larger sets of PINs are imported in several files.
- */
-export const EMPLOYEE_IMPORT_MAX_PIN_ROWS = 500;
 
 /** One CSV row (empty cells → undefined before validation). */
 export const EmployeeImportRowSchema = z.object({
   code: EmployeeCodeSchema,
   name: z.string().trim().min(2).max(100),
   department: z.string().trim().min(1).max(80).optional(),
-  phone: MobileSchema.optional(),
+  phone: UserMobileSchema.optional(),
   email: z
     .email()
     .max(254)
@@ -272,7 +266,6 @@ export const EmployeeImportRowSchema = z.object({
     .optional(),
   siteCode: OrgCodeSchema,
   managerCode: EmployeeCodeSchema.optional(),
-  pin: NewPinSchema.optional(),
 });
 /** Import row. */
 export type EmployeeImportRow = z.infer<typeof EmployeeImportRowSchema>;
@@ -309,7 +302,6 @@ export const EmployeeImportResultSchema = z.object({
     create: z.number().int(),
     update: z.number().int(),
     error: z.number().int(),
-    pinLogins: z.number().int(),
   }),
   rows: z.array(EmployeeImportRowResultSchema),
 });

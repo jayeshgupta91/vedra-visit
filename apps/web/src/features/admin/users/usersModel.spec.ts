@@ -2,146 +2,143 @@
  * @file features/admin/users/usersModel.spec.ts
  * @module web/features/admin/users
  *
- * Unit tests of the pure logic behind the Users & hosts screen: validation with the shared Zod
- * schemas (including the "at least one login method" rule), the live policy checklist, the
- * password generator, status derivation, own-row protection and server error mapping.
+ * Unit tests of the pure logic behind the Users screen (ADR-041): validation with the shared Zod
+ * schemas (the "email or mobile" sign-in rule and "a password needs an email or mobile"), the live policy
+ * checklist, the password generator, status derivation, own-row protection, the role-can-approve
+ * check and server error mapping.
  */
 import { describe, expect, it } from 'vitest';
 import { ApiRequestError } from '@/api/client';
 import {
-  EMPTY_EMPLOYEE_FORM,
-  EMPTY_STAFF_FORM,
-  clearedLogins,
+  EMPTY_USER_FORM,
   fieldOfErrorCode,
   generatePassword,
   isOwnAccount,
   isValidPassword,
-  isValidPin,
   passwordChecks,
+  roleCanApprove,
   serverFieldErrors,
-  staffStatus,
-  validateEmployeeCreate,
-  validateEmployeeUpdate,
-  validateStaffCreate,
-  validateStaffUpdate,
-  type EmployeeFormValues,
-  type StaffFormValues,
+  userStatus,
+  validateUserCreate,
+  validateUserUpdate,
+  type UserFormValues,
 } from './usersModel';
 
 const ROLE = '00000000-0000-4000-8000-000000000703';
 const SITE = '00000000-0000-4000-8000-0000000000b1';
+const SITE2 = '00000000-0000-4000-8000-0000000000b2';
 
-const staff = (over: Partial<StaffFormValues> = {}): StaffFormValues => ({
-  ...EMPTY_STAFF_FORM,
+const user = (over: Partial<UserFormValues> = {}): UserFormValues => ({
+  ...EMPTY_USER_FORM,
   name: 'Gopal Guard',
   roleId: ROLE,
   siteIds: [SITE],
   ...over,
 });
 
-const employee = (over: Partial<EmployeeFormValues> = {}): EmployeeFormValues => ({
-  ...EMPTY_EMPLOYEE_FORM,
-  code: 'e006',
-  name: 'Karan Joshi',
-  siteId: SITE,
-  ...over,
-});
-
-describe('validateStaffCreate (login-method rule)', () => {
-  it('rejects a user with no way to log in', () => {
-    const r = validateStaffCreate(staff());
+describe('validateUserCreate (sign-in rule)', () => {
+  it('rejects a user with neither an email nor a mobile number', () => {
+    const r = validateUserCreate(user());
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors.password).toBe('users.err.loginMethod');
+    if (!r.ok) expect(r.errors.email).toBe('users.err.loginMethod');
   });
 
-  it('accepts email + password', () => {
-    const r = validateStaffCreate(staff({ email: 'Gopal@Demo.local', password: 'Strong#Pass12' }));
+  it('accepts an email alone, with no password yet', () => {
+    const r = validateUserCreate(user({ email: 'Gopal@Demo.local' }));
     expect(r.ok).toBe(true);
     // The shared schema lower-cases emails.
-    if (r.ok) expect(r.data.email).toBe('gopal@demo.local');
+    if (r.ok) {
+      expect(r.data.email).toBe('gopal@demo.local');
+      expect(r.data.password).toBeUndefined();
+    }
   });
 
-  it('accepts employee code + PIN and upper-cases the code', () => {
-    const r = validateStaffCreate(staff({ employeeCode: 'g001', pin: '4821' }));
+  it('accepts a mobile number alone and normalises it to 10 digits', () => {
+    const r = validateUserCreate(user({ phone: '+91 98200 11001' }));
     expect(r.ok).toBe(true);
-    if (r.ok) expect(r.data.employeeCode).toBe('G001');
+    if (r.ok) expect(r.data.phone).toBe('9820011001');
   });
 
-  it('says a password needs an email, and a PIN needs a code', () => {
-    const noEmail = validateStaffCreate(staff({ password: 'Strong#Pass12' }));
-    expect(noEmail.ok).toBe(false);
-    if (!noEmail.ok) expect(noEmail.errors.email).toBe('users.err.emailForPassword');
-    const noCode = validateStaffCreate(staff({ pin: '4821' }));
-    expect(noCode.ok).toBe(false);
-    if (!noCode.ok) expect(noCode.errors.employeeCode).toBe('users.err.codeForPin');
+  it('accepts a user with no email or mobile who receives visitors', () => {
+    const r = validateUserCreate(user({ receivesVisitors: true }));
+    expect(r.ok).toBe(true);
   });
 
-  it('applies the password and PIN policies', () => {
-    const weak = validateStaffCreate(staff({ email: 'a@b.in', password: 'short1' }));
-    expect(weak.ok).toBe(false);
-    if (!weak.ok) expect(weak.errors.password).toBe('users.rule.length');
-    const badPin = validateStaffCreate(staff({ employeeCode: 'G001', pin: '12' }));
-    expect(badPin.ok).toBe(false);
-    if (!badPin.ok) expect(badPin.errors.pin).toBe('users.rule.pin');
+  it('needs an email or a mobile number when a password is given', () => {
+    const r = validateUserCreate(user({ receivesVisitors: true, password: 'Strong#Pass12' }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.email).toBe('users.err.passwordNeedsContact');
+    expect(validateUserCreate(user({ phone: '9820011001', password: 'Strong#Pass12' })).ok).toBe(
+      true,
+    );
+  });
+
+  it('applies the password policy when one is given', () => {
+    const r = validateUserCreate(user({ email: 'a@demo.local', password: 'short' }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.password).toBe('users.rule.length');
+    expect(validateUserCreate(user({ email: 'a@demo.local', password: 'Strong#Pass12' })).ok).toBe(
+      true,
+    );
   });
 
   it('needs a name, a role, a site and valid optional contact fields', () => {
-    const r = validateStaffCreate({
-      ...EMPTY_STAFF_FORM,
+    const r = validateUserCreate({
+      ...EMPTY_USER_FORM,
       email: 'not-an-email',
-      phone: '12345',
-      password: 'Strong#Pass12',
+      phone: '123',
+      employeeCode: 'bad code!',
+      receivesVisitors: true,
     });
     expect(r.ok).toBe(false);
     if (!r.ok) {
-      expect(r.errors.name).toBe('users.err.name');
-      expect(r.errors.roleId).toBe('users.err.role');
-      expect(r.errors.siteIds).toBe('users.err.sites');
-      expect(r.errors.email).toBe('users.err.email');
-      expect(r.errors.phone).toBe('users.err.phone');
+      expect(r.errors).toMatchObject({
+        name: 'users.err.name',
+        email: 'users.err.email',
+        phone: 'users.err.phone',
+        employeeCode: 'users.err.code',
+        roleId: 'users.err.role',
+        siteIds: 'users.err.sites',
+      });
     }
+  });
+
+  it('sends host details, and drops a home site that is not an allowed site', () => {
+    const host = user({
+      employeeCode: 'e006',
+      email: 'e6@demo.local',
+      receivesVisitors: true,
+      homeSiteId: SITE,
+      department: ' QA ',
+      managerId: '00000000-0000-4000-8000-0000000000e1',
+    });
+    const ok = validateUserCreate(host);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.data).toMatchObject({ homeSiteId: SITE, department: 'QA', receivesVisitors: true });
+    }
+    // The home site was removed from the allowed sites: it is dropped (the API defaults it).
+    const moved = validateUserCreate({ ...host, homeSiteId: SITE2 });
+    expect(moved.ok).toBe(true);
+    if (moved.ok) expect(moved.data.homeSiteId).toBeUndefined();
   });
 });
 
-describe('validateStaffUpdate', () => {
-  it('needs no login method (secrets have their own dialogs)', () => {
-    expect(validateStaffUpdate(staff()).ok).toBe(true);
+describe('validateUserUpdate', () => {
+  it('needs no password (it has its own dialog)', () => {
+    expect(validateUserUpdate(user({ email: 'g@demo.local' })).ok).toBe(true);
   });
 
   it('turns blank optional fields into undefined', () => {
-    const r = validateStaffUpdate(staff({ email: '  ', phone: '' }));
+    const r = validateUserUpdate(
+      user({ receivesVisitors: true, email: '  ', phone: '', department: ' ' }),
+    );
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.data.email).toBeUndefined();
       expect(r.data.phone).toBeUndefined();
+      expect(r.data.department).toBeUndefined();
     }
-  });
-});
-
-describe('employee validation', () => {
-  it('creates with an upper-cased code and an optional PIN', () => {
-    const r = validateEmployeeCreate(employee({ pin: '4821', department: 'Sales' }));
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.data.code).toBe('E006');
-      expect(r.data.pin).toBe('4821');
-    }
-  });
-
-  it('flags a bad code, a missing site and a bad PIN', () => {
-    const r = validateEmployeeCreate(employee({ code: 'E 6!', siteId: undefined, pin: 'abc' }));
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(r.errors.code).toBe('users.err.code');
-      expect(r.errors.siteId).toBe('users.err.site');
-      expect(r.errors.pin).toBe('users.rule.pin');
-    }
-  });
-
-  it('update ignores the code (it is the login id)', () => {
-    const r = validateEmployeeUpdate(employee({ code: '' }));
-    expect(r.ok).toBe(true);
-    if (r.ok) expect('code' in r.data).toBe(false);
   });
 });
 
@@ -167,21 +164,23 @@ describe('policy checklist and generator', () => {
     }
     expect(seen.size).toBe(25);
   });
-
-  it('checks PINs', () => {
-    expect(isValidPin('1234')).toBe(true);
-    expect(isValidPin('12345678')).toBe(true);
-    expect(isValidPin('123')).toBe(false);
-    expect(isValidPin('123456789')).toBe(false);
-    expect(isValidPin('12a4')).toBe(false);
-  });
 });
 
 describe('status and self protection', () => {
-  it('derives the status; inactive wins over locked', () => {
-    expect(staffStatus({ isActive: true, isLocked: false })).toBe('active');
-    expect(staffStatus({ isActive: true, isLocked: true })).toBe('locked');
-    expect(staffStatus({ isActive: false, isLocked: true })).toBe('inactive');
+  it('derives the status; inactive wins over locked, no password shows as such', () => {
+    const base = {
+      isActive: true,
+      isLocked: false,
+      hasPassword: true,
+      email: 'a@b.co',
+      phone: null,
+    };
+    expect(userStatus(base)).toBe('active');
+    expect(userStatus({ ...base, isLocked: true })).toBe('locked');
+    expect(userStatus({ ...base, hasPassword: false })).toBe('noPassword');
+    expect(userStatus({ ...base, isActive: false, isLocked: true })).toBe('inactive');
+    expect(userStatus({ ...base, email: null, phone: '9820011001' })).toBe('active');
+    expect(userStatus({ ...base, email: null })).toBe('cannotSignIn');
   });
 
   it('recognises your own row', () => {
@@ -191,29 +190,17 @@ describe('status and self protection', () => {
   });
 });
 
-describe('clearedLogins (PUT replaces the whole user)', () => {
-  const user = { email: 'a@b.in', employeeCode: 'G001', hasPassword: true, hasPin: true };
-  it('warns when the email or code is cleared', () => {
-    expect(clearedLogins(user, { email: '', employeeCode: 'G001' })).toEqual({
-      password: true,
-      pin: false,
-    });
-    expect(clearedLogins(user, { email: 'a@b.in', employeeCode: ' ' })).toEqual({
-      password: false,
-      pin: true,
-    });
-    expect(clearedLogins(user, { email: 'a@b.in', employeeCode: 'G001' })).toEqual({
-      password: false,
-      pin: false,
-    });
+describe('roleCanApprove', () => {
+  it('knows system roles from the shared defaults', () => {
+    expect(roleCanApprove('HOST', ROLE, undefined)).toBe(true);
+    expect(roleCanApprove('GUARD', ROLE, undefined)).toBe(false);
   });
-  it('does not warn when there was no such login', () => {
-    expect(
-      clearedLogins(
-        { ...user, hasPassword: false, hasPin: false },
-        { email: '', employeeCode: '' },
-      ),
-    ).toEqual({ password: false, pin: false });
+
+  it('uses the server answer for a custom role of the saved user, and is silent for a new one', () => {
+    const saved = { role: { id: ROLE, code: 'PA', name: 'PA' }, canApprove: false };
+    expect(roleCanApprove('PA', ROLE, saved)).toBe(false);
+    expect(roleCanApprove('PA', SITE, saved)).toBeUndefined();
+    expect(roleCanApprove(undefined, undefined, undefined)).toBeUndefined();
   });
 });
 
@@ -221,12 +208,12 @@ describe('server errors', () => {
   it('maps VALIDATION_FAILED details (string or array paths) to fields', () => {
     const error = new ApiRequestError(400, 'VALIDATION_FAILED', 'x', [
       { path: 'email', message: 'Invalid email address' },
-      { path: ['pin'], message: 'The PIN is 4 to 8 digits' },
+      { path: ['password'], message: 'At least 10 characters' },
       { path: 'siteIds.0', message: 'Invalid UUID' },
     ]);
     expect(serverFieldErrors(error)).toEqual({
       email: 'users.err.email',
-      pin: 'users.rule.pin',
+      password: 'users.rule.length',
       siteIds: 'users.err.sites',
     });
   });
@@ -239,11 +226,11 @@ describe('server errors', () => {
   it('puts business errors next to the right field', () => {
     expect(fieldOfErrorCode('EMAIL_TAKEN')).toBe('email');
     expect(fieldOfErrorCode('EMPLOYEE_CODE_TAKEN')).toBe('employeeCode');
-    expect(fieldOfErrorCode('EMPLOYEE_CODE_TAKEN', 'employee')).toBe('code');
-    expect(fieldOfErrorCode('SITE_NOT_FOUND', 'employee')).toBe('siteId');
-    expect(fieldOfErrorCode('MANAGER_NOT_FOUND', 'employee')).toBe('managerId');
+    expect(fieldOfErrorCode('SITE_NOT_FOUND')).toBe('siteIds');
+    expect(fieldOfErrorCode('MANAGER_CYCLE')).toBe('managerId');
+    expect(fieldOfErrorCode('PHONE_TAKEN')).toBe('phone');
+    expect(fieldOfErrorCode('LOGIN_METHOD_REQUIRED')).toBe('email');
     expect(fieldOfErrorCode('PASSWORD_NEEDS_EMAIL')).toBe('email');
-    expect(fieldOfErrorCode('MANAGER_CYCLE', 'employee')).toBe('managerId');
     expect(fieldOfErrorCode('CANNOT_MODIFY_SELF')).toBeUndefined();
   });
 });

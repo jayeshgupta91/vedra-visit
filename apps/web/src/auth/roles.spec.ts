@@ -2,13 +2,13 @@
  * @file auth/roles.spec.ts
  * @module web/auth
  *
- * Tests for `areasFor`: which screens the "Switch screen" control offers. The case that
- * matters most is a director who is an admin and is also linked to an employee: they get
- * both the admin and host screens from one login.
+ * Tests for `areasFor` / `areaFor` (ADR-041): which screens the "Switch screen" control offers
+ * and where each login lands. HOST role = host screens only; a director (admin who receives
+ * visitors) gets admin, host and gate from one login.
  */
 import { describe, expect, it } from 'vitest';
 import type { AuthUser, Permission } from '@entrygate/shared';
-import { areasFor } from './roles';
+import { areaFor, areasFor } from './roles';
 
 /** A minimal signed-in user for these tests. */
 function user(code: string, permissions: Permission[], employeeId?: string): AuthUser {
@@ -31,22 +31,39 @@ const ADMIN_PERMS: Permission[] = [
 ];
 
 describe('areasFor', () => {
-  it('gives an admin linked to an employee (a director) admin, host and gate', () => {
+  it('gives an admin who receives visitors (a director) admin, host and gate', () => {
     const director = user('ADMIN', ADMIN_PERMS, '00000000-0000-4000-8000-0000000000e1');
     expect(areasFor(director)).toEqual(['admin', 'host', 'guard']);
   });
 
-  it('hides the host screens from an admin who is not linked to an employee', () => {
+  it('hides the host screens from an admin who does not receive visitors', () => {
     expect(areasFor(user('ADMIN', ADMIN_PERMS))).toEqual(['admin', 'guard']);
   });
 
-  it('gives a plain host only the host area (nothing to switch)', () => {
+  it('gives the HOST role the host area only, whatever else the role holds', () => {
     expect(areasFor(user('HOST', ['approval.decide', 'invite.create']))).toEqual(['host']);
+    expect(areasFor(user('HOST', ADMIN_PERMS))).toEqual(['host']);
   });
 
   it('gives a guard only the gate', () => {
     expect(areasFor(user('GUARD', ['visit.checkin', 'visit.checkout', 'visit.view']))).toEqual([
       'guard',
     ]);
+  });
+
+  it('hides the auditor area when the admin area is available', () => {
+    expect(areasFor(user('AUDITOR', ['audit.view']))).toEqual(['auditor']);
+    expect(areasFor(user('X', ['audit.view', 'report.view']))).toEqual(['admin']);
+  });
+});
+
+describe('areaFor', () => {
+  it('lands on admin, else guard, else host, else auditor', () => {
+    const emp = '00000000-0000-4000-8000-0000000000e1';
+    expect(areaFor(user('ADMIN', ADMIN_PERMS, emp))).toBe('admin');
+    expect(areaFor(user('X', ['visit.checkin', 'approval.decide'], emp))).toBe('guard');
+    expect(areaFor(user('X', ['approval.decide'], emp))).toBe('host');
+    expect(areaFor(user('AUDITOR', ['audit.view']))).toBe('auditor');
+    expect(areaFor(user('X', []))).toBeNull();
   });
 });

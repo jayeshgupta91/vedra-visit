@@ -27,7 +27,7 @@ describe('ZodValidationPipe', () => {
       { email: ' Admin@Demo.test ', password: 'pw', isAdmin: true },
       body(LoginDto),
     );
-    expect(out).toEqual({ email: 'admin@demo.test', password: 'pw' });
+    expect(out).toEqual({ login: 'admin@demo.test', password: 'pw' });
   });
 
   it('throws VALIDATION_FAILED with field paths', () => {
@@ -37,7 +37,7 @@ describe('ZodValidationPipe', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(ValidationFailedException);
       expect((err as ValidationFailedException).issues.map((i) => i.path)).toEqual([
-        'email',
+        'login',
         'password',
       ]);
     }

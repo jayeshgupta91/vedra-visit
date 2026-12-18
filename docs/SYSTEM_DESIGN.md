@@ -78,7 +78,7 @@ Out of scope for the MVP: kiosk, face recognition, ANPR, turnstiles, HRMS sync, 
 | DB | **PostgreSQL 18** (local dev, ADR-006); production version to match the server | JSONB for config and custom data |
 | Validation | **Zod** (shared) | Config keys, form definitions and API bodies share one schema language |
 | Rules | **json-logic-js** | Conditions stored as JSON, evaluated safely (no `eval`); the same engine runs in the browser and the API |
-| Auth | JWT access (15 min) + refresh cookie (7 d); argon2id | No email needed: admin-issued credentials or employee code + PIN |
+| Auth | JWT access (15 min) + refresh cookie (7 d); argon2id | One login: email or mobile number + admin-issued password (ADR-041) |
 | Web | **React 19.3 + Vite 8 + Ant Design 6 + React Router 8** | Latest stable; AntD 6 tokens give theming (brand colours, dark mode, compact) from config |
 | PWA | **vite-plugin-pwa 2 (Workbox 7, `injectManifest`)** | Full PWA: installable, offline shell, update prompt, push, shortcuts. See §9.2 |
 | Tests | Vitest 5, Playwright 1.66 | |
@@ -201,7 +201,7 @@ defineConfig({
 | **Rules & limits** | Working hours per site, holidays, max visitors per host/day, max inside at once, block re-entry, overstay threshold, auto check-out time | registry keys |
 | **Numbering** | Badge number pattern, e.g. `{SITE}-{YYMMDD}-{SEQ:4}` | registry key |
 | **Data retention** | Image days, visit anonymise days. Per tenant and per visitor type | registry keys |
-| **Auth** | Host login method (password / employee code + PIN), session lengths, password policy | registry keys |
+| **Auth** | Session lengths, password policy, lockout | registry keys |
 | **Branding** | Name, logo, colours, login background | registry keys |
 | **Reports & dashboard** | Visible columns, saved filters, which widgets appear for which role | `saved_reports`, registry |
 
@@ -392,7 +392,7 @@ Every channel implements `send(recipient, template, payload)`. A channel is used
 
 ### 6.3 Host onboarding (one time)
 
-The host opens the link, logs in (employee code + PIN), installs the app (Add to Home Screen), allows notifications and taps "Send test alert". The device is saved in `push_subscriptions`. The admin sees per host whether they are **"Push ready"**, so it's clear who can receive approvals.
+The host opens the link, logs in (email or mobile number + password), installs the app (Add to Home Screen), allows notifications and taps "Send test alert". The device is saved in `push_subscriptions`. The admin sees per host whether they are **"Push ready"**, so it's clear who can receive approvals.
 
 ### 6.4 Approval sequence
 
@@ -442,10 +442,12 @@ gates                id, site_id, name, code, is_active                     UNIQ
 roles                id, code, name, description?, is_system bool           UNIQUE(tenant_id, code)
 role_permissions     role_id, permission  PK(role_id, permission)           ← from the permission catalogue
                      (no id; tenant_id denormalised for scoping)
-users                id, name, phone?, email? (lowercase), employee_code?, password_hash?, pin_hash?,
+users                id, name, phone? (10 digits, normalised), email? (lowercase), employee_code? (mirror of the
+                     host record's code, not a login), password_hash?, pin_hash? (unused since ADR-041),
                      role_id, site_ids uuid[], employee_id? UNIQUE, is_active,
                      failed_login_count, locked_until?, last_login_at?
-                     UNIQUE(tenant_id, email), UNIQUE(tenant_id, employee_code), INDEX(email) for login
+                     UNIQUE(tenant_id, email), UNIQUE(tenant_id, phone), UNIQUE(tenant_id, employee_code),
+                     INDEX(email), INDEX(phone) for the cross-tenant login lookup
 employees            id, code, name, phone?, email?, department? (free text, still what the API uses),
                      department_item_id? (→ lookup_items DEPARTMENT; built, not yet populated),
                      manager_id?, site_id, is_active   UNIQUE(tenant_id, code)  ← hosts
@@ -622,7 +624,7 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| POST | /auth/login · /auth/pin-login · /auth/refresh · /auth/logout | public | Sessions |
+| POST | /auth/login · /auth/refresh · /auth/logout | public | Sessions |
 | GET | /health | public | `{ status, db }`: 200 ok, 503 when the DB is unreachable |
 | GET | /me · /config/snapshot | auth | User + resolved config (ETag) |
 | POST/DELETE | /push/subscriptions | auth | Register / remove a device |
@@ -658,8 +660,7 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 
 | Method | Path | Auth | Request | Success | Errors |
 |---|---|---|---|---|---|
-| POST | /auth/login | public, rate-limited | `{ email, password, tenantSlug? }` | 200 `{ accessToken, expiresIn: 900, user }` + `eg_refresh` cookie | 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS, 409 ACCOUNT_AMBIGUOUS (email in several tenants, retry with `tenantSlug`, ADR-015), 423 ACCOUNT_LOCKED (`details.retryAfterSeconds`), 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`) |
-| POST | /auth/pin-login | public, rate-limited | `{ tenantSlug, employeeCode, pin }` | as login | 400, 401, 423, 429 |
+| POST | /auth/login | public, rate-limited | `{ login, password, tenantSlug? }`: `login` is an email (has "@", lower-cased) or a mobile number (normalised to 10 digits: +91 / 91 / 0, spaces, dashes). The old field `email` is still accepted (ADR-041) | 200 `{ accessToken, expiresIn: 900, user }` + `eg_refresh` cookie | 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED (the email or mobile exists in several tenants and the password matched one: retry with `tenantSlug`; tenants are never listed; ADR-015, ADR-041), 423 ACCOUNT_LOCKED (`details.retryAfterSeconds`), 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`) |
 | POST | /auth/refresh | public (cookie), rate-limited | cookie `eg_refresh` | as login; the cookie is rotated | 401 UNAUTHENTICATED (missing/unknown/expired/revoked/reused token; the cookie is cleared; a 5xx keeps it), 429. A rotated token replayed within 30 s while its successor is unused gets that same successor (ADR-019) |
 | POST | /auth/logout | public (cookie), rate-limited | cookie `eg_refresh` | 204, cookie cleared; idempotent | 429 |
 | GET | /me | bearer | | 200 `user` | 401 UNAUTHENTICATED |
@@ -711,31 +712,27 @@ Schemas: `packages/shared/src/contracts/visits.ts` + `forms.ts` (source of truth
 - Sensitive form fields (`sensitive: 'id_number'`): `custom_data` and `visits.id_number_masked` hold only `XXXX…1234`; `id_number_hash` = HMAC-SHA256(ID_HASH_KEY, upper-cased, spaces/dashes removed).
 - `@RequireAnyPermission(a, b)` (common/auth) is the "any of" variant of `@RequirePermission`.
 
-#### People administration (implemented, demo track D2c, ADR-025)
+#### People administration: one "Users" screen (implemented, demo track D2c, ADR-025, reworked by ADR-041)
 
-Schemas and error codes: `packages/shared/src/contracts/admin-users.ts` (`AdminPeopleErrorCode`). Module `apps/api/src/modules/admin-users`. Tenant-wide (admin permissions). Lists return `{ items }`, by name, at most 500 (no cursor yet).
+Schemas and error codes: `packages/shared/src/contracts/admin-users.ts` (`AdminPeopleErrorCode`). Module `apps/api/src/modules/admin-users` (`UsersAdminService`). Tenant-wide (admin permissions). Lists return `{ items }`, by name, at most 500 (no cursor yet). Every person (staff or host) is one `users` row; SUPER_ADMIN users are hidden (404 USER_NOT_FOUND).
 
-"Also a host" (2026-12-18): `POST`/`PUT /admin/users` accept `employeeId` (uuid, `null` unlinks, omitted on PUT keeps the link) to link a staff login to an active employee of the tenant, so an admin or any staff user can be a host and invite visitors. 404 EMPLOYEE_NOT_FOUND (also another tenant's id), 409 EMPLOYEE_INACTIVE, 409 EMPLOYEE_ALREADY_LINKED (one login per employee, no details). `StaffUser` returns `employee` and `canApprove` (the role has `approval.decide`; false = the UI warns). Audited in `ADMIN.USER_CREATED/UPDATED` as `linkedEmployeeId` (id only).
+A user has a name, an optional email and an optional mobile (stored normalised to 10 digits, unique per tenant), one role, allowed sites and an optional password. **"Receives visitors"** (`receivesVisitors`) keeps the linked `employees` row (the host record behind `GET /employees`, approvals and invites): home site (one of the allowed sites, default the first), department, manager, optional employee code (a code `H-xxxxxxxx` is made up when none is given). Turning it off deactivates that row (never deletes it). The HOST role always receives visitors. `users.employee_code` mirrors the host record's code; it is not a login.
 
 | Method | Path | Permission | Notes | Audit |
 |---|---|---|---|---|
-| GET | /admin/users?search=&roleId=&active= | `user.manage` | Staff only: HOST and SUPER_ADMIN users are hidden (404 USER_NOT_FOUND on every staff route). Search on name, email, employee code. Returns `hasPassword`/`hasPin`/`isLocked`, never a hash | |
-| POST | /admin/users | `user.manage` | Email + password and/or employee code + PIN (else 400 VALIDATION_FAILED from the schema). 400 ROLE_NOT_ASSIGNABLE (unknown, SUPER_ADMIN, HOST), SITE_NOT_FOUND; 409 EMAIL_TAKEN, EMPLOYEE_CODE_TAKEN (codes are one namespace across users and employees) | `ADMIN.USER_CREATED` |
-| PUT | /admin/users/:id | `user.manage` | Full replacement of profile, role, sites (except `employeeId`, see below). Removing the email (or code) removes the password (or PIN) login and revokes sessions; none left → 400 LOGIN_METHOD_REQUIRED. Own role → 409 CANNOT_MODIFY_SELF. No-op when unchanged | `ADMIN.USER_UPDATED` (+ `AUTH.SESSION_REVOKED`) |
-| POST | /admin/users/:id/password | `user.manage` | `{ password }` (≥ 10, letter + digit) → 204. 400 PASSWORD_NEEDS_EMAIL. Clears the lockout, revokes sessions (an admin resetting their own keeps the current one) | `ADMIN.USER_PASSWORD_RESET` + `AUTH.SESSION_REVOKED` |
-| POST | /admin/users/:id/pin | `user.manage` | `{ pin }` (4–8 digits) → 204. 400 PIN_NEEDS_EMPLOYEE_CODE. Same lockout/session handling | `ADMIN.USER_PIN_RESET` + `AUTH.SESSION_REVOKED` |
-| POST | /admin/users/:id/status | `user.manage` | `{ isActive }` → user. Own deactivation → 409 CANNOT_MODIFY_SELF. Deactivating revokes every session (access tokens die at once). No-op when unchanged | `ADMIN.USER_DEACTIVATED` / `ADMIN.USER_REACTIVATED` (+ `AUTH.SESSION_REVOKED`) |
+| GET | /admin/users?search=&roleId=&active=&receivesVisitors= | `user.manage` | Search on name, email, mobile, employee code. Returns `hasPassword`/`isLocked`/`receivesVisitors`/`homeSite`/`manager`/`canApprove`, never a hash | |
+| POST | /admin/users | `user.manage` | Needs email, mobile or "Receives visitors"; a `password` needs email or mobile (400 VALIDATION_FAILED / LOGIN_METHOD_REQUIRED). 400 ROLE_NOT_ASSIGNABLE (unknown, SUPER_ADMIN), SITE_NOT_FOUND, MANAGER_NOT_FOUND, MANAGER_CYCLE; 409 EMAIL_TAKEN, PHONE_TAKEN, EMPLOYEE_CODE_TAKEN | `ADMIN.USER_CREATED` (+ `ADMIN.EMPLOYEE_CREATED`) |
+| PUT | /admin/users/:id | `user.manage` | Full replacement. Removing both email and mobile removes the password and revokes sessions. Own role → 409 CANNOT_MODIFY_SELF. Switch off → host record deactivated; on → created or reactivated. No-op when unchanged | `ADMIN.USER_UPDATED` (+ `ADMIN.EMPLOYEE_CREATED/UPDATED/REACTIVATED/DEACTIVATED`, `AUTH.SESSION_REVOKED`) |
+| POST | /admin/users/:id/password | `user.manage` | `{ password }` (≥ `auth.password.minLength`, at least 10, letter + digit) → 204. 400 PASSWORD_NEEDS_EMAIL (no email and no mobile). Clears the lockout, revokes sessions (an admin resetting their own keeps the current one) | `ADMIN.USER_PASSWORD_RESET` + `AUTH.SESSION_REVOKED` |
+| POST | /admin/users/:id/status | `user.manage` | `{ isActive }` → user. Own deactivation → 409 CANNOT_MODIFY_SELF. Deactivating revokes every session and deactivates the host record; reactivating re-activates the host record for HOST users only. No-op when unchanged | `ADMIN.USER_DEACTIVATED` / `ADMIN.USER_REACTIVATED` (+ `ADMIN.EMPLOYEE_*`, `AUTH.SESSION_REVOKED`) |
 | POST | /admin/users/:id/unlock | `user.manage` | → 204; `failed_login_count = 0`, `locked_until = null` | `ADMIN.USER_UNLOCKED` |
-| GET | /admin/roles | `user.manage` | Assignable roles (no SUPER_ADMIN, no HOST) | |
+| GET | /admin/roles | `user.manage` | Assignable roles (every role but SUPER_ADMIN; HOST included) | |
 | GET | /admin/sites | `user.manage` or `org.manage` | Active sites `{ id, code, name }[]` | |
-| GET | /admin/employees?search=&siteId=&active= | `org.manage` | Full phone (admins). `canLogin` = active linked login with a PIN | |
-| POST | /admin/employees | `org.manage` | Code upper-cased, immutable. With `pin`, also creates the HOST login (code, role HOST, `site_ids = [siteId]`, `employee_id`) in the same tx. 400 SITE_NOT_FOUND, MANAGER_NOT_FOUND; 409 EMPLOYEE_CODE_TAKEN | `ADMIN.EMPLOYEE_CREATED` (+ `ADMIN.USER_CREATED`) |
-| PUT | /admin/employees/:id | `org.manage` | No code in the body. A site or name change follows to the linked login (HOST: sites = [new site]). Manager: another employee of the tenant (400 MANAGER_NOT_FOUND), no reporting loop (400 MANAGER_CYCLE) | `ADMIN.EMPLOYEE_UPDATED` (+ `ADMIN.USER_UPDATED`) |
-| POST | /admin/employees/:id/pin | `org.manage` | → 204. Creates the HOST login if missing, else sets the PIN, re-enables the login, clears the lockout, revokes sessions. 409 EMPLOYEE_INACTIVE, EMPLOYEE_CODE_TAKEN | `ADMIN.USER_CREATED` or `ADMIN.USER_PIN_RESET` (+ `AUTH.SESSION_REVOKED`) |
-| POST | /admin/employees/:id/status | `org.manage` | `{ isActive }` → employee. Moves the linked login with it (deactivation revokes sessions; the host leaves the `GET /employees` picker, which lists active employees only). The admin's own login → 409 CANNOT_MODIFY_SELF | `ADMIN.EMPLOYEE_(DE/RE)ACTIVATED` + `ADMIN.USER_(DE/RE)ACTIVATED` (+ `AUTH.SESSION_REVOKED`) |
 
-- Audit `changes` hold field names plus non-personal values only: `roleCode` from→to, `siteCount`, `isActive`, `employeeCode`, `passwordLoginEnabled`/`pinLoginEnabled`, employee `code`/`siteId`/`managerId`. Name, email, phone, department and the site list are recorded as `"[changed]"`; a password or PIN only as `"[redacted]"` ("was reset"). Entity labels are `User <code>` / `User (<ROLE>)` / `Employee <code>`.
-- New secrets use the login's argon2id parameters (`PasswordHasher`, ADR-025); session revocation is `AuthService.revokeUserSessions(tx, …)`, in the caller's transaction.
+Removed by ADR-041: the `/admin/employees` CRUD routes, `/admin/employees/:id/pin`, `/admin/users/:id/pin` and the `employeeId` link field (the switch replaces it).
+
+- Audit `changes` hold field names plus non-personal values only: `roleCode` from→to, `siteCount`, `isActive`, `employeeCode`, `signInEnabled`, `linkedEmployeeId` (id only), employee `code`/`siteId`/`managerId`. Name, email, phone, department and the site list are recorded as `"[changed]"`; a password only as `"[redacted]"` ("was reset"). Host-record events carry `meta.userId`. Entity labels are `User <code>` / `User (<ROLE>)` / `Employee <code>`.
+- New passwords use the login's argon2id parameters (`PasswordHasher`, ADR-025); session revocation is `AuthService.revokeUserSessions(tx, …)`, in the caller's transaction.
 
 #### Watchlist management (implemented, demo track D2d, ADR-026)
 
@@ -769,12 +766,12 @@ Schemas and error codes: `packages/shared/src/contracts/org-admin.ts` (`OrgAdmin
 | POST | /admin/roles | `user.manage` | Custom role `{ code, name, description?, permissions }`. 409 ROLE_CODE_TAKEN (also for the system codes, reserved); 400 UNKNOWN_PERMISSION; 403 CANNOT_GRANT_PERMISSION | `ADMIN.ROLE_CREATED` (denied: `SECURITY.PERMISSION_DENIED`) |
 | PUT | /admin/roles/:id | `user.manage` | Name, description, permissions (code fixed). ADMIN / SUPER_ADMIN permissions → 409 ROLE_LOCKED (name/description may change). Adding a permission the actor lacks → 403 CANNOT_GRANT_PERMISSION; removing is always allowed | `ADMIN.ROLE_UPDATED` (`changes.permissions` = removed → added) |
 | DELETE | /admin/roles/:id | `user.manage` | → 204. 409 ROLE_IS_SYSTEM, ROLE_IN_USE (`details.userCount`, inactive users count) | `ADMIN.ROLE_DELETED` |
-| POST | /admin/employees/import | `org.manage` | `{ mode: create\|upsert, dryRun, rows }` → `EmployeeImportResult` (200 also with row errors). ≤ 2000 rows (400 IMPORT_TOO_LARGE); ≤ 500 rows with a PIN (400 IMPORT_TOO_MANY_PINS, `details { max, found }`, dry run too). Per-row checks: schema, duplicate code in the file, site exists + active, create vs existing code, code held by another login, manager in DB or file, no manager loop. Apply: all rows in ONE transaction or none; upsert keeps stored values for empty optional cells and re-activates; `pin` creates the HOST login or resets its PIN (sessions revoked) | ONE `ADMIN.EMPLOYEES_IMPORTED`, `meta` = mode + counts only |
+| POST | /admin/employees/import | `user.manage` | "Import users" (ADR-041). `{ mode: create\|upsert, dryRun, rows }` → `EmployeeImportResult` (200 also with row errors). ≤ 2000 rows (400 IMPORT_TOO_LARGE). Per-row checks: schema (mobile normalised), duplicate code / email / mobile in the file, site exists + active, create vs existing code, code / email / mobile held by another user, manager in DB or file, no manager loop. Apply: all rows in ONE transaction or none; each row upserts the host record and a HOST user **without a password** (the admin sets one from the Users screen); upsert keeps stored values for empty optional cells and re-activates | ONE `ADMIN.EMPLOYEES_IMPORTED`, `meta` = mode + counts only (`rows, created, updated, reactivated, usersCreated`) |
 
 - Inactive sites and gates: `GET /gates` lists active gates at active sites only; `GET /admin/sites` and `/me` sites list active sites only. An `x-gate-id` naming an inactive gate (or a gate of an inactive site) of the user's sites is accepted by JwtAuthGuard WITHOUT recording a location, so the device can still load `GET /gates` and check out; `POST /visits` then answers 409 GATE_INACTIVE. A gate outside the user's sites is still 403 GATE_NOT_ALLOWED.
 - Site/gate writes run under a per-tenant advisory lock (`eg.org:<tenant>`), so "last active" checks cannot race. Audit `changes`: codes, names, time zone, isActive; the site address only as `"[changed]"`. Labels `Site <code>`, `Gate <site>/<code>`, `Role <code>`, `Employee import (<mode>)`.
 - Role permissions are read from the database on every request (the JWT carries user, tenant, session and role code only), so a role change is enforced on the user's next API call; the web's `/me` copy refreshes on the next token refresh (≤ 15 min) or login.
-- Import performance (ADR-027): validation + writes of 2000 rows take ~1–2 s; each PIN costs one argon2id hash at the login parameters (~34 ms CPU), hashed before the transaction with at most 2 in flight (so logins and check-ins keep CPU). At most 500 PIN rows per file: worst case ≈ 19 s on one unloaded vCPU (measured 22 s on a fully loaded 4-core laptop). nginx gives this route a 180 s read timeout.
+- Import performance (ADR-027): validation + writes of 2000 rows take ~1–2 s (no hashing since ADR-041: imported users get no password). nginx gives this route a 180 s read timeout.
 - JSON request bodies are accepted up to 3 MB (`JSON_BODY_LIMIT`, app.setup.ts) for the import (the web accepts CSV files up to 2 MB).
 
 ### 8.3 Config Core and Config Studio endpoints (implemented, Steps 2–3, ADR-032)
@@ -876,7 +873,7 @@ Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visi
 
 | Role | Screen | Notes |
 |---|---|---|
-| All | Login | Password, or employee code + PIN |
+| All | Login | Email or mobile number + password (Organisation field only after 409 TENANT_REQUIRED) |
 | Guard | **Check-in** | `FlowRunner` follows the configured flow (`GET /checkin-flow`): steps in the flow's order, a step's condition decides whether it is asked, TYPE / FORM / HOST always asked, OTP and ID proof skipped until the API supports them; purposes come from the PURPOSE lookup; fields hidden by a show-if rule are not asked; large touch targets |
 | Guard | **Check-out** | Always-on QR scanner, manual search fallback. Done card keeps **Undo check-out** until `checkoutUndoUntil` (`visit.checkoutUndoSeconds`; reason 5-300 characters; 409 `UNDO_WINDOW_PASSED` / `INVALID_STATE` explained and the button removed). Offline items send `clientCheckedOutAt`; the pending-sync drawer says when the server used its own time instead (ADR-036) |
 | Guard | **Visit status (waiting)** | Approval chain view (`GET /approvals/visit/:visitId`: step, approver, outcome, countdown to the open step's `dueAt`), "Call host" prompt on SSE `approval.callHost` (`tel:` link), **Override** when the chain says `guardMayAdmit` or the guard has `visit.override` (ADR-036) |
@@ -889,10 +886,10 @@ Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visi
 | Host | My visitors · **Notifications on this device** (install, allow, subscribe with a device id, test alert, turn off; plain-language states for iOS, blocked, unsupported, push off on the server; Android battery-saver tip) | |
 | Admin | Dashboard | Today's counts, 7-day chart, host push-readiness |
 | Admin | **Config Studio** (`/admin/config?tab=`, built: ADR-035) | Tabs, each a lazy chunk: **Settings** (generated from the registry: widget per key, scope picker gate / site / visitor type / role / organisation, inheritance badge, reset, secrets write-only) · **Visitor types & forms** (form builder: add / reorder fields, per-field **show-if rule builder** with test, live preview, **draft / publish / versions**) · **Check-in flows** (steps, order, required / skippable, condition per step, draft / publish / versions, activate) · **Lookup lists** (visit purposes, departments, ID types) · **Labels & languages** (rename any text, English / Hindi) · **Badge designer** (blocks, paper, copies, colours, live preview with the badge number format) · **History** (before / after diff, rollback with a reason of at least 5 characters) · Visitor identifier. Also built (ADR-037): **Approval policies** (list, editor drawer: mode, steps with any-of approvers / fallback / timeout, final action, when and auto-approve rules, linked visitor types, publish = version + 1 with confirmation, versions, on / off, role-cannot-approve warning) · **Notifications** (Rules with ladder editor and quiet hours · Message texts per event / channel / language with preview and allowed placeholders · Channels with availability and write-only credentials · Push readiness per person) · **Presets & import / export** (dry-run plan before apply, export file, import file, BUNDLE_INVALID / BUNDLE_REFERENCE_MISSING shown, never deletes). Planned: Roles & permissions inside the studio |
-| Admin | **Invites** (`/admin/invites`, `invite.manage`; ADR-039) | All invites with date / site / status / text filters, drawer with people and edit / cancel, "New invite" on behalf of a host (employee picker, `hostEmployeeId`). Users: **Also a host** (link a staff login to an employee, warning when the role cannot approve) |
-| Admin | Sites & gates · Users · Employees (CSV import) · Watchlist · Reports (with **saved reports**: save / update / rename / share / delete, organisation-wide needs config.manage) | |
+| Admin | **Invites** (`/admin/invites`, `invite.manage`; ADR-039) | All invites with date / site / status / text filters, drawer with people and edit / cancel, "New invite" on behalf of a host (employee picker, `hostEmployeeId`). Users: **Receives visitors** switch (keeps the host record; warning when the role cannot approve; ADR-041) |
+| Admin | Sites & gates · Users (one list for staff and hosts, "Import users" CSV; ADR-041) · Watchlist · Reports (with **saved reports**: save / update / rename / share / delete, organisation-wide needs config.manage) | |
 | Admin / Auditor | **Background jobs** (`/admin/jobs`, `/auditor/jobs`; config.manage or audit.view) | Scheduler running / not running, "Run now" per manual job with confirmation, recent tasks with type / status filters, counts-only result, last error |
-| Admin / Auditor | **User activity** (`/admin/activity?user=`, `/auditor/activity`; audit.view) · **Audit archives** (section of the Integrity page) | Audit log filtered by person (`actorId`; "Activity" button in the staff drawer, "Done by" filter with user.manage); signed archive list with range, count, size, SHA-256 |
+| Admin / Auditor | **User activity** (`/admin/activity?user=`, `/auditor/activity`; audit.view) · **Audit archives** (section of the Integrity page) | Audit log filtered by person (`actorId`; "Activity" button in the user drawer, "Done by" filter with user.manage); signed archive list with range, count, size, SHA-256 |
 | Admin / Auditor | **Audit log** · **Visit timeline** · Entity history tabs · User activity · Integrity check | See section 11.7 |
 
 ### 9.1 UX principles (easy to use)
@@ -939,7 +936,7 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 
 | Concern | Control |
 |---|---|
-| Authentication | argon2id for passwords and PINs; PIN lockout after 5 tries; JWT 15 min + rotating refresh cookie (httpOnly, Secure, SameSite=Strict); login rate-limit |
+| Authentication | argon2id for passwords; lockout after repeated failures (`auth.lockout.*`); JWT 15 min + rotating refresh cookie (httpOnly, Secure, SameSite=Strict); login rate-limit |
 | Authorisation | Permission guard per route + site scoping + tenant scoping in the data layer; field visibility per role applied server-side |
 | ID numbers | Never stored in full: masked + HMAC-SHA256 for watchlist matching |
 | Photos | Outside the web root; authenticated streaming; EXIF stripped; retention purge |
@@ -962,7 +959,7 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 
 | Category | Events (examples) |
 |---|---|
-| `AUTH` | Login success/failure, PIN lockout, logout, token refresh, password/PIN reset by admin, session revoked |
+| `AUTH` | Login success/failure, lockout, logout, token refresh, password reset by admin, session revoked |
 | `VISIT` | Check-in submitted, each step completed (photo captured, ID captured, consent given), status change, badge printed / **re-printed**, check-out (scan or manual), auto check-out, overstay flagged, **guard override with reason**, visit edited after the fact |
 | `APPROVAL` | Requested, notification sent per channel, viewed/opened by approver, approved/rejected (with device), escalated to next step, timed out |
 | `WATCHLIST` | Hit (ALERT/BLOCK) at check-in, entry added/edited/removed |
@@ -1077,7 +1074,7 @@ npm run dev                                        # api :4100, web :5173
 
 Full instructions: [SETUP.md](SETUP.md).
 
-- Demo accounts: admin, guard, and 3 hosts (employee code + PIN). Credentials are in the README.
+- Demo accounts: admin, guard, director and 5 hosts (email or mobile + password). Credentials are in the README.
 - **Push on a phone needs HTTPS.** Locally, `localhost` works on the laptop itself. For a real phone, use a tunnel (e.g. `cloudflared tunnel`) or deploy to the server.
 - The demo works without a phone: open the host account in a second browser window and the ring screen and desktop push work there.
 - SMS/OTP go to the API console.
@@ -1113,7 +1110,7 @@ Secrets:    VAPID keys, JWT secret, HMAC key, config encryption key in .env
 
 | Step | Deliverable | Demo-able result |
 |---|---|---|
-| 1 | Monorepo, Docker, Prisma schema, auth (password + PIN), roles/permissions, **audit core** (context, append-only table, hash chain, auto-diff), seed | Login as each role; logins visible in the audit log |
+| 1 | Monorepo, Docker, Prisma schema, auth (password; PIN removed by ADR-041), roles/permissions, **audit core** (context, append-only table, hash chain, auto-diff), seed | Login as each role; logins visible in the audit log |
 | 2 | **Config Core**: registry, scoped resolver, history, snapshot API, generated settings UI | Change a setting at site level, see inheritance |
 | 3 | Visitor types, lookups, **Form Builder** (rules, draft/publish), **Flow editor**, `DynamicForm` + `FlowRunner` | Admin adds a field/step, guard sees it |
 | 4 | Check-in: auto-fill, camera, upload + compression, watchlist, visit create, badge + QR print, check-out, Inside-now (SSE) | Full in/out loop |

@@ -29,8 +29,8 @@ export const REFRESH_TOKEN_TTL_DAYS = 7;
 export const REFRESH_REUSE_GRACE_SECONDS = 30;
 
 /**
- * Default lockout after repeated wrong passwords/PINs (§10: "PIN lockout after 5 tries"); the
- * registry keys `auth.lockout.*` use these values as their defaults.
+ * Default lockout after repeated wrong passwords (§10: "lockout after 5 tries"); the registry
+ * keys `auth.lockout.*` use these values as their defaults.
  */
 export const LOCKOUT_POLICY: LockoutPolicy = { maxAttempts: 5, lockMinutes: 15 };
 
@@ -66,5 +66,8 @@ export const ARGON2_OPTIONS = {
   parallelism: 1,
 } as const;
 
-/** Login method, recorded in audit `meta.method` (not in the action name, see enums.ts). */
-export type LoginMethod = 'PASSWORD' | 'PIN';
+/**
+ * Login method, recorded in audit `meta.method` (not in the action name, see enums.ts). Only
+ * PASSWORD since ADR-041; older audit rows also hold `PIN`.
+ */
+export type LoginMethod = 'PASSWORD';

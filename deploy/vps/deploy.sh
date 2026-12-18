@@ -14,8 +14,8 @@
 #   SKIP_TESTS=0        1 = skip the unit tests before building
 #   SEED=0              1 = load the DEMO data after migrating (resets demo visits; see README.md).
 #                       Requires DEMO_PASSWORD: the published demo password is replaced at once.
-#   DEMO_PASSWORD=...   with SEED=1: new password for all demo staff logins
-#   DEMO_PIN=...        with SEED=1: new PIN for the demo hosts (4–8 digits; default: unchanged 1234)
+#   DEMO_PASSWORD=...   with SEED=1: new password for every demo login (staff, hosts, director;
+#                       email or mobile + password, ADR-041)
 #   TUNNEL_PORT=15433   local port for the Postgres tunnel
 #
 # Safety: a failed build or install touches nothing on the server; migrations run only after a good
@@ -117,7 +117,7 @@ if [ "$SEED" = 1 ]; then
   tar -C "$SEED_UPLOADS" -czf - . \
     | ssh "$HOST" "runuser -u entrygate -- tar --no-same-owner -xzf - -C /var/lib/entrygate/uploads"
   rm -rf "$SEED_UPLOADS"; unset SERVER_ID_HASH_KEY
-  MIGRATION_DATABASE_URL="$TUNNEL_URL" DEMO_PASSWORD="$DEMO_PASSWORD" DEMO_PIN="${DEMO_PIN:-}" \
+  MIGRATION_DATABASE_URL="$TUNNEL_URL" DEMO_PASSWORD="$DEMO_PASSWORD" \
     node deploy/vps/set-demo-passwords.mjs
 fi
 kill "$TUNNEL_PID" 2>/dev/null || true; TUNNEL_PID=

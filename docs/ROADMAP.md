@@ -58,6 +58,8 @@ Models and effort are set in each agent's frontmatter (`.claude/agents/*.md`). C
 
 #### 3.1 Step 1 API contract
 
+(Historical. Since ADR-041 the login body is `{ login, password, tenantSlug? }` with an email or mobile number, and `/auth/pin-login` no longer exists. The current contract is SYSTEM_DESIGN §8.)
+
 ```
 POST /api/v1/auth/login        { email, password }                      → 200 { accessToken, expiresIn, user }
 POST /api/v1/auth/pin-login    { tenantSlug, employeeCode, pin }        → 200 { accessToken, expiresIn, user }

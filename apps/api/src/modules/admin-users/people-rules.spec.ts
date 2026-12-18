@@ -2,8 +2,9 @@
  * @file people-rules.spec.ts
  * @module admin-users
  *
- * Unit tests of the pure people-admin rules (ADR-025): assignable roles, login-method planning
- * on update, the audit snapshots (no personal values or secrets once diffed), and the
+ * Unit tests of the pure people-admin rules (ADR-025, ADR-041): assignable roles, "receives
+ * visitors" for the HOST role, what an email/mobile change does to the password, the audit
+ * snapshots (no personal values or secrets once diffed), the made-up employee code and the
  * manager-cycle check.
  */
 import { RoleCode } from '@entrygate/shared';
@@ -11,78 +12,72 @@ import { describe, expect, it } from 'vitest';
 import { diff } from '../audit/audit-diff.js';
 import {
   EMPLOYEE_REDACTED_FIELDS,
-  STAFF_REDACTED_FIELDS,
+  USER_REDACTED_FIELDS,
+  canSignIn,
   distinct,
   employeeAuditSnapshot,
+  generatedEmployeeCode,
   isAssignableRoleCode,
   linkedUserSiteIds,
-  loginMethods,
-  planLoginMethods,
-  staffAuditSnapshot,
+  planPasswordLogin,
+  receivesVisitors,
+  userAuditSnapshot,
   wouldCreateManagerCycle,
 } from './people-rules.js';
 
 describe('isAssignableRoleCode', () => {
-  it('refuses SUPER_ADMIN and HOST, allows the staff roles', () => {
+  it('refuses only SUPER_ADMIN (HOST is assignable since ADR-041)', () => {
     expect(isAssignableRoleCode(RoleCode.SUPER_ADMIN)).toBe(false);
-    expect(isAssignableRoleCode(RoleCode.HOST)).toBe(false);
-    for (const code of [
-      RoleCode.ADMIN,
-      RoleCode.SECURITY_ADMIN,
-      RoleCode.GUARD,
-      RoleCode.AUDITOR,
-    ]) {
+    for (const code of [RoleCode.ADMIN, RoleCode.GUARD, RoleCode.HOST, 'DIRECTOR']) {
       expect(isAssignableRoleCode(code)).toBe(true);
     }
   });
 });
 
-describe('planLoginMethods', () => {
-  const both = { email: 'a@x.test', passwordHash: 'H1', employeeCode: 'G1', pinHash: 'H2' };
-
-  it('keeps both methods when the identifiers stay', () => {
-    const plan = planLoginMethods(both, { email: 'b@x.test', employeeCode: 'G2' });
-    expect(plan).toMatchObject({
-      passwordHash: 'H1',
-      pinHash: 'H2',
-      passwordLogin: true,
-      pinLogin: true,
-      methodRemoved: false,
-    });
-  });
-
-  it('clears the password when the email is removed and reports the removal', () => {
-    const plan = planLoginMethods(both, { email: null, employeeCode: 'G1' });
-    expect(plan.passwordHash).toBeNull();
-    expect(plan.passwordLogin).toBe(false);
-    expect(plan.pinLogin).toBe(true);
-    expect(plan.methodRemoved).toBe(true);
-  });
-
-  it('clears the PIN when the code is removed', () => {
-    const plan = planLoginMethods(both, { email: 'a@x.test', employeeCode: null });
-    expect(plan.pinHash).toBeNull();
-    expect(plan.methodRemoved).toBe(true);
-  });
-
-  it('leaves no method when both identifiers go (caller answers LOGIN_METHOD_REQUIRED)', () => {
-    const plan = planLoginMethods(both, { email: null, employeeCode: null });
-    expect(plan.passwordLogin || plan.pinLogin).toBe(false);
-  });
-
-  it('adding an email to a PIN-only user does not create a password login', () => {
-    const pinOnly = { email: null, passwordHash: null, employeeCode: 'G1', pinHash: 'H2' };
-    const plan = planLoginMethods(pinOnly, { email: 'n@x.test', employeeCode: 'G1' });
-    expect(plan.passwordLogin).toBe(false);
-    expect(plan.methodRemoved).toBe(false);
+describe('receivesVisitors', () => {
+  it('is forced on for HOST and follows the switch otherwise', () => {
+    expect(receivesVisitors(RoleCode.HOST, false)).toBe(true);
+    expect(receivesVisitors(RoleCode.ADMIN, true)).toBe(true);
+    expect(receivesVisitors(RoleCode.ADMIN, false)).toBe(false);
   });
 });
 
-describe('loginMethods', () => {
-  it('needs both the identifier and the hash', () => {
+describe('sign-in', () => {
+  const user = { email: 'a@x.test', phone: '9820011001', passwordHash: 'h' };
+
+  it('needs a password and an email or a mobile', () => {
+    expect(canSignIn(user)).toBe(true);
+    expect(canSignIn({ ...user, email: null })).toBe(true);
+    expect(canSignIn({ ...user, passwordHash: null })).toBe(false);
+    expect(canSignIn({ ...user, email: null, phone: null })).toBe(false);
+  });
+
+  it('keeps the password while one identifier stays', () => {
+    expect(planPasswordLogin(user, { email: null, phone: '9820011001' })).toEqual({
+      passwordHash: 'h',
+      loginRemoved: false,
+    });
+  });
+
+  it('clears the password and reports the loss when both identifiers go', () => {
+    expect(planPasswordLogin(user, { email: null, phone: null })).toEqual({
+      passwordHash: null,
+      loginRemoved: true,
+    });
+  });
+
+  it('a user without a password loses nothing', () => {
     expect(
-      loginMethods({ email: null, passwordHash: 'H', employeeCode: 'E1', pinHash: null }),
-    ).toEqual({ passwordLogin: false, pinLogin: false });
+      planPasswordLogin({ ...user, passwordHash: null }, { email: null, phone: null }).loginRemoved,
+    ).toBe(false);
+  });
+});
+
+describe('generatedEmployeeCode', () => {
+  it('uses the tail of the record id, longer on request', () => {
+    const id = '0193f5d2-7c1a-7b3e-9f00-00000a1b2c3d';
+    expect(generatedEmployeeCode(id)).toBe('H-0A1B2C3D');
+    expect(generatedEmployeeCode(id, 12)).toBe('H-00000A1B2C3D');
   });
 });
 
@@ -93,14 +88,13 @@ describe('audit snapshots', () => {
     phone: '9876543210',
     employeeCode: 'G7',
     passwordHash: '$argon2id$secret',
-    pinHash: null,
     roleCode: RoleCode.GUARD,
     siteIds: ['s2', 's1'],
     isActive: true,
   };
 
-  it('a created staff user records no personal value and no hash', () => {
-    const changes = diff(null, staffAuditSnapshot(staff), { redact: STAFF_REDACTED_FIELDS });
+  it('a created user records no personal value and no hash', () => {
+    const changes = diff(null, userAuditSnapshot(staff), { redact: USER_REDACTED_FIELDS });
     const text = JSON.stringify(changes);
     for (const value of ['Ravi', 'ravi@x.test', '9876543210', 'argon2', 's1', 's2']) {
       expect(text).not.toContain(value);
@@ -114,34 +108,33 @@ describe('audit snapshots', () => {
       roleCode: 'GUARD',
       siteCount: 2,
       isActive: true,
-      passwordLoginEnabled: true,
-      pinLoginEnabled: false,
+      signInEnabled: true,
     });
   });
 
   it('a role change shows the role codes from → to', () => {
     const changes = diff(
-      staffAuditSnapshot(staff),
-      staffAuditSnapshot({ ...staff, roleCode: RoleCode.SECURITY_ADMIN }),
-      { redact: STAFF_REDACTED_FIELDS },
+      userAuditSnapshot(staff),
+      userAuditSnapshot({ ...staff, roleCode: RoleCode.SECURITY_ADMIN }),
+      { redact: USER_REDACTED_FIELDS },
     );
     expect(changes).toEqual([{ field: 'roleCode', from: 'GUARD', to: 'SECURITY_ADMIN' }]);
   });
 
   it('the site order alone is not a change', () => {
     const changes = diff(
-      staffAuditSnapshot(staff),
-      staffAuditSnapshot({ ...staff, siteIds: ['s1', 's2'] }),
-      { redact: STAFF_REDACTED_FIELDS },
+      userAuditSnapshot(staff),
+      userAuditSnapshot({ ...staff, siteIds: ['s1', 's2'] }),
+      { redact: USER_REDACTED_FIELDS },
     );
     expect(changes).toEqual([]);
   });
 
   it('a host link records only the employee id', () => {
     const changes = diff(
-      staffAuditSnapshot(staff),
-      staffAuditSnapshot({ ...staff, employeeId: 'emp-1' }),
-      { redact: STAFF_REDACTED_FIELDS },
+      userAuditSnapshot(staff),
+      userAuditSnapshot({ ...staff, employeeId: 'emp-1' }),
+      { redact: USER_REDACTED_FIELDS },
     );
     expect(changes).toEqual([{ field: 'linkedEmployeeId', from: null, to: 'emp-1' }]);
   });

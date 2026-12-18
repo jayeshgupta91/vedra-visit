@@ -17,10 +17,6 @@ import { useSnapshot } from './snapshotStore';
 
 /** The behaviour flags and limits the screens use. */
 export interface AppConfig {
-  /** Shortest accepted employee PIN (a tenant setting later, `auth.pinLength`). */
-  pinMinLength: number;
-  /** Longest accepted employee PIN. */
-  pinMaxLength: number;
   /** `pwa.guardAutoUpdateIdleMinutes`: guard tablets apply an app update after this idle time; 0 = off. */
   guardAutoUpdateIdleMinutes: number;
   /** `approval.callHostAfterSeconds`: the waiting screen shows "Call host" after this many seconds. */
@@ -63,8 +59,6 @@ export interface AppConfig {
 
 /** Defaults, equal to the registry defaults the API uses. */
 export const DEFAULT_APP_CONFIG: AppConfig = {
-  pinMinLength: 4,
-  pinMaxLength: 8,
   guardAutoUpdateIdleMinutes: 2,
   callHostAfterSeconds: 60,
   approvalDefaultTimeoutMinutes: null,

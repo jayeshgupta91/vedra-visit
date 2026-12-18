@@ -2,49 +2,47 @@
  * @file features/admin/users/SecretModal.tsx
  * @module web/features/admin/users
  *
- * Two dialogs for secrets (ADR-025; the server never returns a password or PIN):
- *   - `SecretModal`: "Reset password" / "Set PIN" for one person. Validates with the shared
- *     password / PIN policy, saves, and for a password then shows it once with a Copy button so
- *     the admin can hand it over. A PIN closes straight away (the admin typed it).
- *   - `CredentialsModal`: shown once after creating a staff login that has a password and/or PIN.
+ * Two dialogs for passwords (ADR-025, ADR-041; the server never returns a password):
+ *   - `SecretModal`: "Set / reset password" for one person. Validates with the shared password
+ *     policy, saves, and then shows the password once with a Copy button so the admin can hand it
+ *     over.
+ *   - `CredentialsModal`: shown once after creating a user that has a password.
  * Both are mounted only while open, so their state (the secret) is discarded the moment they
- * close; nothing is cached, stored or logged. Governing permission: user.manage / org.manage (the
- * calling tab).
+ * close; nothing is cached, stored or logged. Governing permission: user.manage (the calling
+ * screen).
  */
 import { useState } from 'react';
 import { Alert, Button, Descriptions, Flex, Modal, Typography } from 'antd';
 import { errorLabelKey } from '@/api/errors';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
-import { CopyButton, PasswordField, PinField } from './fields';
-import { isValidPassword, isValidPin } from './usersModel';
+import { CopyButton, PasswordField } from './fields';
+import { isValidPassword } from './usersModel';
 
 /** Props of {@link SecretModal}. */
 export interface SecretModalProps {
-  /** Which secret is being set. */
-  kind: 'password' | 'pin';
   /** Name of the person, shown in the title. */
   personName: string;
-  /** Saves the secret; rejects with the API error. */
-  onSubmit: (secret: string) => Promise<unknown>;
+  /** Saves the password; rejects with the API error. */
+  onSubmit: (password: string) => Promise<unknown>;
   /** Called after a successful save (for the toast). */
   onSaved: () => void;
   /** Closes the dialog (the parent unmounts it). */
   onClose: () => void;
 }
 
-/** Reset password / Set PIN dialog. */
-export function SecretModal({ kind, personName, onSubmit, onSaved, onClose }: SecretModalProps) {
+/** Set / reset password dialog. */
+export function SecretModal({ personName, onSubmit, onSaved, onClose }: SecretModalProps) {
   const t = useLabels();
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LabelKey | undefined>();
   const [saved, setSaved] = useState(false);
-  const valid = kind === 'password' ? isValidPassword(value) : isValidPin(value);
+  const valid = isValidPassword(value);
 
   const submit = async () => {
     if (!valid) {
-      setError(kind === 'password' ? 'users.err.password' : 'users.err.pin');
+      setError('users.err.password');
       return;
     }
     setBusy(true);
@@ -52,8 +50,7 @@ export function SecretModal({ kind, personName, onSubmit, onSaved, onClose }: Se
     try {
       await onSubmit(value);
       onSaved();
-      if (kind === 'password') setSaved(true);
-      else onClose();
+      setSaved(true);
     } catch (e) {
       setError(errorLabelKey(e));
     } finally {
@@ -61,9 +58,7 @@ export function SecretModal({ kind, personName, onSubmit, onSaved, onClose }: Se
     }
   };
 
-  const title = t(kind === 'password' ? 'users.password.title' : 'users.pin.title', {
-    name: personName,
-  });
+  const title = t('users.password.title', { name: personName });
 
   if (saved) {
     return (
@@ -112,33 +107,23 @@ export function SecretModal({ kind, personName, onSubmit, onSaved, onClose }: Se
             disabled={!valid}
             onClick={() => void submit()}
           >
-            {t(kind === 'password' ? 'users.password.save' : 'users.pin.save')}
+            {t('users.password.save')}
           </Button>
         </Flex>
       }
     >
       <Flex vertical gap={8}>
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-          {t(kind === 'password' ? 'users.password.note' : 'users.pin.note')}
+          {t('users.password.note')}
         </Typography.Paragraph>
-        {kind === 'password' ? (
-          <PasswordField
-            id="reset-secret"
-            label={t('users.field.newPassword')}
-            value={value}
-            onChange={setValue}
-            error={error}
-            required
-          />
-        ) : (
-          <PinField
-            id="reset-secret"
-            label={t('users.field.newPin')}
-            value={value}
-            onChange={setValue}
-            error={error}
-          />
-        )}
+        <PasswordField
+          id="reset-secret"
+          label={t('users.field.newPassword')}
+          value={value}
+          onChange={setValue}
+          error={error}
+          required
+        />
       </Flex>
     </Modal>
   );
@@ -148,33 +133,28 @@ export function SecretModal({ kind, personName, onSubmit, onSaved, onClose }: Se
 export interface CredentialsModalProps {
   /** Name of the person created. */
   personName: string;
-  /** Email the person logs in with, if any. */
+  /** Email the person signs in with, if any. */
   email?: string;
-  /** Employee code the person logs in with, if any. */
-  employeeCode?: string;
+  /** Mobile number the person signs in with, if any. */
+  phone?: string;
   /** The password the admin set (shown once). */
-  password?: string;
-  /** The PIN the admin set (shown once). */
-  pin?: string;
+  password: string;
   onClose: () => void;
 }
 
-/** "User created" hand-over sheet: the login ids and the secrets, shown once, with Copy buttons. */
+/** "User created" hand-over sheet: the sign-in email / mobile and the password, shown once, with Copy. */
 export function CredentialsModal({
   personName,
   email,
-  employeeCode,
+  phone,
   password,
-  pin,
   onClose,
 }: CredentialsModalProps) {
   const t = useLabels();
   const rows: { key: string; label: string; value: string; secret?: boolean }[] = [];
   if (email) rows.push({ key: 'email', label: t('users.field.email'), value: email });
-  if (employeeCode) rows.push({ key: 'code', label: t('users.field.code'), value: employeeCode });
-  if (password)
-    rows.push({ key: 'pw', label: t('users.field.password'), value: password, secret: true });
-  if (pin) rows.push({ key: 'pin', label: t('users.field.pin'), value: pin, secret: true });
+  if (phone) rows.push({ key: 'phone', label: t('users.field.phone'), value: phone });
+  rows.push({ key: 'pw', label: t('users.field.password'), value: password, secret: true });
   return (
     <Modal
       open

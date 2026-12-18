@@ -21,7 +21,6 @@ import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   FIXTURE_PASSWORD,
-  FIXTURE_PIN,
   type TenantFixture,
   type TestApp,
   auditRows,
@@ -94,11 +93,11 @@ beforeAll(async () => {
     login(a.guard.email),
     login(b.guard.email),
   ]);
-  const pin = await request(t.http)
-    .post(api('/auth/pin-login'))
-    .send({ tenantSlug: a.slug, employeeCode: 'E001', pin: FIXTURE_PIN });
-  expect(pin.status).toBe(200);
-  hostA = (pin.body as { accessToken: string }).accessToken;
+  const hostLogin = await request(t.http)
+    .post(api('/auth/login'))
+    .send({ login: a.host.email, password: FIXTURE_PASSWORD });
+  expect(hostLogin.status).toBe(200);
+  hostA = (hostLogin.body as { accessToken: string }).accessToken;
 
   // Visitor types through the admin API (covers create + publish).
   const g = await request(t.http)

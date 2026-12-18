@@ -206,16 +206,6 @@ export const enInvites = {
   'inv.col.purpose': 'Purpose',
   'inv.admin.open': 'Open',
 
-  // Staff users: "Also a host"
-  'inv.alsoHost.title': 'Also a host',
-  'inv.alsoHost.help':
-    'Link this login to an employee so the person can be chosen as a host, receive approvals and invite visitors.',
-  'inv.alsoHost.search': 'Search employee by name or code',
-  'inv.alsoHost.none': 'Not linked to an employee',
-  'inv.alsoHost.clear': 'Unlink',
-  'inv.alsoHost.cannotApprove':
-    'This role cannot approve visitors, so the person would be a host who cannot answer approval requests. Choose a role with approval rights, or accept this.',
-
   // API errors
   'error.INVITE_NOT_FOUND':
     'That invite was not found. It may have been removed. Refresh and try again.',
@@ -235,5 +225,4 @@ export const enInvites = {
     'This invite was cancelled or already used. Refresh the list and check again.',
   'error.INVITE_NOT_ARRIVABLE': 'This invite cannot be used right now.',
   'error.INVITE_MISMATCH': 'These details do not match the invite.',
-  'error.EMPLOYEE_ALREADY_LINKED': 'Another login is already linked to that employee.',
 } as const;

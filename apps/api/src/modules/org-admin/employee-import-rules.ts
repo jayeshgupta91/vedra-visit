@@ -2,17 +2,19 @@
  * @file employee-import-rules.ts
  * @module org-admin
  *
- * Validation of an employee CSV import (ADR-027, contracts/org-admin.ts), pure so it is unit
- * tested without a database (employee-import-rules.spec.ts). The service loads the tenant's
- * sites, employees and code-holding users into an {@link ImportDbState}; {@link planEmployeeImport}
- * then checks every row:
+ * Validation of the "Import users" CSV (ADR-027, ADR-041, contracts/org-admin.ts), pure so it is
+ * unit tested without a database (employee-import-rules.spec.ts). Every row is a host: a user who
+ * receives visitors plus their host record (employees row). The service loads the tenant's
+ * sites, host records and users into an {@link ImportDbState}; {@link planEmployeeImport} then
+ * checks every row:
  *   - the row itself against `EmployeeImportRowSchema` (field errors);
  *   - a code may appear only once in the file;
  *   - `siteCode` must be an existing, ACTIVE site;
  *   - mode `create`: the code must be new; mode `upsert`: an existing code is an update;
- *   - the code must not be held by a login that is not this employee's own login (the same
- *     one-namespace rule as admin-users `assertEmployeeCodeFree`: PIN login finds the account by
- *     code);
+ *   - the code must not be held by a user that is not this host's own user (the same
+ *     one-namespace rule as admin-users `assertEmployeeCodeFree`);
+ *   - email and mobile are sign-in identifiers (ADR-041): each may appear once in the file and
+ *     must not belong to another user of the tenant;
  *   - `managerCode` must name an employee in the database or in the same file, not the row
  *     itself, and must not close a loop in the reporting line (file rows and database rows
  *     together).
@@ -44,7 +46,17 @@ export interface ImportDbState {
   /** Every employee of the tenant by code. */
   employeesByCode: ReadonlyMap<string, ExistingEmployee>;
   /** Users holding an employee code: code → the user and the employee it is linked to. */
-  userCodes: ReadonlyMap<string, { userId: string; employeeId: string | null }>;
+  userCodes: ReadonlyMap<string, UserRef>;
+  /** Users by email (lower-case). */
+  userEmails: ReadonlyMap<string, UserRef>;
+  /** Users by mobile (normalised 10 digits). */
+  userPhones: ReadonlyMap<string, UserRef>;
+}
+
+/** A user as the import needs it: who it is and which host record it is linked to. */
+export interface UserRef {
+  userId: string;
+  employeeId: string | null;
 }
 
 /** A valid row, ready to be written. */
@@ -64,7 +76,7 @@ export interface ImportPlan {
   results: EmployeeImportRowResult[];
   /** The valid rows (all rows when `errorCount` is 0). */
   valid: PlannedImportRow[];
-  counts: { create: number; update: number; error: number; pinLogins: number };
+  counts: { create: number; update: number; error: number };
 }
 
 const CANONICAL_COLUMNS = new Map<string, string>(
@@ -124,8 +136,14 @@ export function planEmployeeImport(
   });
 
   const firstRowOfCode = new Map<string, number>();
+  const firstRowOfEmail = new Map<string, number>();
+  const firstRowOfPhone = new Map<string, number>();
   for (const p of parsed) {
     if (p.code && !firstRowOfCode.has(p.code)) firstRowOfCode.set(p.code, p.row);
+    const email = p.data?.email;
+    if (email && !firstRowOfEmail.has(email)) firstRowOfEmail.set(email, p.row);
+    const phone = p.data?.phone;
+    if (phone && !firstRowOfPhone.has(phone)) firstRowOfPhone.set(phone, p.row);
   }
 
   // The reporting line after the import (code → manager code), for the cycle check. Database
@@ -146,7 +164,6 @@ export function planEmployeeImport(
   // Pass 2: cross-row and database checks.
   const results: EmployeeImportRowResult[] = [];
   const valid: PlannedImportRow[] = [];
-  let pinLogins = 0;
   for (const p of parsed) {
     const errors = [...p.errors];
     const data = p.data;
@@ -169,7 +186,26 @@ export function planEmployeeImport(
       }
       const holder = state.userCodes.get(data.code);
       if (holder && (!existing || holder.employeeId !== existing.id)) {
-        errors.push({ field: 'code', message: `Code ${data.code} is used by another login` });
+        errors.push({ field: 'code', message: `Code ${data.code} is used by another user` });
+      }
+      // Sign-in identifiers: unique in the file and among the tenant's other users.
+      const ownUser = (ref: UserRef | undefined) =>
+        Boolean(existing && ref?.employeeId === existing.id);
+      if (data.email) {
+        const first = firstRowOfEmail.get(data.email);
+        if (first !== p.row) {
+          errors.push({ field: 'email', message: `This email is also on row ${first}` });
+        } else if (state.userEmails.has(data.email) && !ownUser(state.userEmails.get(data.email))) {
+          errors.push({ field: 'email', message: 'Another user already uses this email' });
+        }
+      }
+      if (data.phone) {
+        const first = firstRowOfPhone.get(data.phone);
+        if (first !== p.row) {
+          errors.push({ field: 'phone', message: `This mobile number is also on row ${first}` });
+        } else if (state.userPhones.has(data.phone) && !ownUser(state.userPhones.get(data.phone))) {
+          errors.push({ field: 'phone', message: 'Another user already uses this mobile number' });
+        }
       }
 
       if (data.managerCode) {
@@ -196,7 +232,6 @@ export function planEmployeeImport(
     const status = existing ? 'update' : 'create';
     results.push({ row: p.row, code: p.code, status, errors: [] });
     valid.push({ row: p.row, status, data, siteId, existing });
-    if (data.pin) pinLogins++;
   }
 
   return {
@@ -206,7 +241,6 @@ export function planEmployeeImport(
       create: results.filter((r) => r.status === 'create').length,
       update: results.filter((r) => r.status === 'update').length,
       error: results.filter((r) => r.status === 'error').length,
-      pinLogins,
     },
   };
 }
@@ -249,31 +283,4 @@ export function managersFirst(rows: readonly PlannedImportRow[]): PlannedImportR
     return d;
   };
   return [...rows].sort((a, b) => depthOf(a.data.code, 0) - depthOf(b.data.code, 0));
-}
-
-/**
- * Runs async work over items with at most `limit` in flight, keeping result order. Used for
- * argon2 PIN hashing: argon2 runs on libuv's thread pool, so more than its size in flight only
- * queues, and a bound keeps memory (19 MiB per hash) predictable on the 2 GB server.
- *
- * @param items  - Inputs.
- * @param limit  - Maximum concurrent tasks (≥ 1).
- * @param worker - Async work per item.
- * @returns Results in input order.
- */
-export async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const run = async (): Promise<void> => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await worker(items[i] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, run));
-  return results;
 }

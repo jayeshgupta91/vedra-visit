@@ -18,6 +18,8 @@ import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.j
 const USER_ACCESS_INCLUDE = {
   role: { include: { permissions: { select: { permission: true } } } },
   tenant: { select: { id: true, name: true, slug: true, status: true } },
+  // Whether the user receives visitors (an active host record, ADR-041).
+  employee: { select: { isActive: true } },
 } as const;
 
 /** A user row with its role, permissions and tenant (what auth needs). */
@@ -31,6 +33,8 @@ export interface UserWithAccess {
   siteIds: string[];
   role: { code: string; name: string; permissions: Array<{ permission: string }> };
   tenant: { id: string; name: string; slug: string; status: string };
+  /** The linked host record; inactive = "Receives visitors" is off. */
+  employee?: { isActive: boolean } | null;
 }
 
 /**
@@ -104,7 +108,9 @@ export class UsersService {
       tenant: { id: user.tenant.id, name: user.tenant.name, slug: user.tenant.slug },
       sites,
     };
-    if (user.employeeId) authUser.employeeId = user.employeeId;
+    // Only for a user who receives visitors: the web app opens the host screens on it, and a
+    // switched-off host record must not keep them (ADR-041).
+    if (user.employeeId && user.employee?.isActive) authUser.employeeId = user.employeeId;
     return authUser;
   }
 

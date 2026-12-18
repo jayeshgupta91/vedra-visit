@@ -2,26 +2,33 @@
  * @file features/admin/users/listParts.tsx
  * @module web/features/admin/users
  *
- * Presentation pieces shared by the staff and employee lists:
+ * Presentation pieces of the users list:
  *   - `ResponsiveList`: re-exported from components/ResponsiveList (table on wide screens, one card
  *     per row on a phone, with skeleton / empty / error states);
- *   - `StaffStatusTag` and `ActiveTag`: status chips with an icon AND a word (never colour only);
+ *   - `ActiveTag`: the Active / Inactive pair of the other admin lists (sites, watchlist);
+ *   - `UserStatusTag`: status chip (Active, Inactive, Locked, No password, Cannot sign in) with an icon AND a word
+ *     (never colour only);
  *   - `ToggleActiveButton`: Deactivate / Reactivate behind a Popconfirm, optionally disabled with
  *     an explanatory tooltip (your own row);
  *   - `ActionButton`: a small button that can carry a tooltip even when disabled.
  */
 import type { ReactNode } from 'react';
 import { Button, Popconfirm, Tag, Tooltip } from 'antd';
-import { CheckCircleOutlined, LockOutlined, PauseCircleOutlined } from '@ant-design/icons';
+import {
+  CheckCircleOutlined,
+  ExclamationCircleOutlined,
+  LockOutlined,
+  PauseCircleOutlined,
+  StopOutlined,
+} from '@ant-design/icons';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
-import type { LabelKey } from '@/i18n/en';
-import type { StaffStatus } from './usersModel';
+import type { UserStatus } from './usersModel';
 
 export { ResponsiveList } from '@/components/ResponsiveList';
 
-/** Chip of a staff login: Active, Inactive or Locked. */
-export function StaffStatusTag({ status }: { status: StaffStatus }) {
+/** Chip of a user: Active, Inactive, Locked, No password or Cannot sign in (no email or mobile). */
+export function UserStatusTag({ status }: { status: UserStatus }) {
   const t = useLabels();
   switch (status) {
     case 'active':
@@ -36,14 +43,26 @@ export function StaffStatusTag({ status }: { status: StaffStatus }) {
           {t('users.status.locked')}
         </Tag>
       );
+    case 'cannotSignIn':
+      return (
+        <Tag color="red" icon={<StopOutlined />}>
+          {t('users.status.cannotSignIn')}
+        </Tag>
+      );
+    case 'noPassword':
+      return (
+        <Tag color="gold" icon={<ExclamationCircleOutlined />}>
+          {t('users.status.noPassword')}
+        </Tag>
+      );
     default:
       return <Tag icon={<PauseCircleOutlined />}>{t('users.status.inactive')}</Tag>;
   }
 }
 
-/** Chip of an employee: Active or Inactive. */
+/** Chip of a record that is only active or inactive (sites, gates, watchlist entries). */
 export function ActiveTag({ active }: { active: boolean }) {
-  return <StaffStatusTag status={active ? 'active' : 'inactive'} />;
+  return <UserStatusTag status={active ? 'active' : 'inactive'} />;
 }
 
 /** Props of {@link ActionButton}. */
@@ -95,8 +114,6 @@ export interface ToggleActiveButtonProps {
   isActive: boolean;
   /** Called after the admin confirms. */
   onConfirm: () => void;
-  /** Label key of the confirmation text for deactivating (differs for staff and employees). */
-  deactivateText: LabelKey;
   /** Why the action is not allowed (own row); the button is then disabled with this tooltip. */
   disabledReason?: string;
   loading?: boolean;
@@ -106,7 +123,6 @@ export interface ToggleActiveButtonProps {
 export function ToggleActiveButton({
   isActive,
   onConfirm,
-  deactivateText,
   disabledReason,
   loading,
 }: ToggleActiveButtonProps) {
@@ -119,7 +135,7 @@ export function ToggleActiveButton({
   return (
     <Popconfirm
       title={t(isActive ? 'users.deactivate.title' : 'users.reactivate.title')}
-      description={t(isActive ? deactivateText : 'users.reactivate.text')}
+      description={t(isActive ? 'users.deactivate.text' : 'users.reactivate.text')}
       okText={label}
       okButtonProps={{ danger: isActive }}
       cancelText={t('common.cancel')}

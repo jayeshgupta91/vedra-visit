@@ -2,24 +2,20 @@
  * @file admin-users.module.ts
  * @module admin-users
  *
- * People administration (ADR-025): staff logins (`/admin/users`, `/admin/roles`,
- * `/admin/sites`) and employees / hosts (`/admin/employees`). Imports AuthModule for the
- * argon2id hasher and session revocation, so new secrets use exactly the login parameters.
+ * People administration (ADR-041): the one Users screen (`/admin/users`, `/admin/roles`,
+ * `/admin/sites`), which also keeps the host records of users who receive visitors. Imports
+ * AuthModule for the argon2id hasher and session revocation, so new passwords use exactly the
+ * login parameters.
  */
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
-import {
-  AdminEmployeesController,
-  AdminPeopleOptionsController,
-  AdminUsersController,
-} from './admin-users.controller.js';
-import { EmployeesAdminService } from './employees-admin.service.js';
-import { StaffUsersService } from './staff-users.service.js';
+import { AdminPeopleOptionsController, AdminUsersController } from './admin-users.controller.js';
+import { UsersAdminService } from './users-admin.service.js';
 
-/** Staff user and employee administration. */
+/** User administration. */
 @Module({
   imports: [AuthModule],
-  controllers: [AdminUsersController, AdminPeopleOptionsController, AdminEmployeesController],
-  providers: [StaffUsersService, EmployeesAdminService],
+  controllers: [AdminUsersController, AdminPeopleOptionsController],
+  providers: [UsersAdminService],
 })
 export class AdminUsersModule {}

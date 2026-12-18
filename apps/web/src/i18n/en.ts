@@ -37,13 +37,12 @@ export const en = {
   // Errors (mapped from API error codes, never the server message)
   'error.INVALID_CREDENTIALS': 'These details do not match. Check them and try again.',
   'error.INVALID_CREDENTIALS.login':
-    'The email or password is not correct. Check them and try again.',
-  'error.INVALID_CREDENTIALS.pin':
-    'The employee code or PIN is not correct. Check them and try again.',
+    'The email, mobile number or password is not correct. Check them and try again.',
   'error.ACCOUNT_LOCKED':
     'This account is locked for a while because of too many wrong attempts. Please wait a few minutes, or ask your administrator to unlock it.',
-  'error.ACCOUNT_AMBIGUOUS':
-    'This email is used in more than one organisation. Enter your organisation code below and log in again.',
+  'error.TENANT_REQUIRED':
+    'This email or mobile number is used in more than one organisation. Enter your organisation below and log in again.',
+
   'error.RATE_LIMITED': 'Too many attempts. Please wait a minute and try again.',
   'error.VALIDATION_FAILED': 'Please check the details you entered.',
   'error.UNAUTHENTICATED': 'Your session has ended. Please log in again.',
@@ -67,28 +66,15 @@ export const en = {
   'login.feature.approve': 'Hosts approve visits from their phone',
   'login.feature.audit': 'Every action recorded in a tamper-evident log',
   'login.productOf': 'A product of',
-  'login.tab.staff': 'Staff login',
-  'login.tab.pin': 'Employee PIN',
-  'login.email': 'Email',
-  'login.email.placeholder': 'name@company.com',
   'login.password': 'Password',
   'login.submit': 'Log in',
-  'login.tenant': 'Organisation code',
-  'login.tenant.help': 'Given by your administrator. This device will remember it.',
-  'login.employeeCode': 'Employee code',
-  'login.employeeCode.placeholder': 'For example E001',
-  'login.pin': 'PIN',
-  'login.pin.enter': 'Enter your PIN',
-  'login.pin.digits': '{count} digits entered',
-  'login.pin.delete': 'Delete last digit',
-  'login.pin.clear': 'Clear',
-  'login.pin.key': 'Digit {digit}',
-  'login.pin.submit': 'Log in',
-  'login.changeOrganisation': 'Change organisation',
-  'login.validation.email': 'Enter your email address, for example name@company.com',
+  'login.tenant': 'Organisation',
+  'login.tenant.help':
+    'This email or mobile number is used in more than one organisation. Enter the organisation code from your administrator. This device will remember it.',
+  'login.id': 'Email or mobile number',
+  'login.id.placeholder': 'name@company.com or 98200 11001',
+  'login.validation.id': 'Enter your email or mobile number',
   'login.validation.password': 'Enter your password',
-  'login.validation.tenant': 'Enter the organisation code',
-  'login.validation.code': 'Enter your employee code',
 
   // Roles / navigation
   'role.guard': 'Gate',
@@ -106,7 +92,7 @@ export const en = {
   'nav.host.settings': 'Settings',
   'nav.admin.dashboard': 'Dashboard',
   'nav.admin.config': 'Config Studio',
-  'nav.admin.users': 'Users & hosts',
+  'nav.admin.users': 'Users',
   'nav.admin.sites': 'Sites & Gates',
   'nav.admin.reports': 'Reports',
   'nav.admin.audit': 'Audit',
@@ -136,7 +122,7 @@ export const en = {
   // Admin
   'admin.dashboard.title': 'Dashboard',
   'admin.config.title': 'Config Studio',
-  'admin.users.title': 'Users & hosts',
+  'admin.users.title': 'Users',
   'admin.sites.title': 'Sites & Gates',
   'admin.reports.title': 'Reports',
   'admin.audit.title': 'Audit',

@@ -80,27 +80,47 @@ export const FormFieldSchema = z
   })
   .superRefine((f, ctx) => {
     if (f.type === 'select' && (f.options?.length ?? 0) === 0) {
-      ctx.addIssue({ code: 'custom', path: ['options'], message: 'A dropdown needs at least one option' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['options'],
+        message: 'A dropdown needs at least one option',
+      });
     }
     if (f.pattern !== undefined) {
       if (f.type !== 'text') {
-        ctx.addIssue({ code: 'custom', path: ['pattern'], message: 'Only a text field can have a pattern' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['pattern'],
+          message: 'Only a text field can have a pattern',
+        });
       } else {
         try {
           new RegExp(f.pattern);
         } catch {
-          ctx.addIssue({ code: 'custom', path: ['pattern'], message: 'Not a valid regular expression' });
+          ctx.addIssue({
+            code: 'custom',
+            path: ['pattern'],
+            message: 'Not a valid regular expression',
+          });
         }
       }
     }
     if ((f.min !== undefined || f.max !== undefined) && f.type !== 'number') {
-      ctx.addIssue({ code: 'custom', path: ['min'], message: 'Only a number field can have min/max' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['min'],
+        message: 'Only a number field can have min/max',
+      });
     }
     if (f.min !== undefined && f.max !== undefined && f.min > f.max) {
       ctx.addIssue({ code: 'custom', path: ['max'], message: 'Max must not be below min' });
     }
     if (f.minLength !== undefined && f.maxLength !== undefined && f.minLength > f.maxLength) {
-      ctx.addIssue({ code: 'custom', path: ['maxLength'], message: 'Max length must not be below min length' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maxLength'],
+        message: 'Max length must not be below min length',
+      });
     }
   });
 /** One configurable field of a visitor form. */

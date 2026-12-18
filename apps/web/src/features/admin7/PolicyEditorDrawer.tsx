@@ -47,7 +47,7 @@ import {
   useLinkVisitorTypePolicy,
   usePublishApprovalPolicy,
 } from '@/api/admin7';
-import { useStaffUsers } from '@/api/adminUsers';
+import { useAdminUsers } from '@/api/adminUsers';
 import { errorLabelKey } from '@/api/errors';
 import { useRoleList } from '@/api/orgAdmin';
 import { useAdminVisitorTypes } from '@/api/visits';
@@ -117,7 +117,7 @@ function PolicyEditorBody({
   const t = useLabels();
   const canReadPeople = useCan('user.manage');
   const roles = useRoleList(canReadPeople);
-  const users = useStaffUsers({}, canReadPeople);
+  const users = useAdminUsers({}, canReadPeople);
   const types = useAdminVisitorTypes();
   const policies = useApprovalPolicies();
   const create = useCreateApprovalPolicy();

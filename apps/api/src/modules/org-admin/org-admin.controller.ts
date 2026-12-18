@@ -17,7 +17,7 @@
  *   POST   /admin/roles                   create custom role              user.manage  ADMIN.ROLE_CREATED
  *   PUT    /admin/roles/:id               name, description, permissions  user.manage  ADMIN.ROLE_UPDATED
  *   DELETE /admin/roles/:id               delete unused custom role → 204 user.manage  ADMIN.ROLE_DELETED
- *   POST   /admin/employees/import        CSV rows (dry run or apply)     org.manage   ADMIN.EMPLOYEES_IMPORTED
+ *   POST   /admin/employees/import        Import users (dry run or apply) user.manage  ADMIN.EMPLOYEES_IMPORTED
  */
 import {
   Body,
@@ -213,9 +213,12 @@ export class RolesAdminController {
   }
 }
 
-/** Employee CSV import. */
+/**
+ * "Import users" CSV (ADR-041). `user.manage`, the Users screen's permission: every row creates
+ * or updates a user, so it must not be reachable with `org.manage` alone.
+ */
 @Controller('admin/employees')
-@RequirePermission('org.manage')
+@RequirePermission('user.manage')
 export class EmployeeImportController {
   /** @param importer - Service. */
   constructor(private readonly importer: EmployeeImportService) {}

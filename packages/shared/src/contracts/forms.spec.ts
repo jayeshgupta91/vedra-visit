@@ -92,12 +92,13 @@ describe('buildCustomDataSchema with show-if', () => {
 
   it('uses the visit context for visit.* variables', () => {
     expect(
-      buildCustomDataSchema(laptopForm, { visit: { typeCode: 'VENDOR' } }).safeParse({ laptop: false })
-        .success,
+      buildCustomDataSchema(laptopForm, { visit: { typeCode: 'VENDOR' } }).safeParse({
+        laptop: false,
+      }).success,
     ).toBe(false);
-    expect(visibleFormFieldKeys(laptopForm, { laptop: true }, { visit: { typeCode: 'VENDOR' } })).toEqual(
-      ['laptop', 'laptopSerial', 'vendorPass'],
-    );
+    expect(
+      visibleFormFieldKeys(laptopForm, { laptop: true }, { visit: { typeCode: 'VENDOR' } }),
+    ).toEqual(['laptop', 'laptopSerial', 'vendorPass']);
   });
 
   it('still refuses unknown keys', () => {
@@ -111,7 +112,13 @@ describe('buildCustomDataSchema with show-if', () => {
       fields: [
         { key: 'a', label: 'A', type: 'boolean' },
         { key: 'b', label: 'B', type: 'text', showIf: { var: 'form.a' } },
-        { key: 'c', label: 'C', type: 'text', required: true, showIf: { '==': [{ var: 'form.b' }, 'x'] } },
+        {
+          key: 'c',
+          label: 'C',
+          type: 'text',
+          required: true,
+          showIf: { '==': [{ var: 'form.b' }, 'x'] },
+        },
       ],
     });
     // b is hidden (a false), so its stale 'x' must not reveal c.
@@ -142,14 +149,24 @@ describe('FlowDefinitionSchema guardrails', () => {
   it('requires MOBILE first, REVIEW last, unique steps and valid enabledIf', () => {
     const ok = { steps: [{ id: 'MOBILE' }, { id: 'PHOTO' }, { id: 'REVIEW' }] };
     expect(FlowDefinitionSchema.safeParse(ok).success).toBe(true);
-    expect(FlowDefinitionSchema.safeParse({ steps: [{ id: 'PHOTO' }, { id: 'REVIEW' }] }).success).toBe(false);
-    expect(FlowDefinitionSchema.safeParse({ steps: [{ id: 'MOBILE' }, { id: 'PHOTO' }] }).success).toBe(false);
     expect(
-      FlowDefinitionSchema.safeParse({ steps: [{ id: 'MOBILE' }, { id: 'MOBILE' }, { id: 'REVIEW' }] }).success,
+      FlowDefinitionSchema.safeParse({ steps: [{ id: 'PHOTO' }, { id: 'REVIEW' }] }).success,
+    ).toBe(false);
+    expect(
+      FlowDefinitionSchema.safeParse({ steps: [{ id: 'MOBILE' }, { id: 'PHOTO' }] }).success,
     ).toBe(false);
     expect(
       FlowDefinitionSchema.safeParse({
-        steps: [{ id: 'MOBILE' }, { id: 'OTP', enabledIf: { var: 'config.feature.otp' } }, { id: 'REVIEW' }],
+        steps: [{ id: 'MOBILE' }, { id: 'MOBILE' }, { id: 'REVIEW' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      FlowDefinitionSchema.safeParse({
+        steps: [
+          { id: 'MOBILE' },
+          { id: 'OTP', enabledIf: { var: 'config.feature.otp' } },
+          { id: 'REVIEW' },
+        ],
       }).success,
     ).toBe(true);
     expect(

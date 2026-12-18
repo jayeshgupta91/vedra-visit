@@ -24,7 +24,12 @@ const base = {
   purpose: 'Partnership discussion',
   visitors: [
     { name: 'Farhan Qureshi', mobile: '9811000104' },
-    { name: 'Sneha Kulkarni', mobile: '9811000105', company: 'Bluepeak', email: 'Sneha@Example.com' },
+    {
+      name: 'Sneha Kulkarni',
+      mobile: '9811000105',
+      company: 'Bluepeak',
+      email: 'Sneha@Example.com',
+    },
   ],
 };
 
@@ -35,7 +40,9 @@ describe('CreateInviteSchema', () => {
   });
 
   it('refuses an end before the start and a window over 7 days', () => {
-    expect(CreateInviteSchema.safeParse({ ...base, expectedTo: base.expectedFrom }).success).toBe(false);
+    expect(CreateInviteSchema.safeParse({ ...base, expectedTo: base.expectedFrom }).success).toBe(
+      false,
+    );
     expect(
       CreateInviteSchema.safeParse({ ...base, expectedTo: '2026-12-27T10:00:01+05:30' }).success,
     ).toBe(false);
@@ -71,7 +78,9 @@ describe('CreateInviteSchema', () => {
   it('update schema checks the window too', () => {
     const { siteId: _s, visitorTypeId: _t, visitors: _v, ...rest } = base;
     expect(UpdateInviteSchema.safeParse(rest).success).toBe(true);
-    expect(UpdateInviteSchema.safeParse({ ...rest, expectedTo: rest.expectedFrom }).success).toBe(false);
+    expect(UpdateInviteSchema.safeParse({ ...rest, expectedTo: rest.expectedFrom }).success).toBe(
+      false,
+    );
   });
 });
 

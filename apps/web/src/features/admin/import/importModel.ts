@@ -2,18 +2,17 @@
  * @file features/admin/import/importModel.ts
  * @module web/features/admin/import
  *
- * Pure logic behind the employee CSV import (ADR-027), unit tested without a DOM:
+ * Pure logic behind the users CSV import (ADR-027, ADR-041), unit tested without a DOM:
  *   - the downloadable template (the contract's columns and two example rows);
  *   - reading a chosen file's text with the shared `parseCsv` and rejecting what cannot be sent
  *     (an empty file, missing required columns, more than `EMPLOYEE_IMPORT_MAX_ROWS` rows);
  *   - turning the API's dry-run result into preview rows (row number, code, name from the file,
  *     status, field errors) and the "errors only" filter;
  *   - deciding whether the Import button may be enabled (no errors, something to do).
- * PINs from the file are never copied into preview rows: only the API request carries them.
+ * Only the name from the file is copied into preview rows; phones and emails stay in the request.
  */
 import {
   EMPLOYEE_IMPORT_COLUMNS,
-  EMPLOYEE_IMPORT_MAX_PIN_ROWS,
   EMPLOYEE_IMPORT_MAX_ROWS,
   parseCsv,
   type EmployeeImportResult,
@@ -26,15 +25,15 @@ export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
 /** Columns that must be present in the header (the others are optional). */
 export const REQUIRED_IMPORT_COLUMNS = ['code', 'name', 'siteCode'] as const;
 
-/** Create only, or create and update existing employees. */
+/** Create only, or create and update existing users. */
 export type ImportMode = 'create' | 'upsert';
 
-/** The CSV template: header plus two example rows (example PINs are throw-away values). */
+/** The CSV template: header plus two example rows. */
 export function buildTemplateCsv(): string {
   const rows: string[][] = [
     [...EMPLOYEE_IMPORT_COLUMNS],
-    ['E101', 'Anita Desai', 'Finance', '9811000101', 'anita.desai@example.com', 'HQ', 'E001', ''],
-    ['E102', 'Rohan Verma', 'Engineering', '9811000102', '', 'HQ', 'E002', '4827'],
+    ['E101', 'Anita Desai', 'Finance', '9811000101', 'anita.desai@example.com', 'HQ', 'E001'],
+    ['E102', 'Rohan Verma', 'Engineering', '9811000102', '', 'HQ', 'E002'],
   ];
   return `${rows.map((r) => r.join(',')).join('\r\n')}\r\n`;
 }
@@ -44,8 +43,7 @@ export type ImportFileProblem =
   | { reason: 'TOO_BIG' }
   | { reason: 'EMPTY' }
   | { reason: 'MISSING_COLUMNS'; missing: string[] }
-  | { reason: 'TOO_MANY'; count: number }
-  | { reason: 'TOO_MANY_PINS'; count: number; max: number };
+  | { reason: 'TOO_MANY'; count: number };
 
 /** Result of reading a file. */
 export type ParsedImport =
@@ -68,16 +66,6 @@ export function parseImportFile(text: string, byteSize?: number): ParsedImport {
   if (missing.length > 0) return { ok: false, reason: 'MISSING_COLUMNS', missing };
   if (rows.length > EMPLOYEE_IMPORT_MAX_ROWS) {
     return { ok: false, reason: 'TOO_MANY', count: rows.length };
-  }
-  // Each PIN is one slow hash on the server, so the number of PIN rows is capped per file.
-  const pinRows = rows.filter((r) => r.pin !== undefined).length;
-  if (pinRows > EMPLOYEE_IMPORT_MAX_PIN_ROWS) {
-    return {
-      ok: false,
-      reason: 'TOO_MANY_PINS',
-      count: pinRows,
-      max: EMPLOYEE_IMPORT_MAX_PIN_ROWS,
-    };
   }
   return { ok: true, rows };
 }
@@ -121,9 +109,9 @@ export function filterPreview(rows: readonly PreviewRow[], errorsOnly: boolean):
 }
 
 /**
- * Whether "Import N employees" may be pressed: the dry run found no errors and something to write.
+ * Whether "Import N users" may be pressed: the dry run found no errors and something to write.
  *
- * @returns The number of employees that would be created or updated, or 0 when blocked.
+ * @returns The number of users that would be created or updated, or 0 when blocked.
  */
 export function importableCount(result: Pick<EmployeeImportResult, 'counts'> | null): number {
   if (!result || result.counts.error > 0) return 0;

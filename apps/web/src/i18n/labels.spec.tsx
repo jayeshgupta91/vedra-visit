@@ -56,7 +56,7 @@ describe('useLabel', () => {
 
   it('useLabels returns a function for dynamic keys', () => {
     const { result } = renderHook(() => useLabels());
-    expect(result.current('login.pin.key', { digit: 7 })).toBe('Digit 7');
+    expect(result.current('app.by', { company: 'Acme' })).toBe('by Acme');
   });
 
   it('renders inside a component', () => {

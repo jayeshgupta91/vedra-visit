@@ -3,8 +3,8 @@
  * @module web/api/mock
  *
  * DEV ONLY. A fetch-compatible implementation of the Step 1 API contract (ROADMAP §3.1):
- * login, PIN login, refresh, logout, /me, /health, with the contract error codes
- * (INVALID_CREDENTIALS 401, ACCOUNT_AMBIGUOUS 409, ACCOUNT_LOCKED 423, RATE_LIMITED 429, VALIDATION_FAILED 400).
+ * login (email or mobile number + password), refresh, logout, /me, /health, with the contract error codes
+ * (INVALID_CREDENTIALS 401, TENANT_REQUIRED 409, ACCOUNT_LOCKED 423, RATE_LIMITED 429, VALIDATION_FAILED 400).
  * It lets the whole UI be clicked through before the real auth module exists (wave 3).
  *
  * How it stands in for the real server:
@@ -21,7 +21,7 @@ import {
   DEFAULT_ROLE_PERMISSIONS,
   ErrorCode,
   LoginRequestSchema,
-  PinLoginRequestSchema,
+  isEmailLogin,
   type AuthUser,
   type Permission,
   type RoleCode,
@@ -142,7 +142,7 @@ export function createMockFetch(options: MockFetchOptions = {}) {
     return json(200, body);
   };
 
-  /** Shared wrong-credentials / lockout bookkeeping for both login methods. */
+  /** Shared wrong-credentials / lockout bookkeeping. */
   const checkAttempt = (identity: string, ok: boolean): Response | null => {
     const count = failures.get(identity) ?? 0;
     if (count >= MAX_FAILURES) {
@@ -183,43 +183,24 @@ export function createMockFetch(options: MockFetchOptions = {}) {
           parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         );
       }
-      const { email, password, tenantSlug } = parsed.data;
-      if (email === 'ratelimit@demo.local') {
+      const { login, password, tenantSlug } = parsed.data;
+      if (login === 'ratelimit@demo.local') {
         return error(429, ErrorCode.RATE_LIMITED, 'Too many requests');
       }
-      if (email === 'locked@demo.local') {
+      if (login === 'locked@demo.local') {
         return error(423, ErrorCode.ACCOUNT_LOCKED, 'Account locked');
       }
-      const account = MOCK_ACCOUNTS.find((a) => a.email === email);
+      // The login is an email or the normalised 10-digit mobile (the schema did that).
+      const account = MOCK_ACCOUNTS.find((a) =>
+        isEmailLogin(login) ? a.email === login : a.phone === login,
+      );
       // Like the real API (ADR-015): a shared email with the right password but no organisation
-      // code is 409; with a code, the lookup is restricted to that organisation.
-      if (email === SHARED_EMAIL && !tenantSlug && account?.password === password) {
-        return error(409, ErrorCode.ACCOUNT_AMBIGUOUS, 'Enter your organisation code');
+      // is 409; with one, the lookup is restricted to that organisation.
+      if (login === SHARED_EMAIL && !tenantSlug && account?.password === password) {
+        return error(409, ErrorCode.TENANT_REQUIRED, 'Enter your organisation');
       }
       const inScope = !tenantSlug || tenantSlug === MOCK_TENANT.slug;
-      const blocked = checkAttempt(`email:${email}`, inScope && account?.password === password);
-      return blocked ?? issue(account as MockAccount);
-    }
-
-    if (method === 'POST' && path === '/auth/pin-login') {
-      const parsed = PinLoginRequestSchema.safeParse(body);
-      if (!parsed.success) {
-        return error(
-          400,
-          ErrorCode.VALIDATION_FAILED,
-          'Validation failed',
-          parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
-        );
-      }
-      const { tenantSlug, employeeCode, pin } = parsed.data;
-      const account =
-        tenantSlug === MOCK_TENANT.slug
-          ? MOCK_ACCOUNTS.find((a) => a.employeeCode?.toLowerCase() === employeeCode.toLowerCase())
-          : undefined;
-      const blocked = checkAttempt(
-        `pin:${tenantSlug}:${employeeCode.toLowerCase()}`,
-        account?.pin === pin,
-      );
+      const blocked = checkAttempt(`login:${login}`, inScope && account?.password === password);
       return blocked ?? issue(account as MockAccount);
     }
 

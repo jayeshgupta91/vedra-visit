@@ -18,23 +18,26 @@ The story and the reasons behind it are in [DEMO_PLAN.md](DEMO_PLAN.md); this fi
    npm run build -w @entrygate/api
    npm run dev            # API :4100 + web :5173
    ```
-   On the live server instead: `SEED=1 DEMO_PASSWORD=… DEMO_PIN=… DOMAIN=visit.vedratech.com bash deploy/vps/deploy.sh` (see deploy/vps/README.md). **The live site uses your own DEMO_PASSWORD / DEMO_PIN, not Demo@1234 / 1234.**
-2. **Give Rahul a photo** (so the repeat-visitor scene shows "we already have his photo"): check in `9876543210` once as the guard with a real photo, approve as E001, then check him out. This is also your rehearsal.
+   On the live server instead: `SEED=1 DEMO_PASSWORD=… DOMAIN=visit.vedratech.com bash deploy/vps/deploy.sh` (see deploy/vps/README.md). **The live site uses your own DEMO_PASSWORD for every login (hosts and director too), not Demo@1234.**
+2. **Give Rahul a photo** (so the repeat-visitor scene shows "we already have his photo"): check in `9876543210` once as the guard with a real photo, approve as Asha (E001), then check him out. This is also your rehearsal.
 3. Open the browser windows (section 2) and log in. Allow the **camera** and turn on **"Enable alerts"** on the host window (one tap; needed for the ring sound).
 4. Laptop: charger in, notifications/Do-Not-Disturb on, volume up (for the ring), zoom 100–110 %.
 5. Have a phone ready if you show the host on a phone (live site only: the phone needs HTTPS).
 
 ### Accounts
 
-| Role | Login | Local password / PIN |
-|---|---|---|
-| Admin | `admin@demo.local` | `Demo@1234` |
-| Security supervisor | `security@demo.local` | `Demo@1234` |
-| Guard | `guard@demo.local` | `Demo@1234` |
-| Auditor | `auditor@demo.local` | `Demo@1234` |
-| Host (PIN login) | organisation `demo`, employee `E001` (Asha Rao, Management) | PIN `1234` |
+One login screen for everybody: **"Email or mobile number" + password** (no organisation, no PIN).
 
-Other hosts: E002 Vikram Singh (Engineering), E003 Priya Nair (Finance), E004 Rahul Mehta (HR), E005 Neha Kapoor (Sales).
+| Role | Email | or mobile | Local password |
+|---|---|---|---|
+| Admin | `admin@demo.local` | | `Demo@1234` |
+| Security supervisor | `security@demo.local` | | `Demo@1234` |
+| Guard | `guard@demo.local` | `9820011010` | `Demo@1234` |
+| Auditor | `auditor@demo.local` | | `Demo@1234` |
+| Host | `asha@demo.local` (E001 Asha Rao, Management) | `9820011001` | `Demo@1234` |
+| Director (admin + host) | `director@demo.local` | `9820011006` | `Demo@1234` |
+
+Other hosts: `vikram@` (Engineering, 9820011002), `priya@` (Finance, …003), `rahul@` (HR, …004), `neha@demo.local` (Sales, …005). The director lands on the admin screens and uses **Switch screen** to reach the host screens.
 Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 
 ---
@@ -44,7 +47,7 @@ Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 | Window | What | Why |
 |---|---|---|
 | A: Chrome, normal | **Guard** (tablet-sized window, or the actual tablet) | The gate |
-| B: Chrome **incognito** (or the phone) | **Host E001** | One login per browser profile: the guard and host must be in different profiles |
+| B: Chrome **incognito** (or the phone) | **Host Asha** (`asha@demo.local` or `9820011001`) | One login per browser profile: the guard and host must be in different profiles |
 | C: Chrome normal, second tab | **Admin** (log in after the guard scenes, or use Edge) | Configuration, reports, audit |
 
 > Tip: if Admin and Guard are in the same normal profile, logging in as one logs out the other. Use Edge or a second Chrome profile for Admin.
@@ -96,8 +99,8 @@ Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 2. Optional: scan the same badge again → refused (a badge can't be reused).
 
 ### Scene 8: People (Admin, 1 min)
-1. Admin → **Users & hosts** → Staff logins: guards, security, admins, auditors; reset a password, lock/unlock.
-2. Employees (hosts) tab: add an employee with a PIN. They can approve visitors immediately; deactivate them and they disappear from the guard's host list.
+1. Admin → **Users**: one list of everybody (guards, hosts, admins, auditors); set or reset a password, lock/unlock.
+2. Add a user with role **Host** (or any role with **Receives visitors** on), an email or mobile and a password. They can sign in and approve visitors at once; deactivate them and they disappear from the guard's host list. **Import users** loads a CSV of hosts.
 
 ### Scene 9: Management (Admin, 1.5 min)
 1. **Dashboard**: today's visitors, inside now, overstays, 7-day chart.
@@ -122,7 +125,7 @@ Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 
 | Problem | Do this |
 |---|---|
-| Host window doesn't ring | Check window B is logged in as E001 and "Enable alerts" was tapped; open **Approvals** there and approve from the list |
+| Host window doesn't ring | Check window B is logged in as Asha (E001) and "Enable alerts" was tapped; open **Approvals** there and approve from the list |
 | Camera blocked | Click the camera icon in the address bar → Allow; or use the file-picker fallback on the photo step |
 | Logged out in one window | The guard and host share a browser profile: use incognito/another browser for the host |
 | "Too many attempts" at login | Wait 1 minute (rate limit), or log in as security@demo.local |

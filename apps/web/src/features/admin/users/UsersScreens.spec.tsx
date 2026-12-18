@@ -2,11 +2,11 @@
  * @file features/admin/users/UsersScreens.spec.tsx
  * @module web/features/admin/users
  *
- * Component tests of the Users & hosts screen against the in-app mock API (the same contract the
- * real API serves): list rendering (card layout, which is what jsdom's no-width viewport gets),
- * the Add user form (login-method rule, generated password shown once), self-row protection,
- * the reset-password dialog, the Employees tab (Can log in, deactivate with confirm) and the
- * tab being hidden without `org.manage`.
+ * Component tests of the Users screen (ADR-041: one list for everybody who signs in) against the
+ * in-app mock API (the same contract the real API serves): list rendering (card layout, which is
+ * what jsdom's no-width viewport gets), filters, the Add user form (sign-in rule, "Receives
+ * visitors" fields, HOST role forced on, generated password shown once), self-row protection, the
+ * password dialog and deactivation.
  */
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -20,8 +20,6 @@ import { MOCK_SITES, MOCK_TENANT } from '@/api/mock/mockData';
 import { createMockFetch } from '@/api/mock/mockServer';
 import { AuthContext, type AuthContextValue } from '@/auth/authContext';
 import UsersPage from '@/pages/admin/UsersPage';
-import { EmployeesTab } from './EmployeesTab';
-import { StaffTab } from './StaffTab';
 import { setMobileViewport } from '@/test/viewport';
 
 const ADMIN_ID = '00000000-0000-4000-8000-000000000101';
@@ -37,26 +35,27 @@ function admin(roleCode: RoleCode = 'ADMIN'): AuthUser {
   };
 }
 
-function renderWith(ui: React.ReactNode, user: AuthUser = admin()) {
+function renderPage(user: AuthUser = admin()) {
   const value: AuthContextValue = {
     status: 'authenticated',
     user,
     login: () => Promise.reject(new Error('unused')),
-    pinLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
   };
   return render(
     <QueryClientProvider client={createQueryClient()}>
       <AuthContext value={value}>
-        <MemoryRouter>{ui}</MemoryRouter>
+        <MemoryRouter>
+          <UsersPage />
+        </MemoryRouter>
       </AuthContext>
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
-  // These tests drive the phone layout (one card per person), the same one the old breakpoint
-  // hook gave in jsdom.
+  localStorage.clear();
+  // These tests drive the phone layout (one card per person).
   setMobileViewport(true);
   setFetchImplementation(createMockFetch({ latencyMs: 0 }));
   tokenStore.set(`mock.${ADMIN_ID}.${Date.now()}`);
@@ -80,60 +79,88 @@ async function choose(label: RegExp | string, option: string) {
   );
 }
 
-describe('Staff logins tab', () => {
-  it('lists the demo staff with role, status and last login, and marks your own row', async () => {
-    renderWith(<StaffTab />);
+const cardOf = (name: string) => screen.getByText(name).closest('.ant-card') as HTMLElement;
+
+describe('Users list', () => {
+  it('lists logins, hosts and the director in one list with role, status and your own row', async () => {
+    renderPage();
     expect(await screen.findByText('Gopal Guard')).toBeInTheDocument();
-    for (const name of ['Asha Admin', 'Sanjay Security', 'Anita Auditor']) {
+    for (const name of [
+      'Asha Admin',
+      'Sanjay Security',
+      'Anita Auditor',
+      'Demo Director',
+      'Asha Rao',
+      'Vikram Singh',
+      'Neha Kapoor',
+    ]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
     expect(screen.getByText('admin@demo.local')).toBeInTheDocument();
-    expect(screen.getByText('G001')).toBeInTheDocument();
-    expect(screen.getAllByText('Active')).toHaveLength(4);
+    // Email and mobile are the sign-in identifiers; the employee code is only a small detail.
+    expect(screen.getByText('9820011010')).toBeInTheDocument();
+    expect(screen.getByText('E003')).toBeInTheDocument();
+    expect(screen.queryByText(/User ID/)).toBeNull();
+    expect(screen.getAllByText('Active')).toHaveLength(10);
+    // Five hosts and the director receive visitors.
+    expect(screen.getAllByText('Receives visitors')).toHaveLength(6);
     expect(screen.getByText('You')).toBeInTheDocument();
+    // The old tabs are gone: there is no PIN anywhere.
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText(/PIN/)).toBeNull();
   });
 
   it('disables Deactivate on your own row with a reason, but not on others', async () => {
-    renderWith(<StaffTab />);
+    renderPage();
     await screen.findByText('Gopal Guard');
     const own = screen.getAllByRole('button', {
       name: /Deactivate: You cannot deactivate your own/,
     });
     expect(own).toHaveLength(1);
     expect(own[0]).toBeDisabled();
-    // The other three rows can be deactivated.
-    expect(screen.getAllByRole('button', { name: 'Deactivate' })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: 'Deactivate' })).toHaveLength(9);
   });
 
   it('filters by search text on the server', async () => {
-    renderWith(<StaffTab />);
+    renderPage();
     await screen.findByText('Gopal Guard');
     await userEvent.type(screen.getByRole('searchbox', { name: /Search by name/ }), 'auditor');
     await waitFor(() => expect(screen.queryByText('Gopal Guard')).toBeNull());
     expect(screen.getByText('Anita Auditor')).toBeInTheDocument();
   });
 
-  it('refuses a user with no login method and explains it next to the password', async () => {
-    renderWith(<StaffTab />);
+  it('filters by "receives visitors"', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await choose('Receives visitors', 'Does not receive visitors');
+    await waitFor(() => expect(screen.queryByText('Asha Rao')).toBeNull());
+    expect(screen.getByText('Gopal Guard')).toBeInTheDocument();
+    expect(screen.queryByText('Demo Director')).toBeNull();
+  });
+});
+
+describe('Add and edit user', () => {
+  it('refuses a user with neither an email nor a mobile number, and says so next to the email', async () => {
+    renderPage();
     await screen.findByText('Gopal Guard');
     await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
     await userEvent.type(await screen.findByLabelText(/Full name/), 'Meera Iyer');
     await choose(/^Role/, 'Guard');
     await userEvent.click(screen.getByRole('button', { name: /Create user/ }));
     expect(
-      await screen.findByText(/Give email and password, or employee code and PIN/),
+      await screen.findByText(/Give an email or a mobile number so the user can log in/),
     ).toBeInTheDocument();
-    // Nothing was created.
     expect(screen.queryByText('Meera Iyer')).toBeNull();
   });
 
   it('creates a user with a generated password and shows it once', async () => {
-    renderWith(<StaffTab />);
+    renderPage();
     await screen.findByText('Gopal Guard');
     await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
     await userEvent.type(await screen.findByLabelText(/Full name/), 'Meera Iyer');
     await userEvent.type(screen.getByLabelText(/^Email/), 'meera@demo.local');
     await choose(/^Role/, 'Guard');
+    expect(screen.getByText(/Without a password the user cannot log in yet/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Generate strong password/ }));
     // The policy checklist ticks while the generated value satisfies it.
     const rules = screen.getByRole('list', { name: 'Rules' });
@@ -149,46 +176,127 @@ describe('Staff logins tab', () => {
     expect(await screen.findByText('Meera Iyer')).toBeInTheDocument();
   });
 
+  it('creates a user with a mobile number only: the list says no password and offers Set password', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
+    await userEvent.type(await screen.findByLabelText(/Full name/), 'Nila Rao');
+    expect(screen.queryByLabelText(/User ID/)).toBeNull();
+    await userEvent.type(screen.getByLabelText(/^Mobile number/), '+91 98200 11099');
+    await choose(/^Role/, 'Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Create user/ }));
+    const card = (await screen.findByText('Nila Rao')).closest('.ant-card') as HTMLElement;
+    // The shared schema normalises the mobile number to 10 digits.
+    expect(within(card).getByText('9820011099')).toBeInTheDocument();
+    expect(within(card).getByText('No password')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Set password' })).toBeEnabled();
+  });
+
+  it('shows the server answer PHONE_TAKEN next to the mobile field', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
+    await userEvent.type(await screen.findByLabelText(/Full name/), 'Copy Cat');
+    await userEvent.type(screen.getByLabelText(/^Mobile number/), '98200 11001');
+    await choose(/^Role/, 'Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Create user/ }));
+    expect(
+      await screen.findByText(/Another user already uses this mobile number/),
+    ).toBeInTheDocument();
+  });
+
+  it('disables Set password for a user with neither an email nor a mobile number', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
+    await userEvent.type(await screen.findByLabelText(/Full name/), 'Walk In Host');
+    await choose(/^Role/, 'Host');
+    await userEvent.click(screen.getByRole('button', { name: /Create user/ }));
+    const card = (await screen.findByText('Walk In Host')).closest('.ant-card') as HTMLElement;
+    expect(within(card).getByText('Cannot sign in')).toBeInTheDocument();
+    expect(
+      within(card).getByRole('button', { name: /Set password: Add an email or a mobile number/ }),
+    ).toBeDisabled();
+  });
+
+  it('shows home site, department, manager and an optional employee code when "Receives visitors" is on', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
+    expect(screen.queryByLabelText(/^Department/)).toBeNull();
+    await userEvent.type(await screen.findByLabelText(/Full name/), 'Karan Joshi');
+    await userEvent.type(screen.getByLabelText(/^Email/), 'karan@demo.local');
+    await choose(/^Role/, 'Administrator');
+    await userEvent.click(screen.getByRole('switch', { name: /Receives visitors/ }));
+    expect(screen.getByLabelText(/^Home site/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Department/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Manager/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Employee code/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^Employee code/), 'k100');
+    await userEvent.type(screen.getByLabelText(/^Department/), 'QA');
+    await choose(/^Manager/, 'Asha Rao (E001)');
+    await userEvent.click(screen.getByRole('button', { name: /Create user/ }));
+    const card = (await screen.findByText('Karan Joshi')).closest('.ant-card') as HTMLElement;
+    expect(within(card).getByText('Receives visitors')).toBeInTheDocument();
+    expect(within(card).getByText('K100')).toBeInTheDocument();
+  });
+
+  it('forces "Receives visitors" on, disabled, for the Host role', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
+    await screen.findByLabelText(/Full name/);
+    await choose(/^Role/, 'Host');
+    const toggle = screen.getByRole('switch', { name: /Receives visitors/ });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText(/The Host role always receives visitors/)).toBeInTheDocument();
+  });
+
+  it('warns when a host has a role that cannot approve visitors', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
+    await screen.findByLabelText(/Full name/);
+    await choose(/^Role/, 'Guard');
+    await userEvent.click(screen.getByRole('switch', { name: /Receives visitors/ }));
+    expect(await screen.findByText(/This role cannot approve visitors/)).toBeInTheDocument();
+  });
+
   it('shows the server answer EMAIL_TAKEN next to the email field', async () => {
-    renderWith(<StaffTab />);
+    renderPage();
     await screen.findByText('Gopal Guard');
     await userEvent.click(screen.getByRole('button', { name: /Add user/ }));
     await userEvent.type(await screen.findByLabelText(/Full name/), 'Another Admin');
     await userEvent.type(screen.getByLabelText(/^Email/), 'admin@demo.local');
     await choose(/^Role/, 'Administrator');
-    await userEvent.type(screen.getByLabelText(/^Password/), 'Strong#Pass12');
     await userEvent.click(screen.getByRole('button', { name: /Create user/ }));
     expect(await screen.findByText(/Another user already uses this email/)).toBeInTheDocument();
   });
 
-  it('locks the role of your own account in the edit drawer', async () => {
-    renderWith(<StaffTab />);
+  it('opens a host with its details and locks the role of your own account', async () => {
+    renderPage();
     await screen.findByText('Gopal Guard');
-    const row = screen.getByText('Asha Admin').closest('.ant-card') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    await userEvent.click(within(cardOf('Vikram Singh')).getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByLabelText(/^Department/)).toHaveValue('Engineering');
+    expect(screen.getByRole('switch', { name: /Receives visitors/ })).toBeDisabled();
+    // Editing offers no password field: that has its own dialog.
+    expect(screen.queryByRole('button', { name: /Generate strong password/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await userEvent.click(within(cardOf('Asha Admin')).getByRole('button', { name: 'Edit' }));
     await screen.findByLabelText(/Full name/);
     expect(screen.getByLabelText(/^Role/)).toBeDisabled();
-    // No password or PIN section when editing: secrets have their own dialogs.
-    expect(screen.queryByRole('button', { name: /Generate strong password/ })).toBeNull();
   });
+});
 
-  it('warns before clearing the email or code, and the server refuses a user with no login left', async () => {
-    renderWith(<StaffTab />);
-    await screen.findByText('Gopal Guard');
-    const row = screen.getByText('Sanjay Security').closest('.ant-card') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByText(/also removes the password login/)).toBeNull();
-    await userEvent.clear(await screen.findByLabelText(/^Email/));
-    expect(await screen.findByText(/also removes the password login/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText(/Give at least one way to log in/)).toBeInTheDocument();
-  });
-
+describe('Password and status', () => {
   it('resets a password: policy first, then shows the new password once', async () => {
-    renderWith(<StaffTab />);
+    renderPage();
     await screen.findByText('Gopal Guard');
-    const row = screen.getByText('Sanjay Security').closest('.ant-card') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: 'Reset password' }));
+    await userEvent.click(
+      within(cardOf('Sanjay Security')).getByRole('button', { name: 'Reset password' }),
+    );
     const dialog = (await screen.findByText(/Reset password for Sanjay Security/)).closest(
       '[role=dialog]',
     ) as HTMLElement;
@@ -203,104 +311,27 @@ describe('Staff logins tab', () => {
     await waitFor(() => expect(screen.queryByText('Fresh#Pass2026')).toBeNull());
   });
 
-  it('only offers Set PIN to users that have an employee code', async () => {
-    renderWith(<StaffTab />);
-    await screen.findByText('Gopal Guard');
-    const guard = screen.getByText('Gopal Guard').closest('.ant-card') as HTMLElement;
-    expect(within(guard).getByRole('button', { name: 'Set PIN' })).toBeEnabled();
-    const auditor = screen.getByText('Anita Auditor').closest('.ant-card') as HTMLElement;
-    expect(
-      within(auditor).getByRole('button', { name: /Set PIN: Add an employee code/ }),
-    ).toBeDisabled();
-  });
-
   it('deactivates another user after a confirmation', async () => {
-    renderWith(<StaffTab />);
+    renderPage();
     await screen.findByText('Gopal Guard');
-    const row = screen.getByText('Anita Auditor').closest('.ant-card') as HTMLElement;
+    const row = cardOf('Anita Auditor');
     await userEvent.click(within(row).getByRole('button', { name: 'Deactivate' }));
     const popover = await waitFor(() => {
       const el = document.querySelector<HTMLElement>('.ant-popover');
       if (!el) throw new Error('no popover yet');
       return el;
     });
-    expect(within(popover).getByText(/cannot log in until you reactivate/)).toBeInTheDocument();
+    expect(within(popover).getByText(/cannot log in/)).toBeInTheDocument();
     await userEvent.click(within(popover).getByRole('button', { name: 'Deactivate' }));
     await waitFor(() => expect(within(row).getByText('Inactive')).toBeInTheDocument());
     expect(await screen.findByText(/Anita Auditor was deactivated/)).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Reactivate' })).toBeInTheDocument();
   });
-});
 
-describe('Employees tab', () => {
-  it('lists hosts E001 to E005 with department, site and Can log in', async () => {
-    renderWith(<EmployeesTab />);
-    expect(await screen.findByText('Asha Rao')).toBeInTheDocument();
-    for (const [name, dept] of [
-      ['Vikram Singh', 'Engineering'],
-      ['Priya Nair', 'Finance'],
-      ['Rahul Mehta', 'HR'],
-      ['Neha Kapoor', 'Sales'],
-    ] as const) {
-      const card = screen.getByText(name).closest('.ant-card') as HTMLElement;
-      expect(within(card).getByText(new RegExp(dept))).toBeInTheDocument();
-      expect(within(card).getByText(/Head Office/)).toBeInTheDocument();
-    }
-    expect(
-      screen.getByText(/Deactivated employees disappear from the guard host list/),
-    ).toBeInTheDocument();
-  });
-
-  it('adds an employee with a PIN login and shows it as able to log in', async () => {
-    renderWith(<EmployeesTab />);
-    await screen.findByText('Asha Rao');
-    await userEvent.click(screen.getByRole('button', { name: /Add employee/ }));
-    await userEvent.type(await screen.findByLabelText(/^Employee code/), 't900');
-    await userEvent.type(screen.getByLabelText(/Full name/), 'Demo Test Host');
-    await userEvent.type(screen.getByLabelText(/Department/), 'QA');
-    await userEvent.type(screen.getByLabelText(/Give PIN login/), '4821');
-    // The only site is chosen for the admin.
-    await userEvent.click(screen.getByRole('button', { name: /Create employee/ }));
-    const card = (await screen.findByText('Demo Test Host')).closest('.ant-card') as HTMLElement;
-    expect(within(card).getByText('T900')).toBeInTheDocument();
-    expect(within(card).getByText('Yes')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Reset PIN' })).toBeInTheDocument();
-  });
-
-  it('makes the code read-only when editing', async () => {
-    renderWith(<EmployeesTab />);
-    const card = (await screen.findByText('Asha Rao')).closest('.ant-card') as HTMLElement;
-    await userEvent.click(within(card).getByRole('button', { name: 'Edit' }));
-    expect(await screen.findByLabelText(/^Employee code/)).toBeDisabled();
-    expect(screen.queryByLabelText(/Give PIN login/)).toBeNull();
-  });
-
-  it('rejects a duplicate code from the server on the code field', async () => {
-    renderWith(<EmployeesTab />);
-    await screen.findByText('Asha Rao');
-    await userEvent.click(screen.getByRole('button', { name: /Add employee/ }));
-    await userEvent.type(await screen.findByLabelText(/^Employee code/), 'E003');
-    await userEvent.type(screen.getByLabelText(/Full name/), 'Second Priya');
-    await userEvent.click(screen.getByRole('button', { name: /Create employee/ }));
-    expect(
-      await screen.findByText(/Another person already uses this employee code/),
-    ).toBeInTheDocument();
-  });
-});
-
-describe('Users page', () => {
-  it('hides the Employees tab without org.manage', async () => {
-    renderWith(<UsersPage />, {
-      ...admin(),
-      permissions: ['user.manage'],
-    });
-    expect(await screen.findByRole('tab', { name: 'Staff logins' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /Employees/ })).toBeNull();
-  });
-
-  it('shows both tabs with org.manage', async () => {
-    renderWith(<UsersPage />);
-    expect(await screen.findByRole('tab', { name: 'Staff logins' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Employees \(hosts\)/ })).toBeInTheDocument();
+  it('shows an Import users button that opens the wizard', async () => {
+    renderPage();
+    await screen.findByText('Gopal Guard');
+    await userEvent.click(screen.getByRole('button', { name: /Import users/ }));
+    expect(await screen.findByText('Import users from a CSV file')).toBeInTheDocument();
   });
 });

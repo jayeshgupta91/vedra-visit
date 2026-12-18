@@ -10,10 +10,10 @@
  * named action must exist in the shared AUDIT_ACTIONS list.
  *
  * What this does NOT prove: that the route really writes the row. The behavioural proof lives in
- * auth.int-spec.ts / audit.int-spec.ts (login, pin-login, logout, integrity/verify) and
+ * auth.int-spec.ts / audit.int-spec.ts (login, logout, integrity/verify) and
  * visits.int-spec.ts (visitor types, files, visits, approvals), admin-users.int-spec.ts (people
  * administration), security-features.int-spec.ts (watchlist, visit edit, audit export),
- * org-admin.int-spec.ts (sites, gates, roles, employee import), config.int-spec.ts and
+ * org-admin.int-spec.ts (sites, gates, roles, users import), config.int-spec.ts and
  * config-studio.int-spec.ts (Config Core, SSE, Config Studio); this file is the safety net
  * that stops a new route from slipping through. A dry-run import writes nothing and records
  * nothing; only an applied import records ADMIN.EMPLOYEES_IMPORTED.
@@ -32,9 +32,6 @@ type Expectation = { actions: string[] } | { none: string };
 /** Every non-GET route of the API and what it records. Keep in sync with new modules. */
 const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'POST /auth/login': { actions: ['AUTH.LOGGED_IN', 'AUTH.LOGIN_FAILED', 'AUTH.ACCOUNT_LOCKED'] },
-  'POST /auth/pin-login': {
-    actions: ['AUTH.LOGGED_IN', 'AUTH.LOGIN_FAILED', 'AUTH.ACCOUNT_LOCKED'],
-  },
   'POST /auth/logout': { actions: ['AUTH.LOGGED_OUT'] },
   'POST /auth/refresh': {
     none: 'token rotation is deliberately not audited (ADR-017); reuse is: SECURITY.REFRESH_TOKEN_REUSED',
@@ -66,33 +63,39 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
     actions: ['VISIT.OVERRIDDEN', 'VISIT.CHECKED_IN', 'APPROVAL.CANCELLED'],
   },
   'POST /approvals/:visitId/decision': {
-    actions: ['APPROVAL.APPROVED', 'APPROVAL.REJECTED', 'APPROVAL.STEP_APPROVED', 'VISIT.CHECKED_IN'],
-  },
-  // People administration (ADR-025); behaviour proven in admin-users.int-spec.ts.
-  'POST /admin/users': { actions: ['ADMIN.USER_CREATED'] },
-  'PUT /admin/users/:id': { actions: ['ADMIN.USER_UPDATED', 'AUTH.SESSION_REVOKED'] },
-  'POST /admin/users/:id/password': {
-    actions: ['ADMIN.USER_PASSWORD_RESET', 'AUTH.SESSION_REVOKED'],
-  },
-  'POST /admin/users/:id/pin': { actions: ['ADMIN.USER_PIN_RESET', 'AUTH.SESSION_REVOKED'] },
-  'POST /admin/users/:id/status': {
-    actions: ['ADMIN.USER_DEACTIVATED', 'ADMIN.USER_REACTIVATED', 'AUTH.SESSION_REVOKED'],
-  },
-  'POST /admin/users/:id/unlock': { actions: ['ADMIN.USER_UNLOCKED'] },
-  'POST /admin/employees': { actions: ['ADMIN.EMPLOYEE_CREATED', 'ADMIN.USER_CREATED'] },
-  'PUT /admin/employees/:id': { actions: ['ADMIN.EMPLOYEE_UPDATED', 'ADMIN.USER_UPDATED'] },
-  'POST /admin/employees/:id/pin': {
-    actions: ['ADMIN.USER_CREATED', 'ADMIN.USER_PIN_RESET', 'AUTH.SESSION_REVOKED'],
-  },
-  'POST /admin/employees/:id/status': {
     actions: [
+      'APPROVAL.APPROVED',
+      'APPROVAL.REJECTED',
+      'APPROVAL.STEP_APPROVED',
+      'VISIT.CHECKED_IN',
+    ],
+  },
+  // People administration (ADR-041: one Users screen that also keeps the host records);
+  // behaviour proven in admin-users.int-spec.ts.
+  'POST /admin/users': { actions: ['ADMIN.USER_CREATED', 'ADMIN.EMPLOYEE_CREATED'] },
+  'PUT /admin/users/:id': {
+    actions: [
+      'ADMIN.USER_UPDATED',
+      'ADMIN.EMPLOYEE_CREATED',
+      'ADMIN.EMPLOYEE_UPDATED',
       'ADMIN.EMPLOYEE_DEACTIVATED',
       'ADMIN.EMPLOYEE_REACTIVATED',
-      'ADMIN.USER_DEACTIVATED',
-      'ADMIN.USER_REACTIVATED',
       'AUTH.SESSION_REVOKED',
     ],
   },
+  'POST /admin/users/:id/password': {
+    actions: ['ADMIN.USER_PASSWORD_RESET', 'AUTH.SESSION_REVOKED'],
+  },
+  'POST /admin/users/:id/status': {
+    actions: [
+      'ADMIN.USER_DEACTIVATED',
+      'ADMIN.USER_REACTIVATED',
+      'ADMIN.EMPLOYEE_DEACTIVATED',
+      'ADMIN.EMPLOYEE_REACTIVATED',
+      'AUTH.SESSION_REVOKED',
+    ],
+  },
+  'POST /admin/users/:id/unlock': { actions: ['ADMIN.USER_UNLOCKED'] },
   // Security supervisor features (ADR-026); behaviour proven in security-features.int-spec.ts.
   'POST /watchlist': { actions: ['WATCHLIST.ENTRY_ADDED'] },
   'PUT /watchlist/:id': { actions: ['WATCHLIST.ENTRY_UPDATED'] },
@@ -160,7 +163,9 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'POST /admin/approval-policies/:id/status': {
     actions: ['CONFIG.POLICY_ACTIVATED', 'CONFIG.POLICY_DEACTIVATED'],
   },
-  'PUT /admin/visitor-types/:id/approval-policy': { actions: ['CONFIG.VISITOR_TYPE_POLICY_LINKED'] },
+  'PUT /admin/visitor-types/:id/approval-policy': {
+    actions: ['CONFIG.VISITOR_TYPE_POLICY_LINKED'],
+  },
   'POST /admin/notification-rules': { actions: ['CONFIG.NOTIFICATION_RULE_CREATED'] },
   'PUT /admin/notification-rules/:id': { actions: ['CONFIG.NOTIFICATION_RULE_UPDATED'] },
   'POST /admin/notification-rules/:id/status': {
@@ -178,7 +183,9 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'POST /admin/config/import': {
     actions: ['CONFIG.BUNDLE_IMPORTED', 'CONFIG.FORM_PUBLISHED'],
   },
-  'POST /admin/presets/:code/apply': { actions: ['CONFIG.PRESET_APPLIED', 'CONFIG.FORM_PUBLISHED'] },
+  'POST /admin/presets/:code/apply': {
+    actions: ['CONFIG.PRESET_APPLIED', 'CONFIG.FORM_PUBLISHED'],
+  },
   'POST /reports/saved': { actions: ['ADMIN.SAVED_REPORT_CREATED'] },
   'PUT /reports/saved/:id': { actions: ['ADMIN.SAVED_REPORT_UPDATED'] },
   'DELETE /reports/saved/:id': { actions: ['ADMIN.SAVED_REPORT_DELETED'] },
@@ -283,7 +290,6 @@ describe('every write route has an audit expectation', () => {
       [
         '/auth/login',
         '/auth/logout',
-        '/auth/pin-login',
         '/auth/refresh',
         '/events',
         '/health',

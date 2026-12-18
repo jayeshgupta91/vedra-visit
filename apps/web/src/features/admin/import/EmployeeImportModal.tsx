@@ -2,19 +2,20 @@
  * @file features/admin/import/EmployeeImportModal.tsx
  * @module web/features/admin/import
  *
- * The employee CSV import wizard, opened by "Import CSV" on the Employees tab of Users & hosts.
+ * The users CSV import wizard, opened by "Import users" on the Users screen (ADR-041).
  * A full-screen drawer on a phone, a wide one on a desktop, with three steps:
  *   1. Choose file: download the template (the contract's columns and two example rows), pick a
  *      .csv file and the mode (Create only / Create or update). The file is read in the browser
  *      with the shared `parseCsv`; empty files, missing required columns and more than
  *      `EMPLOYEE_IMPORT_MAX_ROWS` rows are refused here. "Check file" sends the rows to the API as
  *      a dry run.
- *   2. Check: counts and the per-row preview (errors only on request). "Import N employees" is
+ *   2. Check: counts and the per-row preview (errors only on request). "Import N users" is
  *      enabled only when there are no errors; it repeats the call with `dryRun: false`.
  *   3. Done: a summary of what was created and updated.
- * Privacy: the file itself is never uploaded or stored, only its rows are sent; PINs in the file are
- * used once, never shown again, and the wizard's state (rows included) is dropped when it closes.
- * Governing permission: org.manage; contract `POST /admin/employees/import`.
+ * Every imported row becomes a user who receives visitors (role HOST, no password: an admin sets
+ * one later). Privacy: the file itself is never uploaded or stored, only its rows are sent, and the
+ * wizard's state (rows included) is dropped when it closes.
+ * Governing permission: user.manage; contract `POST /admin/employees/import`.
  */
 import { useRef, useState } from 'react';
 import { Alert, Button, Drawer, Flex, Radio, Result, Steps, Typography } from 'antd';
@@ -24,7 +25,6 @@ import {
   EMPLOYEE_IMPORT_MAX_ROWS,
   type EmployeeImportResult,
 } from '@entrygate/shared';
-import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
 import { useImportEmployees } from '@/api/orgAdmin';
 import { useLabels } from '@/i18n/labels';
@@ -64,8 +64,6 @@ function problemText(t: ReturnType<typeof useLabels>, p: ImportFileProblem): str
       return t('import.file.tooBig');
     case 'MISSING_COLUMNS':
       return t('import.file.missing', { columns: p.missing.join(', ') });
-    case 'TOO_MANY_PINS':
-      return t('import.file.tooManyPins', { n: p.count, max: p.max });
     default:
       return t('import.file.tooMany', { n: p.count, max: EMPLOYEE_IMPORT_MAX_ROWS });
   }
@@ -103,7 +101,7 @@ function ImportWizard({ onClose }: { onClose: () => void }) {
     // A BOM makes Excel open the file as UTF-8 (names with accents stay intact).
     saveBlob(
       new Blob([UTF8_BOM, buildTemplateCsv()], { type: 'text/csv;charset=utf-8' }),
-      'employee-import-template.csv',
+      'users-import-template.csv',
     );
 
   const choose = async (chosen: File | undefined) => {
@@ -119,16 +117,7 @@ function ImportWizard({ onClose }: { onClose: () => void }) {
     setFile({ name: chosen.name, rows: parsed.rows });
   };
 
-  /** The banner for a failed call; the PIN cap error carries its numbers in `details`. */
-  const describe = (e: unknown): string => {
-    if (e instanceof ApiRequestError && e.code === 'IMPORT_TOO_MANY_PINS') {
-      const d = (e.details ?? {}) as { max?: number; found?: number };
-      if (typeof d.max === 'number' && typeof d.found === 'number') {
-        return t('import.file.tooManyPins', { n: d.found, max: d.max });
-      }
-    }
-    return t(errorLabelKey(e));
-  };
+  const describe = (e: unknown): string => t(errorLabelKey(e));
 
   const showResult = (res: EmployeeImportResult, rows: Record<string, string>[]) => {
     setResult(res);
@@ -158,7 +147,7 @@ function ImportWizard({ onClose }: { onClose: () => void }) {
       {
         onSuccess: (res) => {
           showResult(res, file.rows);
-          // The PINs in the rows are not needed any more.
+          // The rows are not needed any more.
           if (res.applied) setFile(null);
           setStep(res.applied ? 2 : 1);
         },
@@ -319,7 +308,6 @@ function ImportWizard({ onClose }: { onClose: () => void }) {
           subTitle={t('import.done.text', {
             created: result.counts.create,
             updated: result.counts.update,
-            pins: result.counts.pinLogins,
           })}
           extra={
             <Button type="primary" size="large" onClick={onClose}>

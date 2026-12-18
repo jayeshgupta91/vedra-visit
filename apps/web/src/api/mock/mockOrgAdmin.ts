@@ -3,14 +3,13 @@
  * @module web/api/mock
  *
  * DEV ONLY. Mock of the organisation set-up API (packages/shared/src/contracts/org-admin.ts,
- * ADR-027): the sites & gates tree, roles & permissions and the employee CSV import. Like the real
+ * ADR-027): the sites & gates tree, roles & permissions and the users CSV import (ADR-041). Like the real
  * API it checks the caller's permission (403), validates bodies with the SAME shared Zod schemas,
  * applies the business rules (SITE_HAS_ACTIVE_VISITS, LAST_ACTIVE_SITE, LAST_ACTIVE_GATE,
  * ROLE_LOCKED, ROLE_IN_USE, CANNOT_GRANT_PERMISSION, ...) and writes an audit record per change
- * (codes and flags only, no personal data). Counts come from the other mocks' state: employees from
+ * (codes and flags only, no personal data). Counts come from the other mocks' state: hosts from
  * `mockAdminUsers`, visitors inside from `mockVisits`. It also answers the guard's `GET /gates`
- * from the site tree, so a gate added or switched off here shows at the gate. Import PINs are
- * validated but never stored. Reached only through `mockServer.ts` (DEV).
+ * from the site tree, so a gate added or switched off here shows at the gate. Imported rows become users who receive visitors (role HOST, no password). Reached only through `mockServer.ts` (DEV).
  */
 import {
   CreateGateSchema,
@@ -18,7 +17,6 @@ import {
   CreateSiteSchema,
   DEFAULT_ROLE_PERMISSIONS,
   EmployeeImportRequestSchema,
-  EMPLOYEE_IMPORT_MAX_PIN_ROWS,
   EmployeeImportRowSchema,
   PERMISSIONS,
   SetActiveSchema,
@@ -33,7 +31,7 @@ import {
   type RoleCode,
   type SiteAdmin,
 } from '@entrygate/shared';
-import { load as loadUsers, save as saveUsers, type MockEmployee } from './mockAdminUsers';
+import { load as loadUsers, save as saveUsers, type MockUser } from './mockAdminUsers';
 import { activeGates, loadOrg, saveOrg, type OrgRole, type OrgSite } from './mockOrgStore';
 import { addAudit, load as loadVisits, save as saveVisits, type MockRequest } from './mockVisits';
 
@@ -84,7 +82,7 @@ function audit(
 /* --------------------------------------------------------------------------- sites & gates -- */
 
 function toSite(site: OrgSite): SiteAdmin {
-  const employees = loadUsers().employees;
+  const users = loadUsers().users;
   const visits = loadVisits().visits;
   const first = loadOrg().sites[0];
   const gateIds = new Set(site.gates.map((g) => g.id));
@@ -105,7 +103,8 @@ function toSite(site: OrgSite): SiteAdmin {
     timezone: site.timezone,
     isActive: site.isActive,
     gates: site.gates.map((g) => ({ ...g, siteId: site.id })),
-    employeeCount: employees.filter((e) => e.siteId === site.id && e.isActive).length,
+    employeeCount: users.filter((u) => u.receivesVisitors && u.isActive && u.homeSiteId === site.id)
+      .length,
     activeVisitCount: inside.length,
     createdAt: site.createdAt,
   };
@@ -269,9 +268,7 @@ function handleSites(req: MockRequest): Response | null {
 /* ---------------------------------------------------------------- roles & permissions -- */
 
 function toRole(role: OrgRole): RoleAdmin {
-  const staff = loadUsers().staff.filter((s) => s.roleId === role.id).length;
-  const hosts = role.code === 'HOST' ? loadUsers().employees.filter((e) => e.canLogin).length : 0;
-  return { ...role, userCount: staff + hosts };
+  return { ...role, userCount: loadUsers().users.filter((u) => u.roleId === role.id).length };
 }
 
 function handleRoles(req: MockRequest): Response | null {
@@ -385,7 +382,7 @@ function handleRoles(req: MockRequest): Response | null {
 
 function handleImport(req: MockRequest): Response | null {
   if (req.method !== 'POST' || req.path !== '/admin/employees/import') return null;
-  if (!can(req, 'org.manage')) return forbidden();
+  if (!can(req, 'user.manage')) return forbidden();
   const parsedReq = EmployeeImportRequestSchema.safeParse(req.body);
   if (!parsedReq.success) {
     const tooMany = parsedReq.error.issues.some(
@@ -396,17 +393,12 @@ function handleImport(req: MockRequest): Response | null {
       : invalid(parsedReq.error.issues);
   }
   const { mode, dryRun, rows } = parsedReq.data;
-  const found = rows.filter((r) => (r.pin ?? '').trim() !== '').length;
-  if (found > EMPLOYEE_IMPORT_MAX_PIN_ROWS) {
-    return json(400, {
-      code: 'IMPORT_TOO_MANY_PINS',
-      message: 'Too many rows with a PIN',
-      details: { max: EMPLOYEE_IMPORT_MAX_PIN_ROWS, found },
-    });
-  }
-  const users = loadUsers();
+  const state = loadUsers();
   const sites = loadOrg().sites;
-  const existingByCode = new Map(users.employees.map((e) => [e.code, e]));
+  const hostRoleId = loadOrg().roles.find((r) => r.code === 'HOST')?.id as string;
+  const existingByCode = new Map(
+    state.users.filter((u) => u.employeeCode).map((u) => [u.employeeCode as string, u]),
+  );
   const fileCodes = new Set<string>();
 
   const results: EmployeeImportRowResult[] = [];
@@ -442,14 +434,27 @@ function handleImport(req: MockRequest): Response | null {
         errors.push({ field: 'managerCode', message: `Unknown manager ${data.managerCode}` });
       }
       if (data.managerCode === data.code) {
-        errors.push({ field: 'managerCode', message: 'An employee cannot be their own manager' });
+        errors.push({ field: 'managerCode', message: 'A user cannot be their own manager' });
       }
       if (fileCodes.has(data.code)) {
         errors.push({ field: 'code', message: `Duplicate code ${data.code} in the file` });
       }
       fileCodes.add(data.code);
       if (mode === 'create' && existingByCode.has(data.code)) {
-        errors.push({ field: 'code', message: `Employee ${data.code} already exists` });
+        errors.push({ field: 'code', message: `User ${data.code} already exists` });
+      }
+      // An email used by another user is a row error (the API's rule too).
+      if (
+        data.email &&
+        state.users.some((u) => u.email === data.email && u.employeeCode !== data.code)
+      ) {
+        errors.push({ field: 'email', message: 'This email is used by another user' });
+      }
+      if (
+        data.phone &&
+        state.users.some((u) => u.phone === data.phone && u.employeeCode !== data.code)
+      ) {
+        errors.push({ field: 'phone', message: 'This mobile number is used by another user' });
       }
     }
     const status: EmployeeImportRowResult['status'] =
@@ -462,12 +467,11 @@ function handleImport(req: MockRequest): Response | null {
     create: results.filter((r) => r.status === 'create').length,
     update: results.filter((r) => r.status === 'update').length,
     error: results.filter((r) => r.status === 'error').length,
-    pinLogins: valid.filter((v) => v.row.pin !== undefined).length,
   };
   const applied = !dryRun && counts.error === 0;
 
   if (applied) {
-    const byCode = new Map(users.employees.map((e) => [e.code, e]));
+    const byCode = new Map<string, MockUser>(existingByCode);
     const siteOf = (code: string) => sites.find((s) => s.code === code)?.id as string;
     // Two passes so a manager defined later in the file can be linked.
     for (const { row } of valid) {
@@ -477,35 +481,44 @@ function handleImport(req: MockRequest): Response | null {
         phone: row.phone ?? null,
         email: row.email ?? null,
         department: row.department ?? null,
-        siteId: siteOf(row.siteCode),
+        homeSiteId: siteOf(row.siteCode),
         isActive: true,
+        receivesVisitors: true,
       };
       if (current) {
-        Object.assign(current, base, row.pin ? { canLogin: true } : {});
+        Object.assign(current, base);
+        current.employeeId ??= uuid();
+        if (!current.siteIds.includes(base.homeSiteId)) current.siteIds.push(base.homeSiteId);
       } else {
-        const created: MockEmployee = {
+        const created: MockUser = {
           id: uuid(),
-          code: row.code,
+          employeeCode: row.code,
           ...base,
+          roleId: hostRoleId,
+          siteIds: [base.homeSiteId],
+          hasPassword: false,
+          isLocked: false,
+          lastLoginAt: null,
+          employeeId: uuid(),
           managerId: null,
-          canLogin: row.pin !== undefined,
           createdAt: new Date().toISOString(),
         };
-        users.employees.push(created);
+        state.users.push(created);
         byCode.set(row.code, created);
       }
     }
     for (const { row } of valid) {
       const target = byCode.get(row.code);
       if (target)
-        target.managerId = row.managerCode ? (byCode.get(row.managerCode)?.id ?? null) : null;
+        target.managerId = row.managerCode
+          ? (byCode.get(row.managerCode)?.employeeId ?? null)
+          : null;
     }
-    saveUsers(users);
-    audit(req, 'ADMIN.EMPLOYEES_IMPORTED', 'employee', uuid(), 'Employee import', {
+    saveUsers(state);
+    audit(req, 'ADMIN.EMPLOYEES_IMPORTED', 'user', uuid(), 'User import', {
       mode,
       created: counts.create,
       updated: counts.update,
-      pinLogins: counts.pinLogins,
     });
   }
 

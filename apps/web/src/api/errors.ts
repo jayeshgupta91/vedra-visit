@@ -9,7 +9,7 @@ import type { LabelKey } from '@/i18n/en';
 import { ApiRequestError } from './client';
 
 /** Where an error is shown, because "wrong details" reads differently per login method. */
-export type ErrorContext = 'login' | 'pin' | 'general';
+export type ErrorContext = 'login' | 'general';
 
 /**
  * Chooses the label key for an error.
@@ -24,13 +24,9 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
   if (error.code.startsWith('INVITE')) return `error.${error.code}` as LabelKey;
   switch (error.code) {
     case 'INVALID_CREDENTIALS':
-      return context === 'login'
-        ? 'error.INVALID_CREDENTIALS.login'
-        : context === 'pin'
-          ? 'error.INVALID_CREDENTIALS.pin'
-          : 'error.INVALID_CREDENTIALS';
-    case 'ACCOUNT_AMBIGUOUS':
-      return 'error.ACCOUNT_AMBIGUOUS';
+      return context === 'login' ? 'error.INVALID_CREDENTIALS.login' : 'error.INVALID_CREDENTIALS';
+    case 'TENANT_REQUIRED':
+      return 'error.TENANT_REQUIRED';
     case 'ACCOUNT_LOCKED':
       return 'error.ACCOUNT_LOCKED';
     case 'RATE_LIMITED':
@@ -46,7 +42,7 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'INVALID_IMAGE':
     case 'FILE_REQUIRED':
       return `error.${error.code}` as LabelKey;
-    // People admin errors (ADR-025) share the generic mapping below.
+    // People admin errors (ADR-025, ADR-041) share the generic mapping below.
     case 'HOST_NOT_FOUND':
     case 'GATE_REQUIRED':
     case 'INVALID_RANGE':
@@ -56,18 +52,16 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'IDENTIFIER_REQUIRED':
     case 'SETTING_UNCHANGED':
     case 'EMAIL_TAKEN':
+    case 'PHONE_TAKEN':
+    case 'PASSWORD_NEEDS_EMAIL':
     case 'EMPLOYEE_CODE_TAKEN':
     case 'ROLE_NOT_ASSIGNABLE':
     case 'SITE_NOT_FOUND':
     case 'MANAGER_NOT_FOUND':
     case 'CANNOT_MODIFY_SELF':
-    case 'PIN_NEEDS_EMPLOYEE_CODE':
     case 'LOGIN_METHOD_REQUIRED':
-    case 'PASSWORD_NEEDS_EMAIL':
     case 'MANAGER_CYCLE':
-    case 'EMPLOYEE_INACTIVE':
     case 'USER_NOT_FOUND':
-    case 'EMPLOYEE_NOT_FOUND':
       return `error.${error.code}` as LabelKey;
     // Security supervisor and auditor errors (ADR-026).
     case 'WATCHLIST_DUPLICATE':
@@ -91,7 +85,6 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'CANNOT_GRANT_PERMISSION':
     case 'UNKNOWN_PERMISSION':
     case 'IMPORT_TOO_LARGE':
-    case 'IMPORT_TOO_MANY_PINS':
       return `error.${error.code}` as LabelKey;
     // Config Studio errors (ADR-035): config, forms, flows, badges, lookups, labels.
     case 'PURPOSE_NOT_FOUND':
@@ -149,9 +142,6 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'PUSH_SUBSCRIPTION_NOT_FOUND':
     case 'NOTIFICATION_NOT_FOUND':
     case 'APPROVAL_NOT_YOURS':
-      return `error.${error.code}` as LabelKey;
-    // Pre-registration / invites (ADR-038, ADR-039) and "Also a host" on staff users.
-    case 'EMPLOYEE_ALREADY_LINKED':
       return `error.${error.code}` as LabelKey;
     case 'FORM_OUTDATED':
       return 'error.FORM_OUTDATED';

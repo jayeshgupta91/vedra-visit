@@ -19,7 +19,15 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import type { AuditArchiveItem, AuditLogPage, SavedReport, ScheduledTaskItem, ScheduledTaskPage, VisitSummary, VisitorType } from '@entrygate/shared';
+import type {
+  AuditArchiveItem,
+  AuditLogPage,
+  SavedReport,
+  ScheduledTaskItem,
+  ScheduledTaskPage,
+  VisitSummary,
+  VisitorType,
+} from '@entrygate/shared';
 import sharp from 'sharp';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
@@ -47,7 +55,9 @@ const api = (path: string) => `/api/v1${path}`;
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 async function login(email: string): Promise<string> {
-  const res = await request(t.http).post(api('/auth/login')).send({ email, password: FIXTURE_PASSWORD });
+  const res = await request(t.http)
+    .post(api('/auth/login'))
+    .send({ email, password: FIXTURE_PASSWORD });
   expect(res.status).toBe(200);
   return (res.body as { accessToken: string }).accessToken;
 }
@@ -76,13 +86,23 @@ async function checkIn(extra: Record<string, unknown> = {}): Promise<VisitSummar
 
 /** Queues a job through the API and runs due tasks at `now + days`. */
 async function runJob(type: string, days = 0): Promise<ScheduledTaskItem> {
-  const queued = await request(t.http).post(api(`/admin/jobs/${type}/run`)).set(bearer(admin));
+  const queued = await request(t.http)
+    .post(api(`/admin/jobs/${type}/run`))
+    .set(bearer(admin));
   expect(queued.status, JSON.stringify(queued.body)).toBe(202);
   const task = queued.body as ScheduledTaskItem;
-  await scheduler.tick({ asOf: new Date(Date.now() + days * DAY + 1000), skipPlan: true, tenantId: a.tenantId });
+  await scheduler.tick({
+    asOf: new Date(Date.now() + days * DAY + 1000),
+    skipPlan: true,
+    tenantId: a.tenantId,
+  });
   const row = await t.prisma.scheduledTask.findUniqueOrThrow({ where: { id: task.id } });
   expect(row.status, row.lastError ?? '').toBe('DONE');
-  return { ...task, status: 'DONE', result: (row.payload as { result?: Record<string, unknown> }).result ?? null };
+  return {
+    ...task,
+    status: 'DONE',
+    result: (row.payload as { result?: Record<string, unknown> }).result ?? null,
+  };
 }
 
 beforeAll(async () => {
@@ -93,11 +113,25 @@ beforeAll(async () => {
   const res = await request(t.http)
     .post(api('/admin/visitor-types'))
     .set(bearer(admin))
-    .send({ code: 'GUEST', name: 'Guest', color: '#1677FF', requiresApproval: false, photoRequired: false, maxDurationMinutes: 60, isActive: true, sortOrder: 1 });
+    .send({
+      code: 'GUEST',
+      name: 'Guest',
+      color: '#1677FF',
+      requiresApproval: false,
+      photoRequired: false,
+      maxDurationMinutes: 60,
+      isActive: true,
+      sortOrder: 1,
+    });
   const form = await request(t.http)
     .put(api(`/admin/visitor-types/${(res.body as VisitorType).id}/form`))
     .set(bearer(admin))
-    .send({ definition: { consentText: 'I consent.', fields: [{ key: 'company', label: 'Company', type: 'text', required: false }] } });
+    .send({
+      definition: {
+        consentText: 'I consent.',
+        fields: [{ key: 'company', label: 'Company', type: 'text', required: false }],
+      },
+    });
   guest = form.body as VisitorType;
 });
 
@@ -109,7 +143,9 @@ afterAll(async () => {
 
 describe('scheduler', () => {
   it('runs a queued job once, lists it and audits the request', async () => {
-    const queued = await request(t.http).post(api('/admin/jobs/AUDIT_VERIFY/run')).set(bearer(admin));
+    const queued = await request(t.http)
+      .post(api('/admin/jobs/AUDIT_VERIFY/run'))
+      .set(bearer(admin));
     expect(queued.status).toBe(202);
     const id = (queued.body as ScheduledTaskItem).id;
     // Two ticks: SKIP LOCKED claim + status change make the second find nothing.
@@ -124,30 +160,58 @@ describe('scheduler', () => {
     const page = list.body as ScheduledTaskPage;
     expect(page.items[0]).toMatchObject({ id, status: 'DONE' });
     expect(page.scheduler.running).toBe(false);
-    const audit = await t.prisma.auditLog.findFirst({ where: { tenantId: a.tenantId, action: 'SYSTEM.JOB_REQUESTED', entityId: id } });
+    const audit = await t.prisma.auditLog.findFirst({
+      where: { tenantId: a.tenantId, action: 'SYSTEM.JOB_REQUESTED', entityId: id },
+    });
     expect(audit?.actorUserId).toBe(a.admin.id);
   });
 
   it('refuses unknown job types and gate users', async () => {
-    expect((await request(t.http).post(api('/admin/jobs/NOPE/run')).set(bearer(admin))).status).toBe(400);
-    expect((await request(t.http).post(api('/admin/jobs/HOUSEKEEPING/run')).set(bearer(admin))).status).toBe(400);
-    expect((await request(t.http).post(api('/admin/jobs/AUDIT_VERIFY/run')).set(bearer(guard))).status).toBe(403);
+    expect(
+      (await request(t.http).post(api('/admin/jobs/NOPE/run')).set(bearer(admin))).status,
+    ).toBe(400);
+    expect(
+      (await request(t.http).post(api('/admin/jobs/HOUSEKEEPING/run')).set(bearer(admin))).status,
+    ).toBe(400);
+    expect(
+      (await request(t.http).post(api('/admin/jobs/AUDIT_VERIFY/run')).set(bearer(guard))).status,
+    ).toBe(403);
   });
 
   it('an audit.view-only user may verify but not purge or anonymise', async () => {
     // A custom auditor role; the user reuses the admin's hash (same fixture password).
     const roleId = uuidv7();
-    await t.prisma.role.create({ data: { id: roleId, tenantId: a.tenantId, code: 'JOB_AUDITOR', name: 'Job auditor' } });
-    await t.prisma.rolePermission.create({ data: { tenantId: a.tenantId, roleId, permission: 'audit.view' } });
+    await t.prisma.role.create({
+      data: { id: roleId, tenantId: a.tenantId, code: 'JOB_AUDITOR', name: 'Job auditor' },
+    });
+    await t.prisma.rolePermission.create({
+      data: { tenantId: a.tenantId, roleId, permission: 'audit.view' },
+    });
     const adminRow = await t.prisma.user.findUniqueOrThrow({ where: { id: a.admin.id } });
     const email = `job-auditor@${a.slug}.test`;
     await t.prisma.user.create({
-      data: { id: uuidv7(), tenantId: a.tenantId, name: 'Job Auditor', email, passwordHash: adminRow.passwordHash, roleId, siteIds: [a.siteId] },
+      data: {
+        id: uuidv7(),
+        tenantId: a.tenantId,
+        name: 'Job Auditor',
+        email,
+        passwordHash: adminRow.passwordHash,
+        roleId,
+        siteIds: [a.siteId],
+      },
     });
     const auditor = await login(email);
-    expect((await request(t.http).post(api('/admin/jobs/AUDIT_VERIFY/run')).set(bearer(auditor))).status).toBe(202);
+    expect(
+      (await request(t.http).post(api('/admin/jobs/AUDIT_VERIFY/run')).set(bearer(auditor))).status,
+    ).toBe(202);
     for (const type of ['RETENTION_PURGE', 'VISIT_ANONYMISE']) {
-      expect((await request(t.http).post(api(`/admin/jobs/${type}/run`)).set(bearer(auditor))).status).toBe(403);
+      expect(
+        (
+          await request(t.http)
+            .post(api(`/admin/jobs/${type}/run`))
+            .set(bearer(auditor))
+        ).status,
+      ).toBe(403);
     }
   });
 });
@@ -155,12 +219,17 @@ describe('scheduler', () => {
 describe('overstay scan', () => {
   it('flags an overstaying visit once per expected time', async () => {
     const v = await checkIn();
-    await t.prisma.visit.update({ where: { id: v.id }, data: { expectedOutAt: new Date(Date.now() - 30 * 60_000) } });
+    await t.prisma.visit.update({
+      where: { id: v.id },
+      data: { expectedOutAt: new Date(Date.now() - 30 * 60_000) },
+    });
     const first = await runJob('OVERSTAY_SCAN');
     expect(first.result).toMatchObject({ flagged: 1 });
     const again = await runJob('OVERSTAY_SCAN');
     expect(again.result).toMatchObject({ flagged: 0 });
-    const rows = await t.prisma.auditLog.findMany({ where: { tenantId: a.tenantId, action: 'VISIT.OVERSTAY_FLAGGED', entityId: v.id } });
+    const rows = await t.prisma.auditLog.findMany({
+      where: { tenantId: a.tenantId, action: 'VISIT.OVERSTAY_FLAGGED', entityId: v.id },
+    });
     expect(rows).toHaveLength(1);
     // Close it so the retention tests see only finished visits of this tenant.
     await request(t.http).post(api('/visits/checkout')).set(bearer(guard)).send({ visitId: v.id });
@@ -172,7 +241,11 @@ describe('retention and anonymisation', () => {
   let filePath: string;
 
   it('purges a photo past retention.imageDays', async () => {
-    const png = await sharp({ create: { width: 200, height: 200, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toBuffer();
+    const png = await sharp({
+      create: { width: 200, height: 200, channels: 3, background: { r: 1, g: 2, b: 3 } },
+    })
+      .png()
+      .toBuffer();
     const up = await request(t.http)
       .post(api('/files?kind=VISITOR_PHOTO'))
       .set(bearer(guard))
@@ -193,26 +266,45 @@ describe('retention and anonymisation', () => {
     expect(existsSync(filePath)).toBe(false);
     const visit = await t.prisma.visit.findUniqueOrThrow({ where: { id: photoVisit.id } });
     expect(visit.photoFileId).toBeNull();
-    const audit = await t.prisma.auditLog.findFirst({ where: { tenantId: a.tenantId, action: 'SYSTEM.RETENTION_PURGED' } });
+    const audit = await t.prisma.auditLog.findFirst({
+      where: { tenantId: a.tenantId, action: 'SYSTEM.RETENTION_PURGED' },
+    });
     expect(audit?.meta).toMatchObject({ files: 1 });
   });
 
   it('anonymises finished visits and their visitors past retention.visitAnonymiseDays', async () => {
-    await request(t.http).post(api('/visits/checkout')).set(bearer(guard)).send({ visitId: photoVisit.id });
+    await request(t.http)
+      .post(api('/visits/checkout'))
+      .set(bearer(guard))
+      .send({ visitId: photoVisit.id });
     const open = await checkIn();
     const res = await runJob('VISIT_ANONYMISE', 400);
     expect((res.result as { visits: number }).visits).toBeGreaterThanOrEqual(2);
-    const v = await t.prisma.visit.findUniqueOrThrow({ where: { id: photoVisit.id }, include: { visitor: true } });
+    const v = await t.prisma.visit.findUniqueOrThrow({
+      where: { id: photoVisit.id },
+      include: { visitor: true },
+    });
     expect(v.anonymisedAt).not.toBeNull();
     expect(v.customData).toEqual({});
-    expect(v.visitor).toMatchObject({ fullName: '', mobile: '', identifierValue: `ANON:${v.visitorId}` });
+    expect(v.visitor).toMatchObject({
+      fullName: '',
+      mobile: '',
+      identifierValue: `ANON:${v.visitorId}`,
+    });
     // A visit still inside is never anonymised, whatever its age.
-    const still = await t.prisma.visit.findUniqueOrThrow({ where: { id: open.id }, include: { visitor: true } });
+    const still = await t.prisma.visit.findUniqueOrThrow({
+      where: { id: open.id },
+      include: { visitor: true },
+    });
     expect(still.anonymisedAt).toBeNull();
     expect(still.visitor.fullName).toBe('Kiran Rao');
-    const audit = await t.prisma.auditLog.findMany({ where: { tenantId: a.tenantId, action: 'SYSTEM.VISITS_ANONYMISED' } });
+    const audit = await t.prisma.auditLog.findMany({
+      where: { tenantId: a.tenantId, action: 'SYSTEM.VISITS_ANONYMISED' },
+    });
     expect(audit.length).toBeGreaterThanOrEqual(2);
-    expect(JSON.stringify(audit.map((r) => [r.changes, r.meta, r.entityLabel]))).not.toContain('Kiran');
+    expect(JSON.stringify(audit.map((r) => [r.changes, r.meta, r.entityLabel]))).not.toContain(
+      'Kiran',
+    );
   });
 });
 
@@ -236,19 +328,33 @@ describe('audit archive', () => {
     // Nothing new is old enough yet: the next run archives nothing.
     const next = await runJob('AUDIT_ARCHIVE', 0);
     expect(next.result).toMatchObject({ archived: 0 });
-    expect((await request(t.http).get(api('/admin/audit-archives')).set(bearer(guard))).status).toBe(403);
+    expect(
+      (await request(t.http).get(api('/admin/audit-archives')).set(bearer(guard))).status,
+    ).toBe(403);
   });
 });
 
 describe('housekeeping', () => {
   it('deletes finished tasks after a week', async () => {
-    const before = await t.prisma.scheduledTask.count({ where: { tenantId: a.tenantId, status: 'DONE' } });
+    const before = await t.prisma.scheduledTask.count({
+      where: { tenantId: a.tenantId, status: 'DONE' },
+    });
     expect(before).toBeGreaterThan(3);
     // HOUSEKEEPING is planned nightly (not a manual job); run its handler through a task.
     await t.prisma.scheduledTask.create({
-      data: { id: uuidv7(), tenantId: a.tenantId, type: 'HOUSEKEEPING', runAt: new Date(), maxAttempts: 1 },
+      data: {
+        id: uuidv7(),
+        tenantId: a.tenantId,
+        type: 'HOUSEKEEPING',
+        runAt: new Date(),
+        maxAttempts: 1,
+      },
     });
-    await scheduler.tick({ asOf: new Date(Date.now() + 8 * DAY), skipPlan: true, tenantId: a.tenantId });
+    await scheduler.tick({
+      asOf: new Date(Date.now() + 8 * DAY),
+      skipPlan: true,
+      tenantId: a.tenantId,
+    });
     const left = await t.prisma.scheduledTask.findMany({ where: { tenantId: a.tenantId } });
     // Only the housekeeping task itself (finished just now) is left.
     expect(left.map((x) => x.type)).toEqual(['HOUSEKEEPING']);
@@ -257,25 +363,34 @@ describe('housekeeping', () => {
 
 describe('audit log actor filter', () => {
   it('returns only the chosen user’s records', async () => {
-    const res = await request(t.http).get(api(`/audit/logs?actorId=${a.guard.id}&limit=100`)).set(bearer(admin));
+    const res = await request(t.http)
+      .get(api(`/audit/logs?actorId=${a.guard.id}&limit=100`))
+      .set(bearer(admin));
     expect(res.status).toBe(200);
     const items = (res.body as AuditLogPage).items;
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((i) => i.actorName === 'Test Guard')).toBe(true);
-    expect((await request(t.http).get(api('/audit/logs?actorId=not-a-uuid')).set(bearer(admin))).status).toBe(400);
+    expect(
+      (await request(t.http).get(api('/audit/logs?actorId=not-a-uuid')).set(bearer(admin))).status,
+    ).toBe(400);
   });
 });
 
 describe('saved reports', () => {
   let report: SavedReport;
-  const body = { name: 'Weekly vendors', definition: { report: 'VISITS', range: { lastDays: 7 }, filters: { status: 'CHECKED_OUT' } } };
+  const body = {
+    name: 'Weekly vendors',
+    definition: { report: 'VISITS', range: { lastDays: 7 }, filters: { status: 'CHECKED_OUT' } },
+  };
 
   it('creates, lists, updates and deletes, audited', async () => {
     const created = await request(t.http).post(api('/reports/saved')).set(bearer(admin)).send(body);
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     report = created.body as SavedReport;
     expect(report).toMatchObject({ canEdit: true, tenantWide: false, ownerName: 'Test Admin' });
-    expect((await request(t.http).post(api('/reports/saved')).set(bearer(admin)).send(body)).status).toBe(409);
+    expect(
+      (await request(t.http).post(api('/reports/saved')).set(bearer(admin)).send(body)).status,
+    ).toBe(409);
     const updated = await request(t.http)
       .put(api(`/reports/saved/${report.id}`))
       .set(bearer(admin))
@@ -283,11 +398,21 @@ describe('saved reports', () => {
     expect(updated.status).toBe(200);
     expect((updated.body as SavedReport).tenantWide).toBe(true);
     const list = await request(t.http).get(api('/reports/saved')).set(bearer(admin));
-    expect((list.body as { items: SavedReport[] }).items.map((r) => r.name)).toEqual(['Weekly vendors (all)']);
-    const del = await request(t.http).delete(api(`/reports/saved/${report.id}`)).set(bearer(admin));
+    expect((list.body as { items: SavedReport[] }).items.map((r) => r.name)).toEqual([
+      'Weekly vendors (all)',
+    ]);
+    const del = await request(t.http)
+      .delete(api(`/reports/saved/${report.id}`))
+      .set(bearer(admin));
     expect(del.status).toBe(204);
-    const actions = (await t.prisma.auditLog.findMany({ where: { tenantId: a.tenantId, entityId: report.id } })).map((r) => r.action);
-    expect(actions).toEqual(['ADMIN.SAVED_REPORT_CREATED', 'ADMIN.SAVED_REPORT_UPDATED', 'ADMIN.SAVED_REPORT_DELETED']);
+    const actions = (
+      await t.prisma.auditLog.findMany({ where: { tenantId: a.tenantId, entityId: report.id } })
+    ).map((r) => r.action);
+    expect(actions).toEqual([
+      'ADMIN.SAVED_REPORT_CREATED',
+      'ADMIN.SAVED_REPORT_UPDATED',
+      'ADMIN.SAVED_REPORT_DELETED',
+    ]);
   });
 
   it('needs report.view', async () => {
@@ -297,7 +422,10 @@ describe('saved reports', () => {
 
 describe('PWA manifest', () => {
   it('serves the tenant branding without sign-in', async () => {
-    await request(t.http).put(api('/admin/config/branding.appName')).set(bearer(admin)).send({ scopeType: 'TENANT', value: 'Acme Visitors' });
+    await request(t.http)
+      .put(api('/admin/config/branding.appName'))
+      .set(bearer(admin))
+      .send({ scopeType: 'TENANT', value: 'Acme Visitors' });
     const res = await request(t.http).get(api(`/pwa/manifest.webmanifest?tenant=${a.slug}`));
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('application/manifest+json');

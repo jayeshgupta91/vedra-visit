@@ -4,7 +4,7 @@
  *
  * The Ctrl+K palette against the in-app mock: every navigation destination of every area the user
  * may open is searchable; typing 2+ letters also searches visits (opens the visit drawer) and
- * people (opens Users & hosts pre-filtered); Enter on a screen navigates; entries and searches
+ * people (opens Users pre-filtered); Enter on a screen navigates; entries and searches
  * the user has no permission for are absent.
  */
 import { screen, waitFor, within } from '@testing-library/react';
@@ -47,7 +47,7 @@ describe('CommandPalette', () => {
     expect(await screen.findByRole('tab', { name: 'Audit timeline' })).toBeInTheDocument();
   });
 
-  it('finds people and opens Users & hosts with the search filled in', async () => {
+  it('finds people and opens Users with the search filled in', async () => {
     renderWithUser(palette(), userOf('ADMIN', MOCK_IDS.admin));
     await userEvent.type(await screen.findByRole('combobox'), 'Gopal');
     await userEvent.click(await screen.findByRole('option', { name: /Gopal Guard/ }));

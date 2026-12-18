@@ -6,14 +6,14 @@
  * approval policy screens. Kept apart from the picker component so both the editor and the policy
  * list can use it (and so the component file exports only components).
  */
-import type { RoleAdmin, StaffUser } from '@entrygate/shared';
+import type { RoleAdmin, AdminUser } from '@entrygate/shared';
 import type { LabelKey } from '@/i18n/en';
 import { parseApprover } from './policyModel';
 
 /** Roles and users the pickers may offer (undefined = the admin cannot read them). */
 export interface ApproverChoices {
   roles?: readonly RoleAdmin[];
-  users?: readonly StaffUser[];
+  users?: readonly AdminUser[];
 }
 
 /**

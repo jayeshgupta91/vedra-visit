@@ -9,7 +9,7 @@
  *   - Visits: the visit search (`GET /visits?q=`), shown from 2 letters, for users with
  *     `visit.view`; choosing one opens the visit detail drawer in place;
  *   - People: staff logins (`user.manage`) and employees (`user.manage` + `org.manage`); choosing
- *     one opens Users & hosts with the search already filled in.
+ *     one opens Users with the search already filled in.
  * Keyboard first: type, Up/Down move, Enter opens, Esc closes. This module is a lazy chunk
  * (AdminLayout loads it on the first Ctrl+K or click), so none of it is in the first download.
  * Governing permission: each entry's own permission (entries and searches are skipped without it).
@@ -20,7 +20,7 @@ import { Input, Modal, Typography, type InputRef } from 'antd';
 import { SearchOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import type { Permission } from '@entrygate/shared';
-import { useAdminEmployees, useStaffUsers } from '@/api/adminUsers';
+import { useAdminUsers } from '@/api/adminUsers';
 import { useVisitList } from '@/api/visits';
 import { hasPermission, useAuth } from '@/auth/authContext';
 import { GUARD_AREA_PERMISSIONS } from '@/auth/roles';
@@ -86,14 +86,11 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
   const searching = q.length >= MIN_SEARCH_CHARS;
   const ready = debounced.length >= MIN_SEARCH_CHARS && debounced === q;
   const canVisits = hasPermission(user, 'visit.view');
-  const canStaff = hasPermission(user, 'user.manage');
-  const canEmployees = canStaff && hasPermission(user, 'org.manage');
+  const canUsers = hasPermission(user, 'user.manage');
 
   const visits = useVisitList({ q: debounced }, open && ready && canVisits);
-  const staff = useStaffUsers({ search: debounced }, open && ready && canStaff);
-  const employees = useAdminEmployees({ search: debounced }, open && ready && canEmployees);
-  const loading =
-    ready && (visits.isFetching || staff.isFetching || employees.isFetching) && searching;
+  const users = useAdminUsers({ search: debounced }, open && ready && canUsers);
+  const loading = ready && (visits.isFetching || users.isFetching) && searching;
 
   // No useMemo: the React Compiler memoises this derivation.
   const entries: Entry[] = (() => {
@@ -141,24 +138,14 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
         }));
     const people: Entry[] = !ready
       ? []
-      : [
-          ...(staff.data ?? []).slice(0, PER_KIND).map((s) => ({
-            id: `staff-${s.id}`,
-            group: 'people' as const,
-            label: s.name,
-            hint: t('palette.kind.staff'),
-            icon: <UserOutlined />,
-            run: go(`/admin/users?q=${encodeURIComponent(debounced)}`),
-          })),
-          ...(employees.data ?? []).slice(0, PER_KIND).map((e) => ({
-            id: `employee-${e.id}`,
-            group: 'people' as const,
-            label: e.name,
-            hint: t('palette.kind.employee'),
-            icon: <UserOutlined />,
-            run: go(`/admin/users?tab=employees&q=${encodeURIComponent(debounced)}`),
-          })),
-        ];
+      : (users.data ?? []).slice(0, PER_KIND).map((u) => ({
+          id: `user-${u.id}`,
+          group: 'people' as const,
+          label: u.name,
+          hint: u.role.name,
+          icon: <UserOutlined />,
+          run: go(`/admin/users?q=${encodeURIComponent(debounced)}`),
+        }));
     return [...screens, ...visitEntries, ...people];
   })();
 

@@ -23,6 +23,7 @@ export const MOCK_IDS = {
   security: '00000000-0000-4000-8000-000000000102',
   guard: '00000000-0000-4000-8000-000000000103',
   auditor: '00000000-0000-4000-8000-000000000104',
+  director: '00000000-0000-4000-8000-000000000106',
 } as const;
 
 /**
@@ -74,7 +75,6 @@ export function renderWithUser(
     status: 'authenticated',
     user,
     login: () => Promise.reject(new Error('unused')),
-    pinLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
   };
   return render(

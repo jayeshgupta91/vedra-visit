@@ -72,7 +72,11 @@ export const LookupListPageSchema = z.object({ items: z.array(LookupListSchema) 
 
 /** `POST /admin/lookups` body. */
 export const CreateLookupListSchema = z.object({
-  code: z.string().trim().toUpperCase().regex(LOOKUP_LIST_CODE_PATTERN, 'Use UPPER_CASE letters, digits and _'),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(LOOKUP_LIST_CODE_PATTERN, 'Use UPPER_CASE letters, digits and _'),
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(300).nullable().default(null),
 });
@@ -90,7 +94,11 @@ export type UpdateLookupList = z.infer<typeof UpdateLookupListSchema>;
 
 /** `POST /admin/lookups/:id/items` body. */
 export const CreateLookupItemSchema = z.object({
-  code: z.string().trim().toUpperCase().regex(LOOKUP_ITEM_CODE_PATTERN, 'Use UPPER_CASE letters, digits and _'),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(LOOKUP_ITEM_CODE_PATTERN, 'Use UPPER_CASE letters, digits and _'),
   label: z.string().trim().min(1).max(120),
   sortOrder: z.number().int().min(0).max(100000).default(0),
   meta: MetaSchema.default({}),

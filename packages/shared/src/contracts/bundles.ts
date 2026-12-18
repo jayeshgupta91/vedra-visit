@@ -37,7 +37,10 @@ import { FlowDefinitionSchema } from './flows.js';
 import { BadgeDefinitionSchema } from './badges.js';
 import { LabelKeySchema, LocaleSchema } from './labels.js';
 import { ApprovalPolicyDefinitionSchema } from './approvals.js';
-import { NotificationRuleDefinitionSchema, NotificationTemplateUpsertSchema } from './notifications.js';
+import {
+  NotificationRuleDefinitionSchema,
+  NotificationTemplateUpsertSchema,
+} from './notifications.js';
 
 /** Bundle format marker and version (bumped on incompatible changes). */
 export const CONFIG_BUNDLE_FORMAT = 'entrygate.config-bundle';
@@ -110,7 +113,13 @@ export const ConfigBundleSchema = z.object({
   visitorTypes: z.array(BundleVisitorTypeSchema).max(100).default([]),
   lookups: z.array(BundleLookupListSchema).max(100).default([]),
   labels: z
-    .array(z.object({ locale: LocaleSchema, key: LabelKeySchema, text: z.string().trim().min(1).max(500) }))
+    .array(
+      z.object({
+        locale: LocaleSchema,
+        key: LabelKeySchema,
+        text: z.string().trim().min(1).max(500),
+      }),
+    )
     .max(5000)
     .default([]),
   badgeTemplates: z
@@ -210,7 +219,11 @@ export type BundlePlanItem = z.infer<typeof BundlePlanItemSchema>;
 export const BundleImportResultSchema = z.object({
   dryRun: z.boolean(),
   items: z.array(BundlePlanItemSchema),
-  counts: z.object({ create: z.number().int(), update: z.number().int(), unchanged: z.number().int() }),
+  counts: z.object({
+    create: z.number().int(),
+    update: z.number().int(),
+    unchanged: z.number().int(),
+  }),
   /** Non-fatal notes, e.g. a setting key this version does not know (skipped). */
   warnings: z.array(z.string()),
 });

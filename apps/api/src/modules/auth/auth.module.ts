@@ -3,7 +3,7 @@
  * @module auth
  *
  * Authentication and authorisation:
- *   - the auth endpoints (login, PIN login, refresh, logout) with their rate limit;
+ *   - the auth endpoints (login, refresh, logout) with their rate limit;
  *   - the two GLOBAL guards, in this order: JwtAuthGuard (who are you; `@Public()` opts out)
  *     then PermissionGuard (`@RequirePermission`). APP_GUARD providers run in registration
  *     order, so authentication always happens before the permission check.
@@ -64,7 +64,7 @@ import { PermissionGuard } from './permission.guard.js';
     { provide: APP_GUARD, useClass: PermissionGuard },
   ],
   // Exported for people administration (ADR-025): the same argon2id parameters for new
-  // secrets, and session revocation on password/PIN reset and deactivation.
+  // secrets, and session revocation on password reset and deactivation.
   exports: [AuthService, PasswordHasher],
 })
 export class AuthModule {}

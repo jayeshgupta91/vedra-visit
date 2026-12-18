@@ -39,11 +39,11 @@ test('the lock-test account has a LOCKED row attributed to it and no password te
     );
     expect(Number((locked.rows[0] as { n: string }).n)).toBeGreaterThan(0);
 
-    // No secret ever appears in changes/meta/label: the E2E passwords and PIN are known strings.
+    // No secret ever appears in changes/meta/label: the E2E passwords are known strings.
     const leaks = await db.query(
       `SELECT count(*) AS n FROM audit_logs
        WHERE concat_ws(' ', changes::text, meta::text, entity_label, reason) ~* $1`,
-      ['Demo@1234|wrong-[0-9]|definitely-wrong|"pin"\\s*:\\s*"?1234'],
+      ['Demo@1234|wrong-[0-9]|definitely-wrong'],
     );
     expect(Number((leaks.rows[0] as { n: string }).n)).toBe(0);
   });

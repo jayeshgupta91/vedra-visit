@@ -1,12 +1,21 @@
 /**
  * @file e2e/auth.spec.ts
  *
- * Risk covered (ROADMAP step 1 "Done when"): real browser + real API login flows. Staff and PIN
- * login land in the right role area; a reload keeps the session through the httpOnly refresh
+ * Risk covered (ROADMAP step 1 "Done when"): real browser + real API login flows. The one login
+ * form (email or mobile number + password, ADR-041) lands in the right role area; a reload keeps the session through the httpOnly refresh
  * cookie (Vite proxy path); logout really ends it; wrong credentials show the plain-language
  * message and 5 wrong tries show the locked message; a guard cannot use an admin screen.
  */
-import { DEMO, LOCK_TEST, expect, logout, pinLogin, staffLogin, test } from './support';
+import {
+  DEMO,
+  HOST_LOGIN,
+  HOST_MOBILE,
+  LOCK_TEST,
+  expect,
+  logout,
+  staffLogin,
+  test,
+} from './support';
 
 const AREAS = [
   { who: 'admin', email: DEMO.admin, url: /\/admin$/ },
@@ -38,17 +47,24 @@ for (const area of AREAS) {
   });
 }
 
-test('PIN login demo / E002 / 1234 lands in the host area', async ({ page }) => {
-  await pinLogin(page, 'E002', DEMO.pin);
+test('a host signs in with an email and lands in the host area only', async ({ page }) => {
+  await staffLogin(page, HOST_LOGIN['E001']!, DEMO.password);
   await expect(page).toHaveURL(/\/host$/);
   await page.reload();
+  await expect(page).toHaveURL(/\/host$/);
+});
+
+test('a host signs in with a mobile number (+91, spaces) and lands in the host area', async ({
+  page,
+}) => {
+  await staffLogin(page, HOST_MOBILE, DEMO.password);
   await expect(page).toHaveURL(/\/host$/);
 });
 
 test('a wrong password shows the plain-language message', async ({ page }) => {
   await staffLogin(page, DEMO.admin, 'definitely-wrong');
   await expect(page.getByRole('alert')).toContainText(
-    'The email or password is not correct. Check them and try again.',
+    'The email, mobile number or password is not correct. Check them and try again.',
   );
   await expect(page).toHaveURL(/\/login$/);
   // A correct login right after still works (a single failure never locks).
@@ -57,20 +73,19 @@ test('a wrong password shows the plain-language message', async ({ page }) => {
   await expect(page).toHaveURL(/\/admin$/);
 });
 
-test('a wrong PIN shows the plain-language message', async ({ page }) => {
-  await pinLogin(page, 'E003', '9999');
+test('a wrong password for a host email shows the plain-language message', async ({ page }) => {
+  await staffLogin(page, HOST_LOGIN['E003']!, 'definitely-wrong');
   await expect(page.getByRole('alert')).toContainText(
-    'The employee code or PIN is not correct. Check them and try again.',
+    'The email, mobile number or password is not correct. Check them and try again.',
   );
 });
 
 test('5 wrong passwords show the locked message, and the right password is then refused too', async ({
   page,
 }) => {
-  const wrong = 'The email or password is not correct. Check them and try again.';
+  const wrong = 'The email, mobile number or password is not correct. Check them and try again.';
   await page.goto('/login');
-  await page.getByRole('tab', { name: 'Staff login' }).click();
-  await page.getByLabel('Email').fill(LOCK_TEST.staffEmail);
+  await page.getByLabel('Email or mobile number').fill(LOCK_TEST.staffEmail);
   for (let attempt = 1; attempt <= 4; attempt++) {
     await page.getByLabel('Password').fill(`wrong-${attempt}`);
     await page.getByRole('button', { name: 'Log in' }).click();
@@ -87,11 +102,11 @@ test('5 wrong passwords show the locked message, and the right password is then 
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test('5 wrong PINs lock an employee login', async ({ page }) => {
-  await pinLogin(page, LOCK_TEST.employeeCode, '0000');
+test('5 wrong passwords lock a host who signs in with an email', async ({ page }) => {
+  await staffLogin(page, LOCK_TEST.hostEmail, 'wrong-1');
   await expect(page.getByRole('alert')).toContainText('not correct');
   for (let attempt = 2; attempt <= 5; attempt++) {
-    await page.getByLabel('PIN', { exact: true }).fill('0000');
+    await page.getByLabel('Password').fill(`wrong-${attempt}`);
     await page.getByRole('button', { name: 'Log in' }).click();
     if (attempt < 5) await expect(page.getByRole('alert')).toContainText('not correct');
   }

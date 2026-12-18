@@ -592,7 +592,7 @@ export function handleAdmin7Api(req: MockRequest): Response | null {
   if (method === 'GET' && path === '/audit/logs' && query.get('actorId')) {
     if (!has(req, 'audit.view')) return err(403, 'FORBIDDEN', 'Forbidden');
     const actorId = query.get('actorId');
-    const name = loadStaff().staff.find((u) => u.id === actorId)?.name;
+    const name = loadStaff().users.find((u) => u.id === actorId)?.name;
     const category = query.get('category');
     const q = (query.get('q') ?? '').toLowerCase();
     const all = [...loadVisits().audit]
@@ -858,7 +858,7 @@ export function handleAdmin7Api(req: MockRequest): Response | null {
     if (!has(req, 'user.manage') && !has(req, 'org.manage'))
       return err(403, 'FORBIDDEN', 'Forbidden');
     const roles = allRoles();
-    const items: PushReadiness[] = loadStaff().staff.map((u, i) => {
+    const items: PushReadiness[] = loadStaff().users.map((u, i) => {
       const devices = i % 3 === 0 ? 0 : (i % 2) + 1;
       return {
         userId: u.id,

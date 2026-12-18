@@ -47,7 +47,7 @@ Restarting Postgres or Nginx affects both products. Entry Gate is capped at ~300
    ```
 3. **First deploy, with demo data and private demo credentials:**
    ```bash
-   DOMAIN=visit.vedratech.com SEED=1 DEMO_PASSWORD='<long private password>' DEMO_PIN=<4-8 digits> bash deploy/vps/deploy.sh
+   DOMAIN=visit.vedratech.com SEED=1 DEMO_PASSWORD='<long private password>' bash deploy/vps/deploy.sh
    ```
 4. Check: `curl -s https://visit.vedratech.com/api/v1/health` → `{"status":"ok","db":"ok"}`; then open the site and log in.
 
@@ -61,7 +61,8 @@ SKIP_TESTS=1 DOMAIN=… bash deploy/vps/deploy.sh                # skip the unit
 Order: unit tests + build (laptop; a failure touches nothing) → upload → `npm ci --omit=dev` (server; failure removes the release) → backup → `prisma migrate deploy` (laptop through an SSH tunnel to the server's Postgres, as `entrygate_owner`) → switch `current` → PM2 reload → health check (`/api/v1/health` 200 with db ok + web 200, via Nginx and Host header) → on failure, switch back to the previous release.
 
 **Reset the demo data** (e.g. on the demo morning, so "today" has fresh visits and a live overstay):
-`SEED=1 DEMO_PASSWORD='…' DEMO_PIN=… DOMAIN=… bash deploy/vps/deploy.sh`.
+`SEED=1 DEMO_PASSWORD='…' DOMAIN=… bash deploy/vps/deploy.sh`. The private password applies to every demo
+login, hosts and director included (they sign in with email or mobile, ADR-041).
 The seed recreates the seeded visits relative to now and resets visitor types/forms to the seeded versions; visits created in the app are kept. Audit rows are never deleted.
 
 ## Rollback

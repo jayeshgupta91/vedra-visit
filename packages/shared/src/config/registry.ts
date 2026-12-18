@@ -373,7 +373,7 @@ export const CONFIG_REGISTRY = [
     key: 'auth.lockout.maxAttempts',
     category: 'Authentication',
     label: 'Failed sign-ins before lock',
-    description: 'Consecutive wrong passwords or PINs that lock the account.',
+    description: 'Consecutive wrong passwords that lock the account.',
     schema: z.number().int().min(3).max(20),
     default: 5,
     scopes: ['TENANT'],

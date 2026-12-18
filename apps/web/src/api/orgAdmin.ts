@@ -6,13 +6,13 @@
  * packages/shared/src/contracts/org-admin.ts, ADR-027):
  *   - sites & gates (`org.manage`): the admin tree and create / edit / activate / deactivate;
  *   - roles & permissions (`user.manage`): the role list, the permission catalogue and role CRUD;
- *   - the employee CSV import (`org.manage`): a dry run and the real run.
+ *   - the users CSV import (`user.manage`, ADR-041): a dry run and the real run.
  *
  * Cache hygiene: a site or gate change also refreshes the pickers other screens read (the guard's
  * gate selector `['gates']` and the site pickers `['admin','sites']`); a role change refreshes the
- * staff role select (`GET /admin/roles`, key `['admin','roles']`) and the staff list. The import
- * carries PINs in its body, so its mutation uses `gcTime: 0` (the body is dropped from memory as
- * soon as no component observes it) and the PINs are never put in a query key or logged.
+ * role select (`GET /admin/roles`, key `['admin','roles']`) and the users list. The import body
+ * holds names, phones and emails, so its mutation uses `gcTime: 0` (the body is dropped from
+ * memory as soon as no component observes it) and it is never put in a query key or logged.
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
@@ -171,12 +171,12 @@ export function useDeleteRole() {
   });
 }
 
-/* ------------------------------------------------------------------- employee CSV import -- */
+/* ---------------------------------------------------------------------- users CSV import -- */
 
 /**
- * Validates (`dryRun: true`) or applies (`dryRun: false`) an employee import
- * (`POST /admin/employees/import`). After a real run it refreshes the employee lists, the staff
- * list (new PIN logins) and the guard's host picker.
+ * Validates (`dryRun: true`) or applies (`dryRun: false`) a users import
+ * (`POST /admin/employees/import`; every row becomes a user who receives visitors). After a real
+ * run it refreshes the users list, the guard's host picker and the roles' user counts.
  */
 export function useImportEmployees() {
   const qc = useQueryClient();
@@ -192,10 +192,9 @@ export function useImportEmployees() {
       }),
     onSuccess: (result) => {
       if (!result.applied) return;
-      void qc.invalidateQueries({ queryKey: ['admin', 'employees'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'users'] });
       void qc.invalidateQueries({ queryKey: ['employees'] });
-      // Roles' user counts include HOST logins created by the import.
+      // Roles' user counts include the HOST users created by the import.
       void qc.invalidateQueries({ queryKey: ROLES_KEY });
     },
   });

@@ -129,7 +129,11 @@ export const FlowDefinitionSchema = z
     }
     for (const required of REQUIRED_CHECKIN_STEPS) {
       if (!ids.includes(required)) {
-        ctx.addIssue({ code: 'custom', path: ['steps'], message: `The ${required} step is required` });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['steps'],
+          message: `The ${required} step is required`,
+        });
       }
     }
     if (ids[0] !== 'MOBILE') {

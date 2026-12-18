@@ -27,14 +27,28 @@ export const DEMO = {
   security: 'security@demo.local',
   guard: 'guard@demo.local',
   auditor: 'auditor@demo.local',
-  pin: '1234',
 } as const;
 
-/** Dedicated accounts for the wrong-password and lockout tests (see global-setup.ts). */
+/**
+ * Dedicated accounts for the wrong-password and lockout tests (see global-setup.ts): one is a
+ * made-up staff account, one is a demo host (both sign in with their email).
+ */
 export const LOCK_TEST = {
   staffEmail: 'e2e-lock@demo.local',
-  employeeCode: 'E005',
+  hostEmail: 'neha@demo.local',
 } as const;
+
+/** The demo hosts' sign-in emails by employee code (the seed makes them `<first name>@demo.local`). */
+export const HOST_LOGIN: Readonly<Record<string, string>> = {
+  E001: 'asha@demo.local',
+  E002: 'vikram@demo.local',
+  E003: 'priya@demo.local',
+  E004: 'rahul@demo.local',
+  E005: 'neha@demo.local',
+};
+
+/** The mobile number (any common spelling works) of the demo host E002, Vikram Singh. */
+export const HOST_MOBILE = '+91 98200 11002';
 
 /** A random private address for X-Forwarded-For. */
 export function randomIp(): string {
@@ -56,28 +70,15 @@ export const test = base.extend<{ clientIp: string }>({
 });
 export { expect };
 
-/** Logs in on the "Staff login" tab and waits for the area to open. */
-export async function staffLogin(page: Page, email: string, password: string): Promise<void> {
+/**
+ * Logs in with an email OR a mobile number and a password, and clicks Log in. The one login form
+ * serves everybody (ADR-041); there is no organisation field unless the API asks for it. The
+ * caller waits for the area to open.
+ */
+export async function staffLogin(page: Page, login: string, password: string): Promise<void> {
   await page.goto('/login');
-  await page.getByRole('tab', { name: 'Staff login' }).click();
-  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Email or mobile number').fill(login);
   await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Log in' }).click();
-}
-
-/** Opens the PIN tab, types the employee code and the PIN. */
-export async function pinLogin(
-  page: Page,
-  employeeCode: string,
-  pin: string,
-  tenant: string = DEMO.tenant,
-): Promise<void> {
-  await page.goto('/login');
-  await page.getByRole('tab', { name: 'Employee PIN' }).click();
-  const org = page.getByLabel('Organisation code');
-  if (await org.isVisible().catch(() => false)) await org.fill(tenant);
-  await page.getByLabel('Employee code').fill(employeeCode);
-  await page.getByLabel('PIN', { exact: true }).fill(pin);
   await page.getByRole('button', { name: 'Log in' }).click();
 }
 

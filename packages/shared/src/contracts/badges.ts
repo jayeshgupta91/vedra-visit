@@ -41,7 +41,10 @@ export const BadgeErrorCode = {
 export const BadgeBlockSchema = z
   .object({
     type: z.enum(BADGE_BLOCK_TYPES),
-    field: z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/).optional(),
+    field: z
+      .string()
+      .regex(/^[a-z][a-zA-Z0-9]{0,39}$/)
+      .optional(),
     text: z.string().trim().min(1).max(120).optional(),
     /** Relative size hint for the designer: S, M, L. */
     size: z.enum(['S', 'M', 'L']).optional(),
@@ -57,7 +60,11 @@ export type BadgeBlock = z.infer<typeof BadgeBlockSchema>;
 export const BadgeDefinitionSchema = z.object({
   blocks: z.array(BadgeBlockSchema).min(1).max(30),
   colors: z
-    .object({ background: HexColor.optional(), text: HexColor.optional(), accent: HexColor.optional() })
+    .object({
+      background: HexColor.optional(),
+      text: HexColor.optional(),
+      accent: HexColor.optional(),
+    })
     .optional(),
 });
 /** A template definition. */

@@ -2,120 +2,114 @@
  * @file people-rules.ts
  * @module admin-users
  *
- * Pure rules of people administration (ADR-025), kept free of Prisma and Nest so they are unit
- * tested on their own (people-rules.spec.ts):
+ * Pure rules of people administration (ADR-025, ADR-041), kept free of Prisma and Nest so they
+ * are unit tested on their own (people-rules.spec.ts):
  *   - which roles a tenant admin may assign ({@link isAssignableRoleCode});
- *   - which login methods an account has, and what an update leaves of them
- *     ({@link planLoginMethods});
- *   - the audit snapshots of a staff user and an employee: field names plus non-personal values
- *     only (CLAUDE.md rule 5). Names, emails, phones and departments are diffed as `"[changed]"`;
- *     secrets are never part of a snapshot, only "has a password/PIN login" flags;
- *   - the manager-cycle check of the employee reporting line ({@link wouldCreateManagerCycle}).
+ *   - whether a user can sign in, and what an update of the sign-in identifiers (email, mobile)
+ *     does to the password ({@link planPasswordLogin});
+ *   - whether a user receives visitors (the HOST role always does, {@link receivesVisitors});
+ *   - the audit snapshots of a user and of their host record: field names plus non-personal
+ *     values only (CLAUDE.md rule 5). Names, emails, phones and departments are diffed as
+ *     `"[changed]"`; secrets are never part of a snapshot, only a "can sign in" flag;
+ *   - the manager-cycle check of the reporting line ({@link wouldCreateManagerCycle});
+ *   - a made-up employee code for a host created without one ({@link generatedEmployeeCode}).
  */
 import { RoleCode } from '@entrygate/shared';
 
-/**
- * Roles that are not assignable on the staff screen: SUPER_ADMIN is the Vedra Tech operator,
- * HOST logins are created from the employee screen (they need the employee link).
- */
-export const NON_ASSIGNABLE_ROLE_CODES: readonly string[] = [RoleCode.SUPER_ADMIN, RoleCode.HOST];
+/** SUPER_ADMIN is the Vedra Tech operator: never assignable, never listed to tenant admins. */
+export const NON_ASSIGNABLE_ROLE_CODES: readonly string[] = [RoleCode.SUPER_ADMIN];
 
 /**
  * @param code - A role code.
- * @returns True when a tenant admin may give this role to a staff user.
+ * @returns True when a tenant admin may give this role to a user (HOST included, ADR-041).
  */
 export function isAssignableRoleCode(code: string): boolean {
   return !NON_ASSIGNABLE_ROLE_CODES.includes(code);
 }
 
-/** The login-relevant columns of a user. */
+/**
+ * "Receives visitors" after a save: the HOST role always does (a host who cannot be picked at
+ * the gate would make no sense), any other role when the admin switched it on.
+ *
+ * @param roleCode  - The user's role.
+ * @param requested - The switch as sent.
+ * @returns The effective value.
+ */
+export function receivesVisitors(roleCode: string, requested: boolean): boolean {
+  return roleCode === RoleCode.HOST || requested;
+}
+
+/** The sign-in columns of a user. */
 export interface LoginColumns {
   email: string | null;
+  phone: string | null;
   passwordHash: string | null;
-  employeeCode: string | null;
-  pinHash: string | null;
-}
-
-/** Result of {@link planLoginMethods}. */
-export interface LoginPlan {
-  /** Hash columns to write: a hash becomes null when its identifier (email/code) is removed. */
-  passwordHash: string | null;
-  pinHash: string | null;
-  /** Usable methods after the update. */
-  passwordLogin: boolean;
-  pinLogin: boolean;
-  /** True when a method the user had is gone (their sessions are revoked). */
-  methodRemoved: boolean;
 }
 
 /**
- * What an update of email / employee code does to the user's login methods. A password needs
- * an email and a PIN needs an employee code; when the identifier is removed, the now-unusable
- * hash is cleared too, so re-adding the email later does not silently revive an old password.
+ * @param user - Sign-in columns.
+ * @returns True when the user can sign in: a password and an identifier (email or mobile).
+ */
+export function canSignIn(user: LoginColumns): boolean {
+  return Boolean(user.passwordHash && (user.email || user.phone));
+}
+
+/** Result of {@link planPasswordLogin}. */
+export interface PasswordPlan {
+  /** The hash to store: cleared when no identifier is left. */
+  passwordHash: string | null;
+  /** True when the user could sign in before and cannot now (their sessions are revoked). */
+  loginRemoved: boolean;
+}
+
+/**
+ * What an update of email / mobile does to the password. When neither identifier is left, the
+ * now-unusable hash is cleared too, so adding an email later does not silently revive an old
+ * password.
  *
  * @param current - The stored columns.
- * @param next    - Email and employee code after the update (null = removed).
- * @returns The hash columns to store and the resulting methods. The caller refuses the update
- *          with 400 LOGIN_METHOD_REQUIRED when neither method is left.
+ * @param next    - Email and mobile after the update (null = removed).
+ * @returns The hash to store and whether sign-in was lost.
  */
-export function planLoginMethods(
+export function planPasswordLogin(
   current: LoginColumns,
-  next: { email: string | null; employeeCode: string | null },
-): LoginPlan {
-  const passwordHash = next.email ? current.passwordHash : null;
-  const pinHash = next.employeeCode ? current.pinHash : null;
-  const before = loginMethods(current);
-  const passwordLogin = Boolean(next.email && passwordHash);
-  const pinLogin = Boolean(next.employeeCode && pinHash);
+  next: { email: string | null; phone: string | null },
+): PasswordPlan {
+  const passwordHash = next.email || next.phone ? current.passwordHash : null;
   return {
     passwordHash,
-    pinHash,
-    passwordLogin,
-    pinLogin,
-    methodRemoved: (before.passwordLogin && !passwordLogin) || (before.pinLogin && !pinLogin),
-  };
-}
-
-/**
- * @param user - Login columns.
- * @returns Whether password and PIN login are usable.
- */
-export function loginMethods(user: LoginColumns): { passwordLogin: boolean; pinLogin: boolean } {
-  return {
-    passwordLogin: Boolean(user.email && user.passwordHash),
-    pinLogin: Boolean(user.employeeCode && user.pinHash),
+    loginRemoved: canSignIn(current) && !canSignIn({ ...next, passwordHash }),
   };
 }
 
 /**
  * Personal-data fields of the snapshots below: diffed as `"[changed]"`, never with their value.
- * `sites` is the id list: not personal, but the contract asks for the count only (`siteCount`).
+ * `sites` is the id list: not personal, but only the count is recorded (`siteCount`).
  */
-export const STAFF_REDACTED_FIELDS: readonly string[] = ['name', 'email', 'phone', 'sites'];
-/** Personal-data fields of the employee snapshot. */
+export const USER_REDACTED_FIELDS: readonly string[] = ['name', 'email', 'phone', 'sites'];
+/** Personal-data fields of the host-record snapshot. */
 export const EMPLOYEE_REDACTED_FIELDS: readonly string[] = ['name', 'email', 'phone', 'department'];
 
-/** What a staff user snapshot is built from. */
-export interface StaffSnapshotSource extends LoginColumns {
+/** What a user snapshot is built from. */
+export interface UserSnapshotSource extends LoginColumns {
   name: string;
-  phone: string | null;
+  employeeCode: string | null;
   roleCode: string;
   siteIds: readonly string[];
   isActive: boolean;
-  /** Linked employee ("Also a host"); an organisation id, recorded as is. */
+  /** Linked host record; an organisation id, recorded as is. */
   employeeId?: string | null;
 }
 
 /**
- * The audit view of a staff user, for `diff(before, after, { redact: STAFF_REDACTED_FIELDS })`.
- * The flag names avoid the words "password"/"pin" at the end on purpose: the audit redaction
- * masks any key ending in them, and a yes/no flag is safe to record.
+ * The audit view of a user, for `diff(before, after, { redact: USER_REDACTED_FIELDS })`. The
+ * flag name avoids ending in "password" on purpose: the audit redaction masks any key ending in
+ * it, and a yes/no flag is safe to record.
  *
  * @param u - The user.
- * @returns A flat object (no hashes).
+ * @returns A flat object (no hash).
  */
-export function staffAuditSnapshot(u: StaffSnapshotSource): Record<string, unknown> {
-  const methods = loginMethods(u);
+export function userAuditSnapshot(u: UserSnapshotSource): Record<string, unknown> {
   return {
     name: u.name,
     email: u.email,
@@ -125,13 +119,12 @@ export function staffAuditSnapshot(u: StaffSnapshotSource): Record<string, unkno
     sites: [...u.siteIds].sort().join(','),
     siteCount: u.siteIds.length,
     isActive: u.isActive,
-    passwordLoginEnabled: methods.passwordLogin,
-    pinLoginEnabled: methods.pinLogin,
+    signInEnabled: canSignIn(u),
     linkedEmployeeId: u.employeeId ?? null,
   };
 }
 
-/** What an employee snapshot is built from. */
+/** What a host-record snapshot is built from. */
 export interface EmployeeSnapshotSource {
   code: string;
   name: string;
@@ -144,10 +137,10 @@ export interface EmployeeSnapshotSource {
 }
 
 /**
- * The audit view of an employee, for `diff(before, after, { redact: EMPLOYEE_REDACTED_FIELDS })`.
+ * The audit view of a host record, for `diff(before, after, { redact: EMPLOYEE_REDACTED_FIELDS })`.
  * The code, site id and manager id are organisation identifiers, not personal values.
  *
- * @param e - The employee.
+ * @param e - The host record.
  * @returns A flat object.
  */
 export function employeeAuditSnapshot(e: EmployeeSnapshotSource): Record<string, unknown> {
@@ -169,9 +162,9 @@ export function employeeAuditSnapshot(e: EmployeeSnapshotSource): Record<string,
  * job (migration `init_org_access_audit`). A loop would make "escalate to the host's manager"
  * (§5.7) never end.
  *
- * @param employeeId - The employee being edited.
+ * @param employeeId - The host record being edited.
  * @param managerId  - The proposed manager.
- * @param managerOf  - Current manager of every employee of the tenant (id → manager id).
+ * @param managerOf  - Current manager of every host record of the tenant (id → manager id).
  * @returns True for a cycle, including the trivial `managerId === employeeId`.
  */
 export function wouldCreateManagerCycle(
@@ -192,15 +185,15 @@ export function wouldCreateManagerCycle(
 }
 
 /**
- * The sites of an employee's linked login after the employee moved from one site to another:
- * a HOST login works at exactly the employee's site; another role (a staff user who is also an
- * employee) keeps its other sites, with the old employee site replaced by the new one.
+ * The sites of a host's user after the CSV import moved the host record to another site: a
+ * HOST user works at exactly the record's site; another role keeps its other sites, with the
+ * old home site replaced by the new one.
  *
- * @param roleCode  - The login's role.
- * @param siteIds   - The login's sites now.
- * @param oldSiteId - The employee's site before the change.
- * @param newSiteId - The employee's site after the change.
- * @returns The login's sites after the change.
+ * @param roleCode  - The user's role.
+ * @param siteIds   - The user's sites now.
+ * @param oldSiteId - The home site before the change.
+ * @param newSiteId - The home site after the change.
+ * @returns The user's sites after the change.
  */
 export function linkedUserSiteIds(
   roleCode: string,
@@ -210,6 +203,20 @@ export function linkedUserSiteIds(
 ): string[] {
   if (roleCode === RoleCode.HOST) return [newSiteId];
   return distinct([...siteIds.filter((s) => s !== oldSiteId), newSiteId]);
+}
+
+/**
+ * The employee code of a host created without one (the code is an optional HR code since
+ * ADR-041, but `employees.code` is required and unique). Derived from the record's id, so it is
+ * stable and practically unique; the caller still checks it is free.
+ *
+ * @param employeeId - The new host record's id (UUID v7: the random tail is used).
+ * @param length     - Hex characters of the id to use (8; longer on a clash).
+ * @returns e.g. `H-3F9A12C4`.
+ */
+export function generatedEmployeeCode(employeeId: string, length = 8): string {
+  const hex = employeeId.replace(/-/g, '');
+  return `H-${hex.slice(hex.length - length).toUpperCase()}`;
 }
 
 /**

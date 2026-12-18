@@ -153,14 +153,15 @@ const InviteWindowFields = {
 };
 
 /** `expectedTo > expectedFrom` and the window is at most {@link INVITE_MAX_WINDOW_DAYS} days. */
-function checkWindow(
-  v: { expectedFrom: string; expectedTo: string },
-  ctx: z.RefinementCtx,
-): void {
+function checkWindow(v: { expectedFrom: string; expectedTo: string }, ctx: z.RefinementCtx): void {
   const from = Date.parse(v.expectedFrom);
   const to = Date.parse(v.expectedTo);
   if (!(to > from)) {
-    ctx.addIssue({ code: 'custom', path: ['expectedTo'], message: 'The end must be after the start' });
+    ctx.addIssue({
+      code: 'custom',
+      path: ['expectedTo'],
+      message: 'The end must be after the start',
+    });
   } else if (to - from > INVITE_MAX_WINDOW_DAYS * 86_400_000) {
     ctx.addIssue({
       code: 'custom',

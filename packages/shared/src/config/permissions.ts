@@ -114,7 +114,7 @@ export const PERMISSIONS = [
     code: 'user.manage',
     group: 'Administration',
     label: 'Manage users and roles',
-    description: 'Create users, assign roles and sites, reset passwords and PINs.',
+    description: 'Create users, assign roles and sites, reset passwords.',
   },
   {
     code: 'config.manage',

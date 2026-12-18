@@ -17,15 +17,16 @@ export const ErrorCode = {
   BAD_REQUEST: 'BAD_REQUEST',
   /** 401: no or invalid access token. */
   UNAUTHENTICATED: 'UNAUTHENTICATED',
-  /** 401: wrong email/password or employee code/PIN (deliberately not saying which). */
+  /** 401: wrong email or password (deliberately not saying which). */
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
   /**
    * 409: the email belongs to accounts in more than one organisation, so `POST /auth/login`
-   * cannot tell which one is meant. The client retries with `tenantSlug` (ADR-015). Only
-   * returned when the password matched one of the accounts, so it reveals nothing to a
-   * caller who does not know a valid password.
+   * cannot tell which one is meant. The client asks for the organisation once and retries
+   * with `tenantSlug` (ADR-015, ADR-041; was ACCOUNT_AMBIGUOUS). Only returned when the
+   * password matched one of the accounts, so it reveals nothing to a caller who does not know
+   * a valid password; the organisations are never listed.
    */
-  ACCOUNT_AMBIGUOUS: 'ACCOUNT_AMBIGUOUS',
+  TENANT_REQUIRED: 'TENANT_REQUIRED',
   /** 403: authenticated but missing the permission or site access. */
   FORBIDDEN: 'FORBIDDEN',
   /** 403: the `x-gate-id` header names a gate outside the user's tenant or sites. */
