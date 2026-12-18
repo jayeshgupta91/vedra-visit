@@ -146,9 +146,9 @@ ALTER TABLE "badge_templates" ADD CONSTRAINT "badge_templates_updated_by_fkey" F
 -- ─── Part 2: hand-written ───────────────────────────────────────────────────────────────────
 
 -- 2a. Data migration: one forms row per existing visitor type, then link every form version.
--- uuidv7() is built into PostgreSQL 18 (same id flavour the app generates).
+-- gen_random_uuid() (PostgreSQL 13+), not uuidv7(): the server runs PostgreSQL 16, which lacks uuidv7().
 INSERT INTO "forms" ("id", "tenant_id", "visitor_type_id", "name", "created_at", "updated_at")
-SELECT uuidv7(), vt."tenant_id", vt."id", vt."name", now(), now()
+SELECT gen_random_uuid(), vt."tenant_id", vt."id", vt."name", now(), now()
 FROM "visitor_types" vt;
 
 -- The immutability trigger (visits_core) does not look at form_id, so this backfill passes it.
@@ -168,7 +168,7 @@ DECLARE
 BEGIN
   IF NEW."form_id" IS NULL THEN
     INSERT INTO "forms" ("id", "tenant_id", "visitor_type_id", "name", "created_at", "updated_at")
-    SELECT uuidv7(), vt."tenant_id", vt."id", vt."name", now(), now()
+    SELECT gen_random_uuid(), vt."tenant_id", vt."id", vt."name", now(), now()
     FROM "visitor_types" vt
     WHERE vt."id" = NEW."visitor_type_id"
     ON CONFLICT ("visitor_type_id") DO NOTHING;

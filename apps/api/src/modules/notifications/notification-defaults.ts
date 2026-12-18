@@ -145,7 +145,7 @@ export function notificationDefaultsSql(): string {
   const channels = DEFAULT_TEMPLATE_CHANNELS.map((c) => `(${lit(c)})`).join(', ');
   return [
     'INSERT INTO "notification_rules" ("id", "tenant_id", "name", "event", "recipient", "definition", "updated_at")',
-    'SELECT uuidv7(), t."id", r.name, r.event, r.recipient, r.definition::jsonb, CURRENT_TIMESTAMP',
+    'SELECT gen_random_uuid(), t."id", r.name, r.event, r.recipient, r.definition::jsonb, CURRENT_TIMESTAMP',
     '  FROM "tenants" t',
     ' CROSS JOIN (VALUES',
     rules,
@@ -154,7 +154,7 @@ export function notificationDefaultsSql(): string {
     'ON CONFLICT ("tenant_id", "name") DO NOTHING;',
     '',
     'INSERT INTO "notification_templates" ("id", "tenant_id", "event", "channel", "locale", "title", "body", "updated_at")',
-    'SELECT uuidv7(), t."id", v.event, c.channel, v.locale, v.title, v.body, CURRENT_TIMESTAMP',
+    'SELECT gen_random_uuid(), t."id", v.event, c.channel, v.locale, v.title, v.body, CURRENT_TIMESTAMP',
     '  FROM "tenants" t',
     ' CROSS JOIN (VALUES',
     texts,

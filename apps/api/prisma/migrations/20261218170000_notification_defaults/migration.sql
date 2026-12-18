@@ -6,10 +6,10 @@
 -- product defaults, and every later change goes through Config Studio (audited + history).
 -- GENERATED from apps/api/src/modules/notifications/notification-defaults.ts
 -- (notificationDefaultsSql); notification-defaults.spec.ts fails if this file and the module drift.
--- Do not edit by hand. uuidv7() is built into PostgreSQL 18.
+-- Do not edit by hand. gen_random_uuid() is used because the server runs PostgreSQL 16 (no uuidv7()).
 
 INSERT INTO "notification_rules" ("id", "tenant_id", "name", "event", "recipient", "definition", "updated_at")
-SELECT uuidv7(), t."id", r.name, r.event, r.recipient, r.definition::jsonb, CURRENT_TIMESTAMP
+SELECT gen_random_uuid(), t."id", r.name, r.event, r.recipient, r.definition::jsonb, CURRENT_TIMESTAMP
   FROM "tenants" t
  CROSS JOIN (VALUES
   ('Ask the approver', 'APPROVAL_REQUESTED', 'CURRENT_APPROVER', '{"ladder":[{"afterMinutes":0,"channels":["PUSH","IN_APP_RING","IN_APP"]},{"afterMinutes":2,"channels":["PUSH"]},{"afterMinutes":4,"action":"SHOW_CALL_HOST_TO_GUARD"}],"stopWhen":"APPROVAL_DECIDED","quietHours":null}'),
@@ -23,7 +23,7 @@ SELECT uuidv7(), t."id", r.name, r.event, r.recipient, r.definition::jsonb, CURR
 ON CONFLICT ("tenant_id", "name") DO NOTHING;
 
 INSERT INTO "notification_templates" ("id", "tenant_id", "event", "channel", "locale", "title", "body", "updated_at")
-SELECT uuidv7(), t."id", v.event, c.channel, v.locale, v.title, v.body, CURRENT_TIMESTAMP
+SELECT gen_random_uuid(), t."id", v.event, c.channel, v.locale, v.title, v.body, CURRENT_TIMESTAMP
   FROM "tenants" t
  CROSS JOIN (VALUES
   ('APPROVAL_REQUESTED', 'en', 'Visitor waiting for your approval', 'A {{visitorType}} visitor is waiting at {{gate}}. Tap to approve or reject.'),
