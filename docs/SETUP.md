@@ -6,7 +6,7 @@ Windows 11 developer machine. Kept current by whoever changes commands, env vars
 
 | Tool | Version on dev machine | Notes |
 |---|---|---|
-| Node.js | 26.x (min 22) | Uses the built-in `process.loadEnvFile` |
+| Node.js | **26.15.1 LTS** ("Lithium"), pinned in `.nvmrc` | Uses the built-in `process.loadEnvFile`. 26.15.0 was a security release: stay on >= 26.15.1 (`nvm install` / `nvm use` read `.nvmrc`). Servers enforce the same minimum (`EG_NODE_MIN_VERSION`, docs/SERVER_SECURITY.md) |
 | npm | 11.x | Workspaces |
 | PostgreSQL | 18 (Windows service `postgresql-x64-18`) | `localhost:5432`, superuser `postgres` |
 | Git (with Git Bash) | 2.5x | Repo on branch `main`; Git Bash runs `deploy/vps/deploy.sh` |

@@ -63,7 +63,8 @@ find "$DIR" -maxdepth 1 -name '*.part' -delete
 RECIPIENTS=()
 for r in $EG_BACKUP_AGE_RECIPIENTS; do RECIPIENTS+=(-r "$r"); done
 if [ ${#RECIPIENTS[@]} -gt 0 ]; then
-  eg_have age || die "age is not installed (apt-get install age)"
+  # Before any work: a post-quantum recipient with an old age would fail after the dump (ADR-052).
+  AGE_MSG=$(eg_age_ready) || die "$AGE_MSG"
   EXT=.age
   encrypt() { age "${RECIPIENTS[@]}"; }
 else

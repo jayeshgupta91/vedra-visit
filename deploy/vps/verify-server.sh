@@ -53,12 +53,11 @@ if [ -r /etc/os-release ]; then
   os=$(sed -nE 's/^PRETTY_NAME="?([^"]*)"?$/\1/p' /etc/os-release)
   case "$os" in *"Ubuntu 24.04"*|*"Ubuntu 26.04"*) pass "OS: $os" ;; *) wrn "OS: $os (target: Ubuntu 24.04 LTS)" ;; esac
 fi
-nm=$(eg_node_major)
-if [ "$EG_MODE" = dedicated ]; then
-  [ "$nm" = "$EG_NODE_MAJOR" ] && pass "Node $(node -v)" || fail "Node major $nm, expected $EG_NODE_MAJOR"
-else
-  [ "$nm" -ge "$EG_NODE_MIN_MAJOR" ] && pass "Node $(node -v) (>= $EG_NODE_MIN_MAJOR)" || fail "Node major $nm (< $EG_NODE_MIN_MAJOR)"
-fi
+# Both modes: Node major EG_NODE_MAJOR (LTS) and at least EG_NODE_MIN_VERSION (security fixes).
+nv=$(eg_node_version)
+if eg_node_ok; then pass "Node v$nv ($EG_NODE_MAJOR.x >= $EG_NODE_MIN_VERSION)"
+elif [ "${nv%%.*}" != "$EG_NODE_MAJOR" ]; then fail "Node v$nv: expected major $EG_NODE_MAJOR (>= $EG_NODE_MIN_VERSION)"
+else fail "Node v$nv is older than $EG_NODE_MIN_VERSION (security release): provision.sh --only runtime"; fi
 if eg_have pm2; then
   pv=$(pm2 -v 2>/dev/null | tail -n1)
   if [ "$EG_MODE" = dedicated ] && [ "$pv" != "$EG_PM2_VERSION" ]; then wrn "PM2 $pv (expected $EG_PM2_VERSION)"; else pass "PM2 $pv"; fi
@@ -71,7 +70,15 @@ if [ "$ROOT" = 1 ]; then
   else pass "PostgreSQL $pm"; fi
 else skip "PostgreSQL version (root)"; fi
 eg_have nginx && pass "nginx $(nginx -v 2>&1 | sed 's#.*/##')" || fail "nginx not installed"
-for t in age curl openssl jq; do eg_have "$t" && pass "$t present" || wrn "$t not installed (provision.sh packages step)"; done
+for t in curl openssl jq; do eg_have "$t" && pass "$t present" || wrn "$t not installed (provision.sh packages step)"; done
+# age must handle the configured recipient type: post-quantum (age1pq1...) needs >= 1.3 (ADR-052).
+if eg_have age; then
+  av=$(eg_age_version)
+  if ! eg_age_pq_configured; then pass "age ${av:-(unknown version)} at $(command -v age) (classic recipients)"
+  elif msg=$(eg_age_ready); then pass "age $av at $(command -v age) supports the post-quantum recipient(s)"
+  else fail "$msg"; fi
+elif [ -n "$EG_BACKUP_AGE_RECIPIENTS" ]; then fail "age not installed: backups cannot be encrypted (provision.sh --only packages)"
+else wrn "age not installed (provision.sh packages step)"; fi
 case "$EG_BACKUP_TARGET" in r2|rclone) eg_have rclone && pass "rclone $(rclone version 2>/dev/null | head -n1 | awk '{print $2}')" || fail "rclone not installed (backup target $EG_BACKUP_TARGET)" ;; esac
 [ "$EG_MODE" = dedicated ] && { eg_have certbot && pass "certbot $(certbot --version 2>&1 | awk '{print $2}')" || fail "certbot not installed"; }
 

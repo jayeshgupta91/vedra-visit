@@ -17,9 +17,11 @@
 #
 # Steps, in order (SECURITY_PLAN item in brackets; [host] = machine-wide, see EG_HOST_WIDE):
 #   preflight  root, OS, RAM/disk, mode safeguards (shared-edge: other sites, edge real-IP file)
-#   packages   base tools (curl, jq, age, rsync, rclone, logrotate, python3...); [host] apt upgrade
-#   runtime    dedicated: Node (NodeSource), PostgreSQL (PGDG), nginx, certbot, PM2 (exact
-#              version); shared-edge: check the versions found, install nothing
+#   packages   base tools (curl, jq, age, rsync, rclone, logrotate, python3...); [host] apt upgrade;
+#              post-quantum backup key: age EG_AGE_VERSION from the official release (SHA-256 checked)
+#   runtime    dedicated: Node (NodeSource, >= EG_NODE_MIN_VERSION), PostgreSQL (PGDG), nginx,
+#              certbot, PM2 (exact version); shared-edge: check the versions found, install nothing
+#              ([host] only: upgrade an old Node within its major)
 #   users      user `entrygate`, folders, permissions [B14: releases root-owned, read-only for the app]
 #   postgres   [host] server settings: listen on localhost, scram, memory; pg_hba checks [B5, B9]
 #   database   roles, database, grants, statement timeouts [B9], api.env + migrate.env secrets
@@ -317,13 +319,32 @@ step_packages() {
   else
     info "apt upgrade of the whole machine: skipped (machine-wide)"
   fi
-  # Small, additive tools the scripts use. age = backup encryption; python3 = CIDR checks;
-  # rclone = off-server copy to R2 or another object store.
-  install_missing ca-certificates curl gnupg openssl jq rsync age logrotate cron python3 iproute2 util-linux
+  # Small, additive tools the scripts use. python3 = CIDR checks; rclone = off-server copy to R2
+  # or another object store.
+  install_missing ca-certificates curl gnupg openssl jq rsync logrotate cron python3 iproute2 util-linux
   case "$EG_BACKUP_TARGET" in r2|rclone) install_missing rclone ;; esac
+  # age = backup encryption (ADR-052). Post-quantum recipients (age1pq1...) need age >= 1.3, which
+  # Ubuntu 24.04 does not ship: then the pinned official release (SHA-256 checked) goes into
+  # /usr/local/bin, ahead of any apt copy on PATH. Classic recipients work with the apt package.
+  if eg_age_pq_configured; then
+    eg_age_install_release || true
+  else
+    install_missing age
+  fi
 }
 
 # ========================================================================================= runtime
+# Upgrades the installed nodejs package to the newest release apt offers (NodeSource pins it).
+# Running processes keep the old Node until restarted: PM2 is told below.
+node_upgrade() {
+  APT_UPDATED=0; apt_update_once
+  run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --only-upgrade nodejs
+  if [ "$EG_APPLY" = 1 ]; then
+    info "Node now $(node -v). The API keeps the old Node until PM2 restarts:"
+    info "  runuser -l $EG_APP_USER -c 'pm2 update'   (restarts PM2 and its apps; or the next deploy)"
+  fi
+}
+
 step_runtime() {
   local codename node_major pg_major
   codename=$(sed -nE 's/^VERSION_CODENAME="?([^"]*)"?$/\1/p' /etc/os-release 2>/dev/null || true)
@@ -341,8 +362,16 @@ step_runtime() {
       printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' | put_file /etc/apt/preferences.d/nodesource || true
       APT_UPDATED=0; apt_update_once
       run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q nodejs
+    elif ! eg_node_ok; then
+      # Same major but older than the minimum (it carries security fixes): NodeSource's
+      # node_<major>.x always has the newest release of that major.
+      info "Node $(node -v) is older than $EG_NODE_MIN_VERSION: upgrading from NodeSource node_${EG_NODE_MAJOR}.x"
+      node_upgrade
     else
-      info "Node $(node -v) OK"
+      info "Node $(node -v) OK (>= $EG_NODE_MIN_VERSION)"
+    fi
+    if [ "$EG_APPLY" = 1 ] && ! eg_node_ok; then
+      die "Node $(eg_node_version) installed; need $EG_NODE_MAJOR.x >= $EG_NODE_MIN_VERSION (apt-cache policy nodejs: has NodeSource published it yet?)"
     fi
     pg_major=$(eg_pg_major)
     if ! dpkg -s "postgresql-$EG_PG_MAJOR" >/dev/null 2>&1; then
@@ -363,16 +392,24 @@ step_runtime() {
       info "PM2 $EG_PM2_VERSION installed"
     fi
   else
-    say "runtime: shared-edge uses the machine's Node, PM2, PostgreSQL and nginx (never installed or upgraded here)"
-    if [ "$node_major" -ge "$EG_NODE_MIN_MAJOR" ]; then info "Node $(node -v) OK (>= $EG_NODE_MIN_MAJOR)"
-    else warn "Node ${node_major} found; Entry Gate needs >= $EG_NODE_MIN_MAJOR (process.loadEnvFile, --env-file)"; fi
+    say "runtime: shared-edge uses the machine's Node, PM2, PostgreSQL and nginx (never installed here; Node upgraded within its major only with --host-wide)"
+    if eg_node_ok; then info "Node $(node -v) OK ($EG_NODE_MAJOR.x >= $EG_NODE_MIN_VERSION)"
+    elif [ "$HOST_WIDE" = 1 ] && [ "$node_major" = "$EG_NODE_MAJOR" ] && dpkg -s nodejs >/dev/null 2>&1; then
+      # The machine's Node is shared with the other app: upgraded only with --host-wide, and only
+      # within the same major (a patch/minor update of an LTS line).
+      warn "Node $(node -v) < $EG_NODE_MIN_VERSION: upgrading the machine's nodejs package (machine-wide: the other app runs on it too)"
+      node_upgrade
+    else
+      warn "Node $(eg_node_version) found; Entry Gate needs Node $EG_NODE_MAJOR.x >= $EG_NODE_MIN_VERSION (security release)."
+      info "Upgrade it together with the other app's owner (apt-get install --only-upgrade nodejs), or re-run with --host-wide."
+    fi
     if eg_have pm2; then info "PM2 $(pm2 -v 2>/dev/null || true) found"; else warn "pm2 not found (the other app normally installs it globally)"; fi
     pg_major=$(eg_pg_major)
     if [ "$pg_major" -ge "$EG_PG_MIN_MAJOR" ]; then info "PostgreSQL $pg_major OK (>= $EG_PG_MIN_MAJOR)"
     else warn "PostgreSQL ${pg_major} found (need >= $EG_PG_MIN_MAJOR)"; fi
     if eg_have nginx; then info "nginx $(nginx_version) found"; else warn "nginx not found"; fi
     if [ "$EG_APPLY" = 1 ]; then
-      if [ "$node_major" -lt "$EG_NODE_MIN_MAJOR" ] || ! eg_have pm2 || ! eg_have nginx || [ "$pg_major" -lt "$EG_PG_MIN_MAJOR" ]; then
+      if ! eg_node_ok || ! eg_have pm2 || ! eg_have nginx || [ "$pg_major" -lt "$EG_PG_MIN_MAJOR" ]; then
         die "shared-edge needs the machine's runtime (see above). On a fresh machine use EG_MODE=dedicated."
       fi
     fi

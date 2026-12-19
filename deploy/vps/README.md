@@ -29,9 +29,9 @@ R2 key lives in `/etc/entrygate/backup.secrets` on the server).
 
 ## Software (summary; full table in SERVER_SECURITY.md §2)
 
-Ubuntu 24.04 LTS · 2 vCPU / 2 GB RAM / 20 GB+ · Node 26 (min 22) · PostgreSQL 18 (min 16) ·
+Ubuntu 24.04 LTS · 2 vCPU / 2 GB RAM / 20 GB+ · Node 26 LTS (>= 26.15.1) · PostgreSQL 18 (min 16) ·
 nginx · PM2 7.1.4 · certbot (dedicated) · ufw · fail2ban · unattended-upgrades · logrotate ·
-age · rclone · curl/openssl/jq/python3. Nothing is compiled on the server. Open ports: SSH +
+age (1.4.0 official release, checksum-verified, when the backup key is post-quantum) · rclone · curl/openssl/jq/python3. Nothing is compiled on the server. Open ports: SSH +
 80/443 (dedicated) or the edge ports (shared-edge, today 80 and 3000).
 
 ## Build a server (summary; full steps in SERVER_SECURITY.md §5)
@@ -118,5 +118,7 @@ fail2ban-client status entrygate-nginx-limit-req
 
 ```bash
 bash deploy/vps/test/run-container-tests.sh            # lint, provision dry runs, nginx -t + live checks, fail2ban
-EG_TEST_DUMP=/path/dump.sql bash deploy/vps/test/run-container-tests.sh backup   # backup/restore round trip
+bash deploy/vps/test/run-container-tests.sh versions   # age key validation + pinned age install, Node minimum (needs internet)
+bash deploy/vps/test/run-container-tests.sh deploycheck  # deploy.sh refuses an old server Node (no Docker)
+EG_TEST_DUMP=/path/dump.sql bash deploy/vps/test/run-container-tests.sh backup   # backup/restore round trip (post-quantum + classic key)
 ```

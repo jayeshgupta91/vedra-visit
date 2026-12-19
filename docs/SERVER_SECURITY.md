@@ -115,7 +115,7 @@ This table is the single source of truth for the production server. The develope
 
 | Software | Version expected | Why | How `provision.sh` installs it | Check |
 |---|---|---|---|---|
-| Node.js | **26.x** (`EG_NODE_MAJOR`); minimum 22 (`engines`, `process.loadEnvFile`, `--env-file`) | runs the API | dedicated: NodeSource apt repo `node_26.x` (signed, pinned priority 600); shared-edge: uses the machine's, checks ≥ 22 | `node -v` |
+| Node.js | **26 LTS "Lithium", ≥ 26.15.1** (`EG_NODE_MAJOR`, `EG_NODE_MIN_VERSION`) | runs the API. 26.15.0 (2026-12-07) was a security release fixing several High/Medium CVEs; 26.15.1 (2026-12-17) is the newest 26 LTS. Raise the minimum after every Node security release | dedicated: NodeSource apt repo `node_26.x` (signed, pinned priority 600), upgraded in place when older than the minimum; shared-edge: the machine's Node, upgraded (same major only) with `--host-wide`, otherwise a warning and `--apply` stops. `verify-server.sh` FAILs and `deploy.sh` refuses to deploy below the minimum or on another major | `node -v` |
 | npm | comes with Node (11.x with Node 26) | `npm ci` during deploy | with Node | `npm -v` |
 | PM2 | **7.1.4** exact (`EG_PM2_VERSION`) | keeps the API running, boot unit `pm2-entrygate` | dedicated: `npm install -g pm2@7.1.4`; shared-edge: the machine's | `pm2 -v` |
 | PostgreSQL | **18** (`EG_PG_MAJOR`); minimum 16 (today's shared server runs 16.16, tested) | database | dedicated: PGDG apt repo `apt.postgresql.org` (`<codename>-pgdg`); shared-edge: the machine's, checks ≥ 16 | `psql -V`; `sudo -u postgres psql -Atc 'show server_version'` |
@@ -125,14 +125,25 @@ This table is the single source of truth for the production server. The develope
 | fail2ban | Ubuntu package (1.0.2 on 24.04) | SSH and nginx-429 bans (B6, B10) | apt `fail2ban` (machine-wide step) | `fail2ban-client status` |
 | unattended-upgrades | Ubuntu package | security updates (B11) | apt (machine-wide step) | `cat /etc/apt/apt.conf.d/20auto-upgrades` |
 | logrotate | Ubuntu package | PM2/backup log rotation (B13); nginx logs by the nginx package | apt `logrotate` | `cat /etc/logrotate.d/entrygate` |
-| age | Ubuntu package (1.1.x) | backup encryption to a public key | apt `age` | `age --version` |
+| age | **1.4.0** official release (`EG_AGE_VERSION`) when a post-quantum key is set; otherwise the Ubuntu package (1.1.1) is enough | backup encryption to a public key. Post-quantum recipients (`age1pq1…`) need age ≥ 1.3, which Ubuntu 24.04 does not ship (ADR-052) | post-quantum key: download of `age-v1.4.0-linux-<amd64/arm64>.tar.gz` from github.com/FiloSottile/age, **SHA-256 checked** against the value built into `lib/common.sh` (or `EG_AGE_SHA256`), `age` + `age-keygen` into `/usr/local/bin` (ahead of `/usr/bin` on root's and the backup cron's PATH; an apt copy is left alone); refused on a mismatch or without a checksum. Classic key: apt `age` | `age --version`; `command -v age` |
 | rclone | Ubuntu package (1.60 on 24.04; S3 provider `Cloudflare` needs ≥ 1.59) | off-server copy to R2 | apt `rclone` when `EG_BACKUP_TARGET` is `r2`/`rclone` | `rclone version` |
 | rsync | Ubuntu package | alternative off-server target | apt `rsync` | `rsync --version` |
 | curl, openssl, jq, python3, gnupg, ca-certificates, iproute2, cron | Ubuntu packages | repos, checks (verify-server), CIDR maths, cron | apt (packages step) | `command -v curl jq python3` |
 | git, build tools | **not needed** on the server | native modules (argon2, sharp) install prebuilt Linux binaries during `npm ci`; the allow-listed install scripts (ADR-013: argon2, prisma, @prisma/engines, esbuild) run there as the app user | – | – |
 
 `verify-server.sh` checks the versions in its "software" section. To change a version: edit
-`server.env` (`EG_NODE_MAJOR`, `EG_PG_MAJOR`, `EG_PM2_VERSION`), dry-run, apply. A PostgreSQL
+`server.env` (`EG_NODE_MAJOR`, `EG_NODE_MIN_VERSION`, `EG_PG_MAJOR`, `EG_PM2_VERSION`,
+`EG_AGE_VERSION`), dry-run, apply.
+
+**age release checksum.** The SHA-256 of the age 1.4.0 linux-amd64 and linux-arm64 tarballs is
+built into `lib/common.sh` (`eg_age_known_sha256`): taken on 2026-12-20 by downloading the files
+from the release page and hashing them; the result equals the digest GitHub publishes for each
+asset. To pin another version: open github.com/FiloSottile/age/releases, download
+`age-v<ver>-linux-<arch>.tar.gz` for the server's CPU (`uname -m`: x86_64 = amd64, aarch64 =
+arm64), run `sha256sum` on it and compare with the digest shown next to the asset; then set
+`EG_AGE_VERSION=<ver>` and `EG_AGE_SHA256=<hash>` in `server.env`. Without a checksum provision
+installs nothing. (Each release also has a `.proof` file: a Sigsum transparency-log proof that can
+be checked with the Sigsum tools for extra assurance.) A PostgreSQL
 major upgrade of existing data is a dump/restore (section 6 does exactly that on a new server).
 
 ---
@@ -147,7 +158,7 @@ file is never executed as shell. The groups:
 |---|---|---|
 | Site | `EG_MODE` (`dedicated` / `shared-edge`), `EG_DOMAIN`, `EG_ADMIN_EMAIL` | email required in dedicated mode (Let's Encrypt) |
 | Network | `EG_API_PORT`, `EG_EDGE_PORTS`, `EG_LISTEN_IPV6`, `EG_SSH_PORT`, `EG_ADMIN_SSH_CIDRS`, `EG_OFFICE_CIDRS`, `EG_TRUSTED_PROXY_CIDRS`, `EG_REAL_IP_HEADER`, `EG_EDGE_ONLY_FIREWALL`, `EG_FIREWALL_EXTRA_PORTS`, `EG_SHARED_EDGE_INCLUDE`, `EG_HOST_WIDE` | see section 4 for what each protects |
-| Software | `EG_NODE_MAJOR`, `EG_NODE_MIN_MAJOR`, `EG_PG_MAJOR`, `EG_PG_MIN_MAJOR`, `EG_PM2_VERSION` | section 2 |
+| Software | `EG_NODE_MAJOR`, `EG_NODE_MIN_VERSION`, `EG_PG_MAJOR`, `EG_PG_MIN_MAJOR`, `EG_PM2_VERSION`, `EG_AGE_VERSION`, `EG_AGE_SHA256` | section 2 (`EG_NODE_MIN_MAJOR` is retired: ignored if still present) |
 | Database | `EG_DB_NAME` (`vedravisit`), `EG_DB_POOL_MAX`, `EG_DB_STATEMENT_TIMEOUT`, `EG_PG_*` memory (dedicated) | roles are fixed (`entrygate_owner`, `entrygate_app`): the migrations use these names |
 | nginx | `EG_NGINX_API_RATE/BURST`, `EG_NGINX_LOGIN_RATE/BURST`, `EG_NGINX_CONN_LIMIT`, `EG_HSTS_MAX_AGE`, `EG_HSTS_INCLUDE_SUBDOMAINS` | B2, B4 |
 | fail2ban | `EG_F2B_BANTIME`, `EG_F2B_FINDTIME`, `EG_F2B_SSH_MAXRETRY`, `EG_F2B_NGINX_MAXRETRY` | B6, B10 |
@@ -362,15 +373,30 @@ Generate values with `openssl rand -hex 32`. The API refuses to start in product
    Put `EG_R2_ACCOUNT_ID=<account id>` and `EG_BACKUP_TARGET=r2` in `server.env`. Never put the
    key in the repo, chat or e-mail. (A token with write access can also delete: the bucket lock
    is what protects the last 15 days.)
-6. **age key pair, on the owner's own computer** (not the server, not a shared machine):
+6. **age key pair, on the owner's own computer** (not the server, not a shared machine), with
+   age **≥ 1.3** (1.4+ makes post-quantum keys by default; Windows: the `.zip` from the release
+   page, macOS: `brew install age`):
    ```bash
-   age-keygen -o entrygate-backup.key        # prints "Public key: age1..."
+   age-keygen -o entrygate-backup.key        # prints "Public key: age1pq1..." (post-quantum)
+   age-keygen -pq=false -o classic.key       # (age 1.4+) a classic X25519 pair, if ever needed
    ```
+   Both kinds are accepted in `EG_BACKUP_AGE_RECIPIENTS` (ADR-052):
+   - **post-quantum hybrid** `age1pq1…` (ML-KEM-768 + X25519): **recommended**, because monthly
+     sets are kept for a year and an attacker could store the ciphertext today and break X25519
+     later with a quantum computer. The public key is **1959 characters**: paste it on ONE line,
+     in quotes. The private key (`AGE-SECRET-KEY-PQ-1…`) is short (77 characters). Needs age ≥ 1.3
+     on the server (provision installs `EG_AGE_VERSION`) **and on every computer that decrypts**:
+     an older age cannot read these backups.
+   - **classic X25519** `age1…` (62 characters): works with any age version.
+
    Store `entrygate-backup.key` in the password manager **and** an offline copy (USB stick in a
-   safe / printed). Put only the `age1...` public key in `EG_BACKUP_AGE_RECIPIENTS`. Optionally add
-   a second recipient (a second holder) separated by a space.
+   safe / printed). Put only the public key in `EG_BACKUP_AGE_RECIPIENTS`; a value containing
+   `AGE-SECRET-KEY` is refused with a loud error (if that happens, the private key was exposed:
+   make a new pair). Optionally add a second recipient (a second holder) separated by a space; the
+   two kinds can be mixed.
 7. **Apply and test:** upload `server.env`, `provision.sh --apply --only packages,backups` (installs
-   age/rclone, checks the bucket is reachable), run `entrygate-backup` by hand, then
+   age (the pinned release for a post-quantum key)/rclone, checks the bucket is reachable), run
+   `entrygate-backup` by hand, then
    `entrygate-verify`: the backup section must be all PASS. Do the restore test (8.5).
 
 ### 8.3 Storage estimate and R2 limits
@@ -411,7 +437,9 @@ retention and removed photos are then the target's job.
 
 ### 8.5 Restore
 
-**Monthly restore test** (owner, ~10 minutes; the private key never touches the server):
+**Monthly restore test** (owner, ~10 minutes; the private key never touches the server). The
+owner's computer needs age ≥ 1.3 for a post-quantum key (`age --version`); with an older one
+`age -d` fails with a plugin error (`age-plugin-pq` not found).
 
 ```bash
 # 1. pick last night's DB set on the server

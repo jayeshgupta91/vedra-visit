@@ -13,6 +13,9 @@
 #   - eg_render        replaces @@NAME@@ placeholders in a template (deploy/vps/nginx/*.tmpl)
 #   - output helpers   say / warn / fail / run (dry-run aware) / put_file
 #   - eg_pg_apply_db_grants  the per-database grants and limits, shared by provision and restore
+#   - eg_node_ok       Node is major EG_NODE_MAJOR and >= EG_NODE_MIN_VERSION
+#   - eg_age_*         age version checks and the checksum-verified install of the official
+#                      release (post-quantum recipients need age >= 1.3, ADR-052)
 #
 # Fixed by design (not settings): Linux user `entrygate`, Postgres roles `entrygate_owner` and
 # `entrygate_app` (the migrations grant and revoke rights by these names), and the paths below.
@@ -134,7 +137,8 @@ eg_defaults() {
   : "${EG_SHARED_EDGE_INCLUDE:=/etc/nginx/conf.d/cozy-common.conf}"
   : "${EG_HOST_WIDE:=auto}"
   : "${EG_NODE_MAJOR:=26}"
-  : "${EG_NODE_MIN_MAJOR:=22}"
+  # 26.15.0 (2026-12-07) was a security release; 26.15.1 is the newest Node 26 LTS (2026-12-17).
+  : "${EG_NODE_MIN_VERSION:=26.15.1}"
   : "${EG_PG_MAJOR:=18}"
   : "${EG_PG_MIN_MAJOR:=16}"
   : "${EG_PM2_VERSION:=7.1.4}"
@@ -161,6 +165,8 @@ eg_defaults() {
   : "${EG_BACKUP_CRON:=0 4 * * *}"
   : "${EG_BACKUP_KEEP_DAYS:=14}"
   : "${EG_BACKUP_AGE_RECIPIENTS:=}"
+  : "${EG_AGE_VERSION:=1.4.0}"
+  : "${EG_AGE_SHA256:=}"
   : "${EG_BACKUP_TARGET:=none}"
   : "${EG_R2_ACCOUNT_ID:=}"
   : "${EG_R2_ACCESS_KEY_ID:=}"
@@ -196,6 +202,35 @@ _eg_list() { # name value regex hint: every space-separated item must match
   for item in $2; do _eg_re "$1" "$item" "$3" "$4"; done
 }
 
+# EG_BACKUP_AGE_RECIPIENTS: every item is an age PUBLIC key of one of two kinds (ADR-052):
+#   classic X25519        age1 + 58 bech32 characters (62 in total)
+#   post-quantum hybrid   age1pq1 + 1952 bech32 characters (1959 in total): Bech32 of the
+#                         1216-byte ML-KEM-768 + X25519 public key, age >= 1.3 (C2SP age spec)
+# Errors never print the value: a pasted PRIVATE key must not end up in a terminal or the
+# provision log, and a 1959-character key is unreadable anyway (only its start and length).
+_eg_age_recipients() {
+  local item n=0 b32='qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+  if [[ ${EG_BACKUP_AGE_RECIPIENTS^^} == *AGE-SECRET-KEY* ]]; then
+    printf '\n%s\n' '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!' >&2
+    printf 'config: EG_BACKUP_AGE_RECIPIENTS holds an age PRIVATE key (AGE-SECRET-KEY-...).\n' >&2
+    printf '        Only the PUBLIC key (age1... / age1pq1...) belongs on the server. Remove it now,\n' >&2
+    printf '        and treat that private key as exposed: make a new pair (docs/SERVER_SECURITY.md).\n' >&2
+    printf '%s\n\n' '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!' >&2
+    EG_CONFIG_ERRORS=$((EG_CONFIG_ERRORS + 1))
+    return
+  fi
+  for item in $EG_BACKUP_AGE_RECIPIENTS; do
+    n=$((n + 1))
+    # Length is checked apart from the pattern: {1952} is above the POSIX RE_DUP_MAX (255).
+    if [[ $item =~ ^age1pq1[$b32]+$ ]]; then [ ${#item} -eq 1959 ] && continue
+    elif [[ $item =~ ^age1[$b32]+$ ]]; then [ ${#item} -eq 62 ] && continue
+    fi
+    printf 'config: EG_BACKUP_AGE_RECIPIENTS item %d (%s..., %d characters) is not an age public key: expected age1... (62 characters, classic) or age1pq1... (1959 characters, post-quantum), lowercase\n' \
+      "$n" "${item:0:12}" "${#item}" >&2
+    EG_CONFIG_ERRORS=$((EG_CONFIG_ERRORS + 1))
+  done
+}
+
 # Strict checks. Every value ends up in nginx files, cron lines or commands, so only the
 # characters each one needs are allowed (this is also what stops config injection).
 eg_validate() {
@@ -220,7 +255,11 @@ eg_validate() {
   _eg_re EG_SHARED_EDGE_INCLUDE "$EG_SHARED_EDGE_INCLUDE" '^(/[A-Za-z0-9._-]+)*$' 'an absolute path or empty'
   _eg_re EG_HOST_WIDE "$EG_HOST_WIDE" '^(auto|yes|no)$' 'auto, yes or no'
   _eg_re EG_NODE_MAJOR "$EG_NODE_MAJOR" '^[0-9]{2}$' 'a Node major version, e.g. 26'
-  _eg_re EG_NODE_MIN_MAJOR "$EG_NODE_MIN_MAJOR" '^[0-9]{2}$' 'a Node major version'
+  _eg_re EG_NODE_MIN_VERSION "$EG_NODE_MIN_VERSION" '^[0-9]{2}\.[0-9]+\.[0-9]+$' 'an exact Node version, e.g. 26.15.1'
+  if [ "${EG_NODE_MIN_VERSION%%.*}" != "$EG_NODE_MAJOR" ]; then
+    printf 'config: EG_NODE_MIN_VERSION (%s) must be a version of EG_NODE_MAJOR (%s)\n' "$EG_NODE_MIN_VERSION" "$EG_NODE_MAJOR" >&2
+    EG_CONFIG_ERRORS=$((EG_CONFIG_ERRORS + 1))
+  fi
   _eg_re EG_PG_MAJOR "$EG_PG_MAJOR" '^[0-9]{2}$' 'a PostgreSQL major version, e.g. 18'
   _eg_re EG_PG_MIN_MAJOR "$EG_PG_MIN_MAJOR" '^[0-9]{2}$' 'a PostgreSQL major version'
   _eg_re EG_PM2_VERSION "$EG_PM2_VERSION" '^[0-9]+\.[0-9]+\.[0-9]+$' 'an exact version, e.g. 7.1.4'
@@ -247,7 +286,13 @@ eg_validate() {
   _eg_re EG_AUTO_REBOOT_TIME "$EG_AUTO_REBOOT_TIME" '^[0-2][0-9]:[0-5][0-9]$' 'HH:MM'
   _eg_re EG_BACKUP_CRON "$EG_BACKUP_CRON" '^[0-9*/,-]+( [0-9*/,-]+){4}$' 'five cron fields, e.g. "0 4 * * *"'
   _eg_re EG_BACKUP_KEEP_DAYS "$EG_BACKUP_KEEP_DAYS" '^[0-9]{1,3}$' 'days'
-  _eg_list EG_BACKUP_AGE_RECIPIENTS "$EG_BACKUP_AGE_RECIPIENTS" '^age1[0-9a-z]{58}$' 'age public keys (age1...)'
+  _eg_age_recipients
+  _eg_re EG_AGE_VERSION "$EG_AGE_VERSION" '^[0-9]+\.[0-9]+\.[0-9]+$' 'an exact age release, e.g. 1.4.0'
+  _eg_re EG_AGE_SHA256 "$EG_AGE_SHA256" '^([0-9a-f]{64})?$' '64 lowercase hex characters (SHA-256 of the release tarball) or empty'
+  if eg_age_pq_configured && [[ $EG_AGE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! eg_ver_ge "$EG_AGE_VERSION" "$EG_AGE_PQ_MIN"; then
+    printf 'config: EG_AGE_VERSION=%s cannot encrypt to post-quantum (age1pq1...) recipients: needs >= %s\n' "$EG_AGE_VERSION" "$EG_AGE_PQ_MIN" >&2
+    EG_CONFIG_ERRORS=$((EG_CONFIG_ERRORS + 1))
+  fi
   _eg_re EG_BACKUP_TARGET "$EG_BACKUP_TARGET" '^(none|r2|rclone|rsync)$' 'none, r2, rclone or rsync'
   _eg_re EG_BACKUP_RSYNC_DEST "$EG_BACKUP_RSYNC_DEST" '^([A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+:[A-Za-z0-9._/~-]*$|^$' 'user@host:/path/'
   _eg_re EG_BACKUP_RSYNC_SSH_KEY "$EG_BACKUP_RSYNC_SSH_KEY" '^(/[A-Za-z0-9._-]+)+$' 'an absolute path'
@@ -350,8 +395,110 @@ eg_remote_setup() {
 # ---- small utilities ----------------------------------------------------------------------------
 eg_have() { command -v "$1" >/dev/null 2>&1; }
 
+# True when version $1 >= version $2 (x.y.z, compared field by field).
+eg_ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+
+# Full version of the installed Node (x.y.z), or 0.0.0.
+eg_node_version() {
+  local v; v=$(node -p 'process.versions.node' 2>/dev/null || true)
+  [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v=0.0.0
+  printf '%s\n' "$v"
+}
+
 # Major version of the installed Node, or 0.
-eg_node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
+eg_node_major() { local v; v=$(eg_node_version); printf '%s\n' "${v%%.*}"; }
+
+# True when the installed Node is major EG_NODE_MAJOR and at least EG_NODE_MIN_VERSION (the
+# minimum carries the latest security fixes: docs/SERVER_SECURITY.md "Software requirements").
+eg_node_ok() {
+  local v; v=$(eg_node_version)
+  [ "${v%%.*}" = "$EG_NODE_MAJOR" ] && eg_ver_ge "$v" "$EG_NODE_MIN_VERSION"
+}
+
+# ---- age (backup encryption, ADR-052) -------------------------------------------------------------
+# Post-quantum hybrid recipients (age1pq1...) need age >= 1.3.0; Ubuntu 24.04's apt age is 1.1.1.
+# provision.sh then installs EG_AGE_VERSION from the official release into /usr/local/bin (first
+# on root's PATH and on the backup cron's PATH), only after its SHA-256 matched.
+EG_AGE_PQ_MIN=1.3.0
+EG_AGE_RELEASE_URL=https://github.com/FiloSottile/age/releases/download
+
+# SHA-256 of the official release tarballs (age-v<ver>-linux-<arch>.tar.gz). Obtained 2026-12-20:
+# downloaded from the release page and hashed locally; equal to the digest GitHub publishes for the
+# asset (api.github.com/repos/FiloSottile/age/releases). A version not listed here needs
+# EG_AGE_SHA256 in server.env, else nothing is installed (never an unverified binary).
+eg_age_known_sha256() { # version arch
+  case "$1/$2" in
+    1.4.0/amd64) echo 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd ;;
+    1.4.0/arm64) echo 2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436 ;;
+  esac
+}
+
+# True when at least one configured recipient is post-quantum (age1pq1...).
+eg_age_pq_configured() { [[ " $EG_BACKUP_AGE_RECIPIENTS " == *" age1pq1"* ]]; }
+
+# Version (x.y.z) of an age binary (default: the one on PATH); empty when unknown. Release builds
+# print "v1.4.0", Ubuntu's prints "1.1.1".
+eg_age_version() { # [binary]
+  local out
+  out=$("${1:-age}" --version 2>/dev/null | head -n1) || true
+  if [[ $out =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+
+# Returns 0 when the age on PATH can encrypt to every configured recipient; otherwise prints why.
+eg_age_ready() {
+  local v
+  eg_have age || { echo "age is not installed (provision.sh packages step)"; return 1; }
+  eg_age_pq_configured || return 0
+  v=$(eg_age_version)
+  if [ -n "$v" ] && eg_ver_ge "$v" "$EG_AGE_PQ_MIN"; then return 0; fi
+  echo "age ${v:-of unknown version} at $(command -v age) cannot encrypt to post-quantum (age1pq1...) recipients: needs >= $EG_AGE_PQ_MIN (provision.sh --only packages installs $EG_AGE_VERSION)"
+  return 1
+}
+
+# CPU name used by the age release files (amd64 / arm64), or empty.
+eg_age_arch() {
+  case "$(uname -m)" in x86_64|amd64) echo amd64 ;; aarch64|arm64) echo arm64 ;; esac
+}
+
+# Installs age + age-keygen EG_AGE_VERSION from the official release into /usr/local/bin.
+# Idempotent (nothing to do when that version is there). Dry run unless EG_APPLY=1. The apt
+# package, if any, is left alone (other users of the machine may use it): /usr/local/bin is
+# earlier on PATH. Refuses without a known SHA-256 and on any mismatch.
+eg_age_install_release() {
+  local ver=$EG_AGE_VERSION arch sha cur url tmp
+  cur=$(eg_age_version /usr/local/bin/age)
+  if [ "$cur" = "$ver" ] && [ -x /usr/local/bin/age-keygen ]; then
+    info "age $ver (official release) installed in /usr/local/bin"; return 0
+  fi
+  arch=$(eg_age_arch)
+  [ -n "$arch" ] || die "age release: unsupported CPU $(uname -m) (amd64 or arm64 only)"
+  sha=${EG_AGE_SHA256:-$(eg_age_known_sha256 "$ver" "$arch")}
+  if [ -z "$sha" ]; then
+    warn "no SHA-256 known for age $ver linux-$arch: set EG_AGE_SHA256 in server.env (docs/SERVER_SECURITY.md 'age'). Not installing an unverified binary."
+    [ "$EG_APPLY" = 1 ] && die "age $ver: no checksum configured"
+    return 1
+  fi
+  url="$EG_AGE_RELEASE_URL/v$ver/age-v$ver-linux-$arch.tar.gz"
+  info "age in /usr/local/bin: ${cur:-none}; installing $ver (official release, SHA-256 $sha)"
+  if [ "$EG_APPLY" != 1 ]; then
+    info "[dry-run] would download $url, check its SHA-256, install age + age-keygen into /usr/local/bin"
+    return 0
+  fi
+  tmp=$(mktemp -d) || die "mktemp failed"
+  if ! curl -fsSL --proto '=https' --tlsv1.2 --max-time 300 -o "$tmp/age.tar.gz" "$url"; then
+    rm -rf "$tmp"; die "age $ver: download failed ($url)"
+  fi
+  if ! printf '%s  %s\n' "$sha" "$tmp/age.tar.gz" | sha256sum -c --status -; then
+    rm -rf "$tmp"; die "age $ver: SHA-256 MISMATCH for $url (expected $sha). NOT installed."
+  fi
+  tar -xzf "$tmp/age.tar.gz" -C "$tmp" --no-same-owner age/age age/age-keygen \
+    || { rm -rf "$tmp"; die "age $ver: unexpected tarball layout"; }
+  install -o root -g root -m 755 "$tmp/age/age" "$tmp/age/age-keygen" /usr/local/bin/ \
+    || { rm -rf "$tmp"; die "age $ver: install into /usr/local/bin failed"; }
+  rm -rf "$tmp"
+  [ "$(eg_age_version /usr/local/bin/age)" = "$ver" ] || die "age $ver: installed binary reports $(eg_age_version /usr/local/bin/age)"
+  info "installed age $ver + age-keygen into /usr/local/bin (SHA-256 verified)"
+}
 
 # Major version of the running PostgreSQL server, or 0.
 eg_pg_major() {

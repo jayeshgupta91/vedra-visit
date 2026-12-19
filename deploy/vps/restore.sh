@@ -5,6 +5,8 @@
 # The private age key should NOT come to the server: decrypt on your own computer and pipe the
 # plain (gzip) stream in with `--db -`:
 #   age -d -i ~/entrygate-backup.key db-<stamp>.sql.gz.age | ssh <server> entrygate-restore --test --db -
+# A post-quantum key pair (age1pq1... / AGE-SECRET-KEY-PQ-1...) needs age >= 1.3 wherever it
+# decrypts: on the owner's computer too (ADR-052).
 #
 # Modes:
 #   --test   (default) restore the DB into a SCRATCH database (entrygate_restore_test), verify
@@ -65,7 +67,7 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1 ;;
     --skip-chain) SKIP_CHAIN=1 ;;
     --yes) ASSUME_YES=1 ;;
-    -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
   shift
@@ -80,6 +82,12 @@ EG_APPLY=1
 [[ $TIER =~ ^(daily|weekly|monthly)$ ]] || die "--tier must be daily, weekly or monthly"
 [ -z "$FETCH" ] || [[ $FETCH =~ ^[0-9]{8}-[0-9]{6}$ ]] || die "--fetch needs a stamp like 20261220-040000"
 [ -z "$IDENTITY" ] || warn "a private key is on this server now: run 'shred -u $IDENTITY' when you are done"
+# A post-quantum identity (AGE-SECRET-KEY-PQ-1...) needs age >= 1.3 to decrypt (ADR-052).
+if [ -n "$IDENTITY" ] && [ -r "$IDENTITY" ] && grep -q '^AGE-SECRET-KEY-PQ-' "$IDENTITY"; then
+  av=$(eg_age_version)
+  { [ -n "$av" ] && eg_ver_ge "$av" "$EG_AGE_PQ_MIN"; } \
+    || die "the identity is post-quantum: age ${av:-(missing or unknown version)} cannot decrypt it, needs >= $EG_AGE_PQ_MIN (provision.sh --only packages)"
+fi
 
 # Prints the plain (gzip) content of a backup file: decrypts .age files, '-' = stdin.
 open_input() { # file

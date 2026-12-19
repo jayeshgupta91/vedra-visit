@@ -49,6 +49,19 @@ fi
 echo "==> Preflight"
 ssh -o BatchMode=yes "$HOST" "test -f $BASE/shared/api.env && test -f $BASE/shared/migrate.env" \
   || { echo "Server not set up: run provision.sh --apply first (README.md)"; exit 1; }
+# The server's Node must be the LTS major and at least the minimum (a security release): the value
+# from the server's /etc/entrygate/server.env, else the default in lib/common.sh.
+NODE_MIN=$(ssh "$HOST" "sed -nE 's/^EG_NODE_MIN_VERSION=\"?([0-9.]+)\"?.*/\1/p' /etc/entrygate/server.env 2>/dev/null | tail -n1" || true)
+[ -n "$NODE_MIN" ] || NODE_MIN=$(sed -nE 's/.*EG_NODE_MIN_VERSION:=([0-9.]+).*/\1/p' deploy/vps/lib/common.sh)
+SERVER_NODE=$(ssh "$HOST" "runuser -l entrygate -c 'node -p process.versions.node'" 2>/dev/null | tr -d '\r' | tail -n1 || true)
+if ! [[ $SERVER_NODE =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "${SERVER_NODE%%.*}" != "${NODE_MIN%%.*}" ] \
+   || [ "$(printf '%s\n%s\n' "$NODE_MIN" "$SERVER_NODE" | sort -V | head -n1)" != "$NODE_MIN" ]; then
+  echo "Server Node is ${SERVER_NODE:-unknown}; Entry Gate needs Node ${NODE_MIN%%.*}.x >= $NODE_MIN (security release)."
+  echo "Upgrade it first: on the server 'bash provision.sh --only runtime --apply' (shared-edge: with --host-wide,"
+  echo "agreed with the other app's owner), then 'entrygate-verify'. Nothing was deployed."
+  exit 1
+fi
+echo "    server Node v$SERVER_NODE (>= $NODE_MIN)"
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
   echo "!!> Deploying UNCOMMITTED working-tree changes (git status is not clean)."
 fi
