@@ -13,7 +13,7 @@
  */
 import { Navigate, useParams } from 'react-router';
 import { hasPermission, useAuth } from '@/auth/authContext';
-import { areasFor, landingPathFor } from '@/auth/roles';
+import { areasFor, homePathFor, landingPathFor } from '@/auth/roles';
 import type { AuthUser } from '@entrygate/shared';
 import { PageSkeleton } from '@/components/PageSkeleton';
 
@@ -24,7 +24,7 @@ import { PageSkeleton } from '@/components/PageSkeleton';
  * @param visitId - The visit the notification is about, if any.
  */
 export function notificationTarget(user: AuthUser, visitId: string | undefined): string {
-  if (!visitId) return landingPathFor(user);
+  if (!visitId) return homePathFor(user);
   // Someone who receives visitors (a host, or a director who is also a host) is told about THEIR
   // visitor: "My visitors" is the right screen. The guard's visit status page is a full-screen
   // result ("Visit rejected" / badge) meant for the guard who just checked the person in; opening
@@ -34,7 +34,7 @@ export function notificationTarget(user: AuthUser, visitId: string | undefined):
     return `/guard/visit/${encodeURIComponent(visitId)}`;
   }
   if (hasPermission(user, 'visit.view')) return '/guard/log';
-  return landingPathFor(user);
+  return homePathFor(user);
 }
 
 /** Route element of `/visits/:visitId` and `/notifications`. */

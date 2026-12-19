@@ -103,10 +103,10 @@ describe('LoginPage: email or mobile', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/host'));
   });
 
-  it('lands a director (admin who receives visitors) on the admin area', async () => {
+  it('lands a director (admin who receives visitors) on the host area', async () => {
     const { router } = renderApp('/login');
     await signIn('9820011006', 'Demo@1234');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/admin'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/host'));
   });
 
   it('rejects something that is neither an email nor a mobile number', async () => {

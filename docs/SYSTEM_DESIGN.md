@@ -867,6 +867,8 @@ Contract: `packages/shared/src/contracts/invites.ts`. No e-mail, SMS, links or Q
 
 Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visit.edit, visit.view, visit.view_all_sites, approval.decide, report.view, report.export, watchlist.manage, org.manage, user.manage, config.manage, audit.view, audit.export`; Phase 2 adds `invite.create` (HOST, SECURITY_ADMIN, ADMIN) and `invite.manage` (SECURITY_ADMIN, ADMIN). System roles: `SUPER_ADMIN, ADMIN, SECURITY_ADMIN, GUARD, HOST, AUDITOR`. Custom roles are allowed.
 
+Screen areas (web, `auth/roles.ts`, ADR-041/ADR-044): the HOST role sees host screens only; other roles get the areas their permissions open. Opening the app (`/`) or logging in returns the user to the area they were last in on that device (`localStorage` `eg.area.v1.<userId>`, used only while the user may still open it). Without one, an admin who also receives visitors lands on host; otherwise the order is admin, guard, host, auditor.
+
 ---
 
 ## 9. Screens

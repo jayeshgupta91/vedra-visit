@@ -6,9 +6,10 @@
  * and where each login lands. HOST role = host screens only; a director (admin who receives
  * visitors) gets admin, host and gate from one login.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { AuthUser, Permission } from '@entrygate/shared';
-import { areaFor, areasFor } from './roles';
+import { rememberArea } from './lastArea';
+import { areaFor, areasFor, homePathFor } from './roles';
 
 /** A minimal signed-in user for these tests. */
 function user(code: string, permissions: Permission[], employeeId?: string): AuthUser {
@@ -58,12 +59,40 @@ describe('areasFor', () => {
 });
 
 describe('areaFor', () => {
+  it('lands an admin who also receives visitors on host', () => {
+    const emp = '00000000-0000-4000-8000-0000000000e1';
+    expect(areaFor(user('ADMIN', ADMIN_PERMS, emp))).toBe('host');
+  });
+
   it('lands on admin, else guard, else host, else auditor', () => {
     const emp = '00000000-0000-4000-8000-0000000000e1';
-    expect(areaFor(user('ADMIN', ADMIN_PERMS, emp))).toBe('admin');
+    expect(areaFor(user('ADMIN', ADMIN_PERMS))).toBe('admin');
     expect(areaFor(user('X', ['visit.checkin', 'approval.decide'], emp))).toBe('guard');
     expect(areaFor(user('X', ['approval.decide'], emp))).toBe('host');
     expect(areaFor(user('AUDITOR', ['audit.view']))).toBe('auditor');
     expect(areaFor(user('X', []))).toBeNull();
+  });
+});
+
+describe('homePathFor', () => {
+  const emp = '00000000-0000-4000-8000-0000000000e1';
+  beforeEach(() => localStorage.clear());
+
+  it('uses the default area when nothing is remembered', () => {
+    expect(homePathFor(user('ADMIN', ADMIN_PERMS, emp))).toBe('/host');
+  });
+
+  it('reopens the area the user was last in', () => {
+    const director = user('ADMIN', ADMIN_PERMS, emp);
+    rememberArea(director.id, 'guard');
+    expect(homePathFor(director)).toBe('/guard');
+    rememberArea(director.id, 'admin');
+    expect(homePathFor(director)).toBe('/admin');
+  });
+
+  it('ignores a remembered area the user may no longer open', () => {
+    const admin = user('ADMIN', ADMIN_PERMS);
+    rememberArea(admin.id, 'host');
+    expect(homePathFor(admin)).toBe('/admin');
   });
 });

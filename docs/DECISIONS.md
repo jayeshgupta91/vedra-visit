@@ -426,3 +426,11 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
 - **Decision:** `AuditService.recordAccess(event, { dedupeMs, dedupeKey })` skips a record when the same actor already had the same action on the same thing (entity id, or `dedupeKey`) within the window. `ACCESS_DEDUPE_MS` = 10 min, used by visit detail, photo view, entity timeline (key entity:id) and the audit-log list (key = its filters). Real actions (logins, changes, denials, notifications) are untouched.
 - **Alternatives:** stop auditing reads (rejected: sensitive reads must be audited); cache photos in the browser (rejected: `no-store` keeps photos off shared tablets).
 - **Consequences / limits:** the window lives in memory per API process; a restart may write one extra record. Viewing the same visit or photo again after 10 minutes is recorded again.
+
+### ADR-044 · 2026-12-19 · Reopen the app on the last area used; admin + host users default to host
+
+- **Context:** a user with admin, host and gate screens (e.g. the director) who switched to host or gate was sent back to admin every time the app was reopened (the PWA starts at `/`, which always chose the landing area). The user asked for the last screen to be kept, and for host to be the default for admin + host users.
+- **Decision:** every area route is wrapped in `auth/RememberArea.tsx`, which stores the current area in `localStorage` under `eg.area.v1.<userId>` (an opaque id and an area name, no personal data). `homePathFor` (`auth/roles.ts`) uses it for `/`, after login and for area-neutral notification links, only while `areasFor(user)` still includes it; otherwise `landingPathFor`. `areaFor` now returns host when the user has both admin and host areas; the rest of the order (admin, guard, host, auditor) is unchanged, so a guard who also receives visitors still lands on the gate.
+- **Alternatives:** a server-side "preferred screen" on the user (rejected: needs API, schema and audit for a per-device UI preference, and a shared tablet should not move a phone); always the default area (rejected: the reported problem).
+- **Consequences / limits:** per device and per user; kept across logout (like the tour flags); a new device starts on the default area.
+

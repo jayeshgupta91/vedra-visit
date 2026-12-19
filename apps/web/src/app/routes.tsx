@@ -16,7 +16,8 @@ import { createBrowserRouter, createMemoryRouter, Outlet, type RouteObject } fro
 import type { ComponentType } from 'react';
 import type { Permission } from '@entrygate/shared';
 import { RequirePermission } from '@/auth/Can';
-import { ADMIN_AREA_PERMISSIONS, GUARD_AREA_PERMISSIONS } from '@/auth/roles';
+import { RememberArea } from '@/auth/RememberArea';
+import { ADMIN_AREA_PERMISSIONS, GUARD_AREA_PERMISSIONS, type RoleArea } from '@/auth/roles';
 import { LazyErrorPage, LazyNotFoundPage } from '@/components/LazyStatusPages';
 import { PageSkeleton } from '@/components/PageSkeleton';
 import { HomeRedirect } from './HomeRedirect';
@@ -64,9 +65,12 @@ function page(
   };
 }
 
-/** Area guard: logged in + at least one of the area permissions, then the lazy layout. */
+/**
+ * Area guard: logged in + at least one of the area permissions, then the lazy layout. The area is
+ * remembered for the user so reopening the app returns to it (auth/lastArea.ts).
+ */
 function area(
-  path: string,
+  path: RoleArea,
   permission: readonly Permission[],
   load: Loader,
   children: RouteObject[],
@@ -75,7 +79,9 @@ function area(
     path,
     element: (
       <RequirePermission permission={permission}>
-        <Outlet />
+        <RememberArea area={path}>
+          <Outlet />
+        </RememberArea>
       </RequirePermission>
     ),
     // Every area except the guard loads the lazy screen labels with its layout (host ring, admin).

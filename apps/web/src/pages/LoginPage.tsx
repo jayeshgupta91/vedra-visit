@@ -32,7 +32,7 @@ import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
 import { useMockHint } from '@/api/mockHint';
 import { useAuth } from '@/auth/authContext';
-import { landingPathFor } from '@/auth/roles';
+import { homePathFor } from '@/auth/roles';
 import { InstallButton } from '@/components/InstallButton';
 import { PreferencesButton } from '@/components/PreferencesPanel';
 import { useLabels } from '@/i18n/labels';
@@ -91,7 +91,7 @@ function store(key: string, value: string): void {
 
 /** Only follow the "page I wanted" link when it is inside the user's own area. */
 function targetAfterLogin(user: AuthUser, from: unknown): string {
-  const landing = landingPathFor(user);
+  const landing = homePathFor(user);
   return typeof from === 'string' && from.startsWith(landing) ? from : landing;
 }
 

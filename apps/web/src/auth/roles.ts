@@ -3,11 +3,13 @@
  * @module web/auth
  *
  * Which part of the app a user lands in after login: guard (tablet), host (phone), admin
- * (desktop) or auditor. The HOST role always gets the host screens only; every other role
- * (system or custom) gets the areas its permissions allow (ADR-041). The host area is added to
+ * (desktop) or auditor. The area the user was last in on this device wins (auth/lastArea.ts).
+ * The HOST role always gets the host screens only; every other role (system or custom) gets the
+ * areas its permissions allow (ADR-041). The host area is added to
  * those only for a user who receives visitors and can act on them.
  */
 import type { AuthUser, Permission, RoleCode } from '@entrygate/shared';
+import { lastAreaOf } from './lastArea';
 
 // The role code is written as a string literal checked against the shared `RoleCode` type:
 // importing the `RoleCode` value would pull the whole shared barrel (and Zod) into the main bundle.
@@ -84,14 +86,17 @@ export function areasFor(user: AuthUser): RoleArea[] {
 const LANDING_ORDER: readonly RoleArea[] = ['admin', 'guard', 'host', 'auditor'];
 
 /**
- * Chooses the area a user lands in after login: the first available of admin, guard, host,
- * auditor (see {@link areasFor}).
+ * Chooses the default area for a user (no remembered area): host for an admin who also receives
+ * visitors (e.g. a director: approving their own visitors is the daily task, the admin screens
+ * are occasional), otherwise the first available of admin, guard, host, auditor
+ * (see {@link areasFor}).
  *
  * @param user - The logged-in user.
  * @returns The area; `null` when the role can do nothing in the web app.
  */
 export function areaFor(user: AuthUser): RoleArea | null {
   const areas = areasFor(user);
+  if (areas.includes('admin') && areas.includes('host')) return 'host';
   return LANDING_ORDER.find((a) => areas.includes(a)) ?? null;
 }
 
@@ -112,4 +117,16 @@ export const AREA_PATH: Record<RoleArea, string> = {
 export function landingPathFor(user: AuthUser): string {
   const area = areaFor(user);
   return area ? AREA_PATH[area] : '/no-access';
+}
+
+/**
+ * The URL to open when the app starts (`/`) or after login: the area the user was last in on
+ * this device (auth/lastArea.ts), when they may still open it, else {@link landingPathFor}.
+ *
+ * @param user - The logged-in user.
+ * @returns The home path.
+ */
+export function homePathFor(user: AuthUser): string {
+  const last = lastAreaOf(user.id);
+  return last && areasFor(user).includes(last) ? AREA_PATH[last] : landingPathFor(user);
 }

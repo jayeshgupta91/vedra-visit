@@ -37,7 +37,7 @@ One login screen for everybody: **"Email or mobile number" + password** (no orga
 | Host | `asha@demo.local` (E001 Asha Rao, Management) | `9820011001` | `Demo@1234` |
 | Director (admin + host) | `director@demo.local` | `9820011006` | `Demo@1234` |
 
-Other hosts: `vikram@` (Engineering, 9820011002), `priya@` (Finance, …003), `rahul@` (HR, …004), `neha@demo.local` (Sales, …005). The director lands on the admin screens and uses **Switch screen** to reach the host screens.
+Other hosts: `vikram@` (Engineering, 9820011002), `priya@` (Finance, …003), `rahul@` (HR, …004), `neha@demo.local` (Sales, …005). The director lands on the host screens by default and uses **Switch screen** to reach the admin or gate screens. Reopening the app returns to the screen last used on that device (clear site data to reset).
 Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 
 ---
