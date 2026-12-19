@@ -176,32 +176,41 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           )}
         </div>
       </div>
+      {/*
+        Label above, number centred below: side by side, a number like "HQ-261219-0007" at this
+        size did not fit next to the label and broke mid-number. Only a very long custom format
+        (badge.numberFormat) wraps, and then only after a hyphen.
+      */}
       <div
         style={{
           margin: '4px 16px 0',
-          padding: '6px 12px',
-          border: '2px solid #111',
-          borderRadius: 10,
-          display: 'flex',
-          alignItems: 'baseline',
-          justifyContent: 'space-between',
-          gap: 8,
-          flexWrap: 'wrap',
+          padding: '6px 12px 8px',
+          border: '1.5px solid #111',
+          borderRadius: 8,
+          textAlign: 'center',
         }}
       >
-        <span style={{ fontSize: 12, color: LABEL_COLOR, textTransform: 'uppercase' }}>
-          {t('badge.no')}
-        </span>
-        <span
+        <div
           style={{
-            fontSize: mobile ? 24 : 28,
+            fontSize: 11,
+            color: LABEL_COLOR,
+            textTransform: 'uppercase',
+            letterSpacing: 1.5,
+          }}
+        >
+          {t('badge.no')}
+        </div>
+        <div
+          style={{
+            fontSize: mobile ? 22 : 26,
             fontWeight: 800,
-            letterSpacing: 1,
-            overflowWrap: 'anywhere',
+            lineHeight: 1.2,
+            letterSpacing: 0.5,
+            fontVariantNumeric: 'tabular-nums',
           }}
         >
           {visit.badgeNo ?? '—'}
-        </span>
+        </div>
       </div>
       <div
         style={{
