@@ -357,7 +357,7 @@ describe('auth keys', () => {
     expect(JSON.stringify(short.body.details)).toContain('At least 14 characters');
   });
 
-  it('lockout attempts come from auth.lockout.maxAttempts', async () => {
+  it('the growing delay starts at auth.lockout.maxAttempts and is capped by maxDelayMinutes', async () => {
     const user = await addRoleUser(t.prisma, a, 'AUDITOR');
     expect(
       (await setKey('auth.lockout.maxAttempts', { scopeType: 'TENANT', value: 3 })).status,
@@ -369,7 +369,27 @@ describe('auth keys', () => {
         .send({ email: user.email, password: 'wrong-pass-1' });
       statuses.push(res.status);
     }
-    expect(statuses).toEqual([401, 401, 423]);
+    expect(statuses).toEqual([401, 401, 429]);
+
+    // Cap: 1 minute. A long attack (attempt 20 → 2^17 s uncapped) still waits at most 60 s.
+    expect(
+      (await setKey('auth.lockout.maxDelayMinutes', { scopeType: 'TENANT', value: 1 })).status,
+    ).toBe(200);
+    await t.prisma.user.update({
+      where: { id: user.id },
+      data: { failedLoginCount: 19, lockedUntil: null },
+    });
+    const capped = await request(t.http)
+      .post(api('/auth/login'))
+      .send({ email: user.email, password: 'wrong-pass-2' });
+    expect(capped.status).toBe(429);
+    expect(capped.body.details.retryAfterSeconds).toBe(60);
+    // The old key is gone from the registry (renamed by the session_max_age migration).
+    expect((await setKey('auth.lockout.minutes', { scopeType: 'TENANT', value: 5 })).status).toBe(
+      404,
+    );
+    await resetKey('auth.lockout.maxDelayMinutes', { scopeType: 'TENANT' });
+    await resetKey('auth.lockout.maxAttempts', { scopeType: 'TENANT' });
   });
 
   it('auth.sessionDays can differ per role (ROLE beats TENANT), at login and on rotation', async () => {

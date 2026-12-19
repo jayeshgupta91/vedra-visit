@@ -16,7 +16,10 @@
  *     src/modules/notifications/notification-defaults.ts (shared with the defaults migration);
  *   - channel configs: free channels on, paid ones off, no secrets.
  * Registry keys (config_entries) and label overrides are NOT seeded: the registry defaults in code
- * are the defaults (§5.1 "safe defaults"); rows exist only for admin overrides.
+ * are the defaults (§5.1 "safe defaults"); rows exist only for admin overrides. One exception
+ * (ADR-047, SECURITY_PLAN A13): `auth.sessionMaxDays` = 90 for the GUARD role, because the
+ * registry has no per-role defaults and shared gate devices should not ask for the password
+ * every 30 days (the `session_max_age` migration adds the same row to existing tenants).
  *
  * IDEMPOTENT and RESETTING like the rest of the seed: rows are upserted on natural keys
  * (tenant+code, list+code, tenant+name, tenant+event+channel+locale, tenant+channel) and reset to
@@ -25,6 +28,7 @@
  */
 import { v7 as uuidv7 } from 'uuid';
 import type { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import { GUARD_SESSION_MAX_DAYS } from '../src/modules/auth/auth.constants.js';
 // Single source of the default rules and texts: the defaults migration is generated from it too.
 import {
   DEFAULT_NOTIFICATION_RULES as RULES,
@@ -217,7 +221,21 @@ export async function seedConfig(prisma: PrismaClient, tenantId: string): Promis
   // any override saved in Config Studio during a rehearsal (config_history keeps the record;
   // it is append-only and not touched). The version bump makes running APIs reload their cache.
   const cleared = await prisma.configEntry.deleteMany({ where: { tenantId } });
-  if (cleared.count > 0) {
+  // A13: guards' shared gate devices keep a sign-in for 90 days (default 30), as a ROLE override.
+  const guardRole = await prisma.role.findFirst({ where: { tenantId, code: 'GUARD' }, select: { id: true } });
+  if (guardRole) {
+    await prisma.configEntry.create({
+      data: {
+        id: uuidv7(),
+        tenantId,
+        key: 'auth.sessionMaxDays',
+        scopeType: 'ROLE',
+        scopeId: guardRole.id,
+        value: GUARD_SESSION_MAX_DAYS,
+      },
+    });
+  }
+  if (cleared.count > 0 || guardRole) {
     await prisma.tenant.update({ where: { id: tenantId }, data: { configVersion: { increment: 1 } } });
   }
 

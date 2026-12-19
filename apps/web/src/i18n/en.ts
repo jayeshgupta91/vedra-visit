@@ -40,6 +40,11 @@ export const en = {
     'The email, mobile number or password is not correct. Check them and try again.',
   'error.ACCOUNT_LOCKED':
     'This account is locked for a while because of too many wrong attempts. Please wait a few minutes, or ask your administrator to unlock it.',
+  // Growing delay after wrong passwords (ADR-047): {n} seconds, or {n} minutes for long waits.
+  'error.LOGIN_DELAYED':
+    'Too many wrong passwords. Please wait {n} seconds, then try again. Forgot the password? Ask your administrator.',
+  'error.LOGIN_DELAYED.minutes':
+    'Too many wrong passwords. Please wait {n} minutes, then try again. Forgot the password? Ask your administrator.',
   'error.TENANT_REQUIRED':
     'This email or mobile number is used in more than one organisation. Enter your organisation below and log in again.',
 

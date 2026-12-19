@@ -3,8 +3,8 @@
  * @module auth
  *
  * Fixed parameters of authentication (SYSTEM_DESIGN §10). The per-tenant ones moved to the
- * Config Core registry (ADR-032): `auth.lockout.maxAttempts`, `auth.lockout.minutes`,
- * `auth.sessionDays` (resolved by AuthService). The constants below are their defaults (the
+ * Config Core registry (ADR-032): `auth.lockout.maxAttempts`, `auth.lockout.maxDelayMinutes`,
+ * `auth.sessionDays`, `auth.sessionMaxDays` (resolved by AuthService). The constants below are their defaults (the
  * registry mirrors them) or deliberately not configurable: AUTH_LIMITS run before the
  * tenant is known (per client IP or login identifier), so they cannot be tenant settings.
  */
@@ -29,18 +29,31 @@ export const REFRESH_TOKEN_TTL_DAYS = 7;
 export const REFRESH_REUSE_GRACE_SECONDS = 30;
 
 /**
- * Default lockout after repeated wrong passwords (§10: "lockout after 5 tries"); the registry
- * keys `auth.lockout.*` use these values as their defaults.
+ * Default growing delay after repeated wrong passwords (SECURITY_PLAN A6, ADR-047; lockout.ts):
+ * from the 5th wrong password in a row each further try waits 1 s, 2 s, 4 s … up to 5 minutes.
+ * The registry keys `auth.lockout.*` use these values as their defaults.
  */
-export const LOCKOUT_POLICY: LockoutPolicy = { maxAttempts: 5, lockMinutes: 15 };
+export const LOCKOUT_POLICY: LockoutPolicy = { maxAttempts: 5, maxDelayMinutes: 5 };
 
 /** Shape of {@link LOCKOUT_POLICY}. */
 export interface LockoutPolicy {
-  /** Consecutive failures that lock the account. */
+  /** The attempt number (since the last success) from which each try must wait. */
   maxAttempts: number;
-  /** How long the account stays locked. */
-  lockMinutes: number;
+  /** The longest wait, in minutes. */
+  maxDelayMinutes: number;
 }
+
+/**
+ * Default absolute session lifetime in days (registry `auth.sessionMaxDays`, SECURITY_PLAN A13):
+ * however often a device refreshes, the session ends this long after the password was entered.
+ */
+export const SESSION_MAX_DAYS = 30;
+
+/**
+ * `auth.sessionMaxDays` for the GUARD role, set as a ROLE override by the seed and by the
+ * migration `session_max_age` for existing tenants: shared gate devices stay signed in longer.
+ */
+export const GUARD_SESSION_MAX_DAYS = 90;
 
 /** Names of the auth route throttlers (auth-throttlers.ts). */
 export type AuthThrottlerName = 'login' | 'loginAccount' | 'refresh' | 'logout';
@@ -50,9 +63,10 @@ export type AuthThrottlerName = 'login' | 'loginAccount' | 'refresh' | 'logout';
  *   - `login` per client IP: slows password spraying across accounts from one address, and stays
  *     above a gate's devices signing in together at shift change;
  *   - `loginAccount` per login identifier (any IP): slows a spray against one account spread
- *     over many addresses. Above the lockout threshold (5 failures) on purpose: the lockout
- *     protects the account, this protects the server; 10 also leaves room for a shared device
- *     whose users sign in one after another;
+ *     over many addresses. Only clients that have already tried this sign-in without success
+ *     count (A6, ADR-047): a client that has not (the real guard at the gate) is never limited
+ *     by others' wrong passwords. Above the delay threshold (5 failures) on purpose: the delay
+ *     protects the account, this protects the server;
  *   - `refresh` per client IP: every open app refreshes every 15 minutes, and a whole office can
  *     share one NAT address;
  *   - `logout` per client IP.

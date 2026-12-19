@@ -123,8 +123,16 @@ export const AUDIT_CATEGORIES = Object.values(AuditCategory) as [AuditCategory, 
 export const AUTH_ACTIONS = [
   'AUTH.LOGGED_IN',
   'AUTH.LOGIN_FAILED',
-  /** Too many failed attempts; the account is locked for a while (§10). */
+  /**
+   * Too many failed attempts; the account was locked for a while. No longer written since
+   * ADR-047 (growing delay instead of a lock); kept because existing audit rows use it.
+   */
   'AUTH.ACCOUNT_LOCKED',
+  /**
+   * Wrong passwords reached `auth.lockout.maxAttempts`: from now on each try on the account must
+   * wait longer (1 s, 2 s, 4 s …). Once per episode; the account is never locked (ADR-047).
+   */
+  'AUTH.LOGIN_DELAYED',
   'AUTH.LOGGED_OUT',
   /**
    * Reserved. Not written in step 1: a refresh every 15 minutes per open tab would outgrow the

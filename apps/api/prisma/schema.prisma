@@ -302,6 +302,9 @@ model RefreshToken {
   tokenHash    String    @unique @map("token_hash")
   /// Shared by every token descended from one login; the unit of revocation on reuse.
   familyId     String    @map("family_id") @db.Uuid
+  /// When the session (family) began, i.e. when the password was entered. Copied to every
+  /// rotated token; refresh is refused once `auth.sessionMaxDays` have passed (SECURITY_PLAN A13).
+  sessionStartedAt DateTime @map("session_started_at") @db.Timestamptz(3)
   expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
   /// Set on rotation, logout, admin revocation or reuse detection. NULL = still usable.
   revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)

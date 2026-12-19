@@ -35,8 +35,16 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   /** 409 */
   CONFLICT: 'CONFLICT',
-  /** 423: too many failed logins; try again later. */
+  /**
+   * 423: too many failed logins; try again later. No longer sent since ADR-047 (the account is
+   * never locked); kept so older clients and old audit rows still map.
+   */
   ACCOUNT_LOCKED: 'ACCOUNT_LOCKED',
+  /**
+   * 429: too many wrong passwords in a row on this sign-in; `details.retryAfterSeconds` says
+   * when to try again (growing delay 1 s, 2 s, 4 s …, SECURITY_PLAN A6, ADR-047).
+   */
+  LOGIN_DELAYED: 'LOGIN_DELAYED',
   /** 429 */
   RATE_LIMITED: 'RATE_LIMITED',
   /** 500: unexpected; details are logged server-side, never sent to the client. */

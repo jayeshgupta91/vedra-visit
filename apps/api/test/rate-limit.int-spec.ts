@@ -7,7 +7,8 @@
  *     retryAfterSeconds and Retry-After), recorded once per window as SECURITY.RATE_LIMITED in
  *     the targeted tenant;
  *   - login per ACCOUNT: attempts on one identifier from different IPs are limited too (a spray
- *     spread over many addresses), without limiting other accounts;
+ *     spread over many addresses), without limiting other accounts; only clients that already
+ *     tried the identifier count (ADR-047);
  *   - refresh has its own bucket, so an exhausted login bucket does not block token refresh.
  * Different client IPs are simulated with X-Forwarded-For, which the API trusts only from
  * loopback (where supertest connects from), like nginx in production.
@@ -78,10 +79,14 @@ describe('split auth limits (A5)', () => {
       .send({ login: loginId, password });
 
   it('limits one account across many IPs, without limiting other accounts', async () => {
+    // Since ADR-047 only clients that already tried this sign-in count (their first try is not
+    // counted), so others' wrong passwords never rate-limit the real user (auth.int-spec).
     // The same identifier in different spellings counts as one account.
     expect((await login('10.88.0.1', other.guard.email)).status).toBe(401);
     expect((await login('10.88.0.2', other.guard.email.toUpperCase())).status).toBe(401);
-    const third = await login('10.88.0.3', ` ${other.guard.email} `);
+    expect((await login('10.88.0.1', other.guard.email)).status).toBe(401);
+    expect((await login('10.88.0.2', ` ${other.guard.email} `)).status).toBe(401);
+    const third = await login('10.88.0.1', other.guard.email);
     expect(third.status).toBe(429);
     expect(third.body.code).toBe('RATE_LIMITED');
     // Another account from a fresh IP is not affected.

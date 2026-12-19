@@ -4,7 +4,8 @@
  *
  * Integration tests of the auth contract (ROADMAP §3.1, ADR-041) against entrygate_test:
  * login by email or mobile (10-digit and +91 forms), the cross-tenant TENANT_REQUIRED fallback
- * for email and mobile, no PIN route any more, lockout (also under a parallel burst, review #2), refresh rotation
+ * for email and mobile, no PIN route any more, the growing delay after wrong passwords instead of
+ * a lock (A6, ADR-047; also under a parallel burst, review #2), refresh rotation
  * with reuse detection (recorded once per dead session, n2), logout, `/me`,
  * the global JWT guard, the permission guard (403 + audit row), the gate header, tenant
  * isolation of the scoped client, and the audit rows each step writes.
@@ -56,6 +57,14 @@ async function login(email: string, password = FIXTURE_PASSWORD) {
     cookie: cookie.value,
     res,
   };
+}
+
+/** POST /auth/login from a given client IP (X-Forwarded-For, trusted from loopback only). */
+function loginFrom(ip: string, login: string, password: string) {
+  return request(t.http)
+    .post('/api/v1/auth/login')
+    .set('X-Forwarded-For', ip)
+    .send({ login, password });
 }
 
 /** POST /auth/refresh with a cookie. */
@@ -181,48 +190,6 @@ describe('POST /auth/login', () => {
     expect(res.body.code).toBe('VALIDATION_FAILED');
   });
 
-  it('locks the account after 5 failures (423), refuses the right password, unlocks after expiry', async () => {
-    const statuses: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      const res = await request(t.http)
-        .post('/api/v1/auth/login')
-        .send({ email: tenant.guard.email, password: `bad-${i}` });
-      statuses.push(res.status);
-      if (i === 4) {
-        expect(res.body.code).toBe('ACCOUNT_LOCKED');
-        expect(res.body.details.retryAfterSeconds).toBeGreaterThan(890);
-      }
-    }
-    expect(statuses).toEqual([401, 401, 401, 401, 423]);
-
-    const locked = await request(t.http)
-      .post('/api/v1/auth/login')
-      .send({ email: tenant.guard.email, password: FIXTURE_PASSWORD });
-    expect(locked.status).toBe(423);
-
-    const user = await t.prisma.user.findUniqueOrThrow({ where: { id: tenant.guard.id } });
-    expect(user.lockedUntil?.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
-    expect(user.failedLoginCount).toBe(0);
-
-    const rows = (await auditRows(t.prisma, tenant.tenantId)).filter(
-      (r) => r.entityId === tenant.guard.id,
-    );
-    const lockedRow = rows.find((r) => r.action === 'AUTH.ACCOUNT_LOCKED');
-    expect(lockedRow).toMatchObject({ outcome: 'DENIED' });
-    expect(lockedRow?.meta).toMatchObject({ failedAttempts: 5, lockMinutes: 15 });
-    expect(rows.at(-1)).toMatchObject({ action: 'AUTH.LOGIN_FAILED', outcome: 'DENIED' });
-    expect(rows.at(-1)?.meta).toMatchObject({ reason: 'ACCOUNT_LOCKED' });
-
-    // Simulate the 15 minutes passing.
-    await t.prisma.user.update({
-      where: { id: tenant.guard.id },
-      data: { lockedUntil: new Date(Date.now() - 1000) },
-    });
-    await login(tenant.guard.email);
-    const after = await t.prisma.user.findUniqueOrThrow({ where: { id: tenant.guard.id } });
-    expect(after.lockedUntil).toBeNull();
-  });
-
   it('refuses an email that exists in two tenants (409) unless tenantSlug is given', async () => {
     const shared = `shared-${tenant.slug}@x.test`;
     const a = await createTenantFixture(t.prisma, { adminEmail: shared });
@@ -252,90 +219,212 @@ describe('POST /auth/login', () => {
     }
   });
 
-  // Review #2: concurrent wrong logins used to get ~2 tries per allowed one (the counter
-  // restarted at 0 while the burst was still running) and two locks.
-  it('a parallel burst of wrong passwords gets at most 4 verdicts of 401 and exactly one lock', async () => {
+  // ─── Growing delay instead of a lock (SECURITY_PLAN A6, ADR-047) ──────────────────────────
+  // Client IPs are simulated with X-Forwarded-For, which the API trusts only from loopback
+  // (where supertest connects from), like nginx in production.
+
+  it('from the 5th wrong password each try waits longer (429 LOGIN_DELAYED); audited once per episode', async () => {
     const f = await createTenantFixture(t.prisma);
     try {
-      const burst = 12;
-      const responses = await Promise.all(
-        Array.from({ length: burst }, (_, i) =>
-          request(t.http)
-            .post('/api/v1/auth/login')
-            .send({ email: f.guard.email, password: `Burst#Wrong${i}` }),
-        ),
-      );
-      const statuses = responses.map((r) => r.status);
-      expect(statuses.every((s) => s === 401 || s === 423)).toBe(true);
-      expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(4);
-      for (const res of responses.filter((r) => r.status === 423)) {
-        // The real 15-minute lock, never a made-up short one.
-        expect(res.body.details.retryAfterSeconds).toBeGreaterThan(800);
+      const ip = '10.71.0.1';
+      const statuses: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        statuses.push((await loginFrom(ip, f.guard.email, `bad-${i}`)).status);
       }
-      const rows = (await auditRows(t.prisma, f.tenantId)).filter((r) => r.entityId === f.guard.id);
-      expect(rows.filter((r) => r.action === 'AUTH.ACCOUNT_LOCKED')).toHaveLength(1);
-      // Every attempt is audited, whichever way it was refused.
-      expect(rows.filter((r) => r.action === 'AUTH.LOGIN_FAILED')).toHaveLength(burst);
+      expect(statuses).toEqual([401, 401, 401, 401, 429]);
       const user = await t.prisma.user.findUniqueOrThrow({ where: { id: f.guard.id } });
-      expect(user.lockedUntil?.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+      expect(user.failedLoginCount).toBe(5);
+      // The first wait is 1 second, never the old 15-minute lock.
+      expect(user.lockedUntil?.getTime()).toBeGreaterThan(Date.now() - 1_000);
+      expect(user.lockedUntil?.getTime()).toBeLessThanOrEqual(Date.now() + 1_500);
+
+      // While the wait runs, this client is refused even with the right password, without a
+      // verification; the refusal is audited once (deduplicated), however often it repeats.
+      await t.prisma.user.update({
+        where: { id: f.guard.id },
+        data: { lockedUntil: new Date(Date.now() + 60_000) },
+      });
+      for (const password of [FIXTURE_PASSWORD, 'bad-x', FIXTURE_PASSWORD]) {
+        const res = await loginFrom(ip, f.guard.email, password);
+        expect(res.status).toBe(429);
+        expect(res.body.code).toBe('LOGIN_DELAYED');
+        expect(res.body.details.retryAfterSeconds).toBeGreaterThan(50);
+        expect(res.headers['retry-after']).toBeDefined();
+      }
+
+      // After the wait, the next wrong password doubles it (2 s).
+      await t.prisma.user.update({
+        where: { id: f.guard.id },
+        data: { lockedUntil: new Date(Date.now() - 1_000) },
+      });
+      const sixth = await loginFrom(ip, f.guard.email, 'bad-6');
+      expect(sixth.status).toBe(429);
+      expect(sixth.body.details.retryAfterSeconds).toBe(2);
+
+      const rows = (await auditRows(t.prisma, f.tenantId)).filter((r) => r.entityId === f.guard.id);
+      const failed = rows.filter((r) => r.action === 'AUTH.LOGIN_FAILED' && r.outcome === 'FAILED');
+      expect(failed).toHaveLength(6);
+      expect(failed[4]?.meta).toMatchObject({ failedAttempts: 5, delaySeconds: 1 });
+      expect(failed[5]?.meta).toMatchObject({ failedAttempts: 6, delaySeconds: 2 });
+      const delayed = rows.filter((r) => r.action === 'AUTH.LOGIN_DELAYED');
+      expect(delayed).toHaveLength(1);
+      expect(delayed[0]).toMatchObject({ outcome: 'DENIED', actorType: 'PUBLIC' });
+      expect(delayed[0]?.meta).toMatchObject({
+        failedAttempts: 5,
+        delaySeconds: 1,
+        maxDelayMinutes: 5,
+      });
+      const refused = rows.filter(
+        (r) => r.action === 'AUTH.LOGIN_FAILED' && r.outcome === 'DENIED',
+      );
+      expect(refused).toHaveLength(1);
+      expect(refused[0]?.meta).toMatchObject({ reason: 'LOGIN_DELAYED' });
+      expect(rows.some((r) => r.action === 'AUTH.ACCOUNT_LOCKED')).toBe(false);
+      const serialized = JSON.stringify(rows, (_k, v: unknown) =>
+        typeof v === 'bigint' ? v.toString() : v,
+      );
+      expect(serialized).not.toContain(f.guard.email);
+      expect(serialized).not.toContain('bad-');
     } finally {
       await retireFixtures(t.prisma, f);
     }
   });
 
-  it('the right password inside a locking burst is never an unaudited or made-up 423', async () => {
+  it('an attacker who knows the sign-in cannot keep the real guard out (other client gets in)', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      const attacker = '10.71.1.1';
+      const gate = '10.71.1.2';
+      for (let i = 0; i < 5; i++) await loginFrom(attacker, f.guard.email, `guess-${i}`);
+      // The attacker kept going for a while: the wait is at its 5-minute cap.
+      await t.prisma.user.update({
+        where: { id: f.guard.id },
+        data: { failedLoginCount: 20, lockedUntil: new Date(Date.now() + 5 * 60_000) },
+      });
+      expect((await loginFrom(attacker, f.guard.email, FIXTURE_PASSWORD)).status).toBe(429);
+
+      // The guard at the gate has not typed those wrong passwords: one verified try, and the
+      // right password signs in and resets the delay for everyone.
+      const ok = await loginFrom(gate, f.guard.email, FIXTURE_PASSWORD);
+      expect(ok.status).toBe(200);
+      const user = await t.prisma.user.findUniqueOrThrow({ where: { id: f.guard.id } });
+      expect(user.failedLoginCount).toBe(0);
+      expect(user.lockedUntil).toBeNull();
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+
+  it('a clean client gets exactly one verified try while the wait runs', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      await t.prisma.user.update({
+        where: { id: f.guard.id },
+        data: { failedLoginCount: 9, lockedUntil: new Date(Date.now() + 60_000) },
+      });
+      const ip = '10.71.2.1';
+      const wrong = await loginFrom(ip, f.guard.email, 'typo-1');
+      // Verified (and counted: attempt 10 → 32 s, but the running 60 s wait is never shortened).
+      expect(wrong.status).toBe(429);
+      expect(wrong.body.details.retryAfterSeconds).toBeGreaterThan(50);
+      const user = await t.prisma.user.findUniqueOrThrow({ where: { id: f.guard.id } });
+      expect(user.failedLoginCount).toBe(10);
+      // Now this client has tried: the right password must wait too.
+      expect((await loginFrom(ip, f.guard.email, FIXTURE_PASSWORD)).status).toBe(429);
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+
+  it('the per-account limit counts only clients that already failed; a clean one is never limited', async () => {
+    // Separate app: per-account limit 2/min, IP limit high.
+    const limited = await createTestApp({ login: 100, loginAccount: 2, refresh: 100, logout: 100 });
+    const f = await createTenantFixture(limited.prisma);
+    try {
+      const send = (ip: string, password: string) =>
+        request(limited.http)
+          .post('/api/v1/auth/login')
+          .set('X-Forwarded-For', ip)
+          .send({ login: f.guard.email, password });
+      // First tries of two clients are not counted (clean); their second tries are.
+      expect((await send('10.71.3.1', 'w1')).status).toBe(401);
+      expect((await send('10.71.3.2', 'w2')).status).toBe(401);
+      expect((await send('10.71.3.1', 'w3')).status).toBe(401);
+      expect((await send('10.71.3.2', 'w4')).status).toBe(401);
+      const third = await send('10.71.3.1', 'w5');
+      expect(third.status).toBe(429);
+      expect(third.body.code).toBe('RATE_LIMITED');
+      // The real guard from a clean client is not limited by them.
+      expect((await send('10.71.3.9', FIXTURE_PASSWORD)).status).toBe(200);
+    } finally {
+      await retireFixtures(limited.prisma, f);
+      await limited.app.close();
+    }
+  });
+
+  // Review #2 (ADR-030), kept for the growing delay: a parallel burst must not get around it.
+  it('a parallel burst of wrong passwords gets at most 4 verdicts of 401 and one delay episode', async () => {
+    const f = await createTenantFixture(t.prisma);
+    try {
+      const burst = 12;
+      const responses = await Promise.all(
+        Array.from({ length: burst }, (_, i) =>
+          loginFrom('10.71.4.1', f.guard.email, `Burst#Wrong${i}`),
+        ),
+      );
+      const statuses = responses.map((r) => r.status);
+      expect(statuses.every((s) => s === 401 || s === 429)).toBe(true);
+      expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(4);
+      for (const res of responses.filter((r) => r.status === 429)) {
+        expect(res.body.code).toBe('LOGIN_DELAYED');
+        expect(res.body.details.retryAfterSeconds).toBeLessThanOrEqual(2);
+      }
+      const rows = (await auditRows(t.prisma, f.tenantId)).filter((r) => r.entityId === f.guard.id);
+      expect(rows.filter((r) => r.action === 'AUTH.LOGIN_DELAYED')).toHaveLength(1);
+      // Only the free attempts plus one per wait (and the first, clean, request) are verified.
+      const verified = rows.filter(
+        (r) => r.action === 'AUTH.LOGIN_FAILED' && r.outcome === 'FAILED',
+      );
+      expect(verified.length).toBeLessThanOrEqual(6);
+      // Refusals are audited at most once per account per window.
+      const refused = rows.filter(
+        (r) => r.action === 'AUTH.LOGIN_FAILED' && r.outcome === 'DENIED',
+      );
+      expect(refused.length).toBeLessThanOrEqual(1);
+    } finally {
+      await retireFixtures(t.prisma, f);
+    }
+  });
+
+  it('the right password inside a burst signs in at most once and is audited', async () => {
     const f = await createTenantFixture(t.prisma);
     try {
       const passwords = Array.from({ length: 10 }, (_, i) =>
         i === 6 ? FIXTURE_PASSWORD : `Burst#Wrong${i}`,
       );
       const responses = await Promise.all(
-        passwords.map((password) =>
-          request(t.http).post('/api/v1/auth/login').send({ email: f.guard.email, password }),
-        ),
+        passwords.map((password) => loginFrom('10.71.5.1', f.guard.email, password)),
       );
       const ok = responses.filter((r) => r.status === 200).length;
-      const refused = responses.length - ok;
       expect(ok).toBeLessThanOrEqual(1);
-      for (const res of responses.filter((r) => r.status === 423)) {
-        expect(res.body.details.retryAfterSeconds).toBeGreaterThan(800);
+      for (const res of responses.filter((r) => r.status === 429)) {
+        expect(res.body.details.retryAfterSeconds).toBeLessThanOrEqual(300);
       }
       const rows = (await auditRows(t.prisma, f.tenantId)).filter((r) => r.entityId === f.guard.id);
-      expect(rows.filter((r) => r.action === 'AUTH.LOGIN_FAILED')).toHaveLength(refused);
       expect(rows.filter((r) => r.action === 'AUTH.LOGGED_IN')).toHaveLength(ok);
-      expect(rows.filter((r) => r.action === 'AUTH.ACCOUNT_LOCKED').length).toBeLessThanOrEqual(1);
+      expect(rows.filter((r) => r.action === 'AUTH.LOGIN_DELAYED').length).toBeLessThanOrEqual(1);
     } finally {
       await retireFixtures(t.prisma, f);
     }
   });
 
-  it('attempts above the limit fail even with the right password (attempts are counted first)', async () => {
-    const f = await createTenantFixture(t.prisma);
-    try {
-      // Five attempts of a burst already counted (still being verified): a sixth one, even with
-      // the right password, is over the limit, so it must fail and lock the account.
-      await t.prisma.user.update({ where: { id: f.guard.id }, data: { failedLoginCount: 5 } });
-      const res = await request(t.http)
-        .post('/api/v1/auth/login')
-        .send({ email: f.guard.email, password: FIXTURE_PASSWORD });
-      expect(res.status).toBe(423);
-      expect(res.body.details.retryAfterSeconds).toBeGreaterThan(800);
-      const failed = (await auditRows(t.prisma, f.tenantId)).findLast(
-        (r) => r.action === 'AUTH.LOGIN_FAILED',
-      );
-      expect(failed?.meta).toMatchObject({ reason: 'ATTEMPT_LIMIT_EXCEEDED', failedAttempts: 6 });
-    } finally {
-      await retireFixtures(t.prisma, f);
-    }
-  });
-
-  // Review #1 (BLOCKER): a shared email must not be a password oracle on a locked account.
-  it('a locked shared-email account never confirms its password (no 409 oracle)', async () => {
+  // Review #1 (BLOCKER): a shared email must not be a password oracle on a held-back account.
+  it('a held-back shared-email account never confirms its password to a client that already tried', async () => {
     const shared = `locked-${tenant.slug}@x.test`;
     const a = await createTenantFixture(t.prisma, { adminEmail: shared });
     const b = await createTenantFixture(t.prisma, { adminEmail: shared });
     try {
-      // b has a different password; a is locked. FIXTURE_PASSWORD is a's correct password.
+      // b has a different password; a is held back. FIXTURE_PASSWORD is a's correct password.
       await t.prisma.user.update({
         where: { id: b.admin.id },
         data: { passwordHash: await argon2.hash('Other#Pass99', ARGON2_OPTIONS) },
@@ -344,34 +433,36 @@ describe('POST /auth/login', () => {
         where: { id: a.admin.id },
         data: { lockedUntil: new Date(Date.now() + 10 * 60_000) },
       });
-      const send = (password: string) =>
-        request(t.http).post('/api/v1/auth/login').send({ email: shared, password });
+      const ip = '10.71.6.1';
+      const send = (password: string) => loginFrom(ip, shared, password);
 
+      // The client's first (clean) try is verified on both accounts: a wrong guess.
+      expect((await send('Wrong#Guess0')).status).toBe(401);
       const right = await send(FIXTURE_PASSWORD);
       const wrong = await send('Wrong#Guess1');
       expect(right.status).toBe(401);
       expect(right.body).toEqual(wrong.body);
       expect(right.body.code).toBe('INVALID_CREDENTIALS');
-      // The open account counts both attempts; the locked one audits both as DENIED.
+      // The open account counts all three attempts; the held-back one audits its refusal once.
       const bUser = await t.prisma.user.findUniqueOrThrow({ where: { id: b.admin.id } });
-      expect(bUser.failedLoginCount).toBe(2);
+      expect(bUser.failedLoginCount).toBe(3);
       const aDenied = (await auditRows(t.prisma, a.tenantId)).filter(
-        (r) => r.action === 'AUTH.LOGIN_FAILED' && r.entityId === a.admin.id,
+        (r) =>
+          r.action === 'AUTH.LOGIN_FAILED' && r.entityId === a.admin.id && r.outcome === 'DENIED',
       );
-      expect(aDenied).toHaveLength(2);
-      expect(aDenied.every((r) => r.outcome === 'DENIED')).toBe(true);
-      expect(aDenied[0]?.meta).toMatchObject({ reason: 'ACCOUNT_LOCKED' });
+      expect(aDenied).toHaveLength(1);
+      expect(aDenied[0]?.meta).toMatchObject({ reason: 'LOGIN_DELAYED' });
 
-      // Both locked: 423 whatever the password, never 409.
+      // Both held back: 429 whatever the password, never 409.
       await t.prisma.user.update({
         where: { id: b.admin.id },
         data: { lockedUntil: new Date(Date.now() + 5 * 60_000) },
       });
       for (const password of [FIXTURE_PASSWORD, 'Other#Pass99', 'Wrong#Guess2']) {
         const res = await send(password);
-        expect(res.status).toBe(423);
-        expect(res.body.code).toBe('ACCOUNT_LOCKED');
-        // Earliest unlock (b, ~5 min), not a's 10 min.
+        expect(res.status).toBe(429);
+        expect(res.body.code).toBe('LOGIN_DELAYED');
+        // Earliest end (b, ~5 min), not a's 10 min.
         expect(res.body.details.retryAfterSeconds).toBeLessThanOrEqual(300);
       }
     } finally {

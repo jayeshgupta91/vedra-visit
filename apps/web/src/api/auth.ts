@@ -12,7 +12,7 @@ import { apiRequest, refreshCoordinator, tokenStore } from './client';
 /**
  * `POST /auth/login`: email or mobile number + password (+ organisation after TENANT_REQUIRED). Stores the access token on success.
  *
- * @throws ApiRequestError INVALID_CREDENTIALS (401), TENANT_REQUIRED (409), ACCOUNT_LOCKED (423), RATE_LIMITED (429).
+ * @throws ApiRequestError INVALID_CREDENTIALS (401), TENANT_REQUIRED (409), LOGIN_DELAYED (429, growing delay), RATE_LIMITED (429).
  */
 export async function login(body: LoginRequestInput): Promise<AuthTokenResponse> {
   const session = await apiRequest<AuthTokenResponse>('/auth/login', {

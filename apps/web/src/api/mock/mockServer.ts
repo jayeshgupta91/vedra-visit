@@ -4,7 +4,7 @@
  *
  * DEV ONLY. A fetch-compatible implementation of the Step 1 API contract (ROADMAP §3.1):
  * login (email or mobile number + password), refresh, logout, /me, /health, with the contract error codes
- * (INVALID_CREDENTIALS 401, TENANT_REQUIRED 409, ACCOUNT_LOCKED 423, RATE_LIMITED 429, VALIDATION_FAILED 400).
+ * (INVALID_CREDENTIALS 401, TENANT_REQUIRED 409, LOGIN_DELAYED 429, RATE_LIMITED 429, VALIDATION_FAILED 400).
  * It lets the whole UI be clicked through before the real auth module exists (wave 3).
  *
  * How it stands in for the real server:
@@ -145,8 +145,11 @@ export function createMockFetch(options: MockFetchOptions = {}) {
   /** Shared wrong-credentials / lockout bookkeeping. */
   const checkAttempt = (identity: string, ok: boolean): Response | null => {
     const count = failures.get(identity) ?? 0;
+    // Like the API's growing delay (ADR-047), simplified to a fixed 30 s answer.
     if (count >= MAX_FAILURES) {
-      return error(423, ErrorCode.ACCOUNT_LOCKED, 'Too many failed attempts. Try again later.');
+      return error(429, ErrorCode.LOGIN_DELAYED, 'Too many wrong passwords.', {
+        retryAfterSeconds: 30,
+      });
     }
     if (!ok) {
       failures.set(identity, count + 1);
@@ -188,7 +191,9 @@ export function createMockFetch(options: MockFetchOptions = {}) {
         return error(429, ErrorCode.RATE_LIMITED, 'Too many requests');
       }
       if (login === 'locked@demo.local') {
-        return error(423, ErrorCode.ACCOUNT_LOCKED, 'Account locked');
+        return error(429, ErrorCode.LOGIN_DELAYED, 'Too many wrong passwords.', {
+          retryAfterSeconds: 240,
+        });
       }
       // The login is an email or the normalised 10-digit mobile (the schema did that).
       const account = MOCK_ACCOUNTS.find((a) =>

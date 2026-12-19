@@ -29,6 +29,8 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
       return 'error.TENANT_REQUIRED';
     case 'ACCOUNT_LOCKED':
       return 'error.ACCOUNT_LOCKED';
+    case 'LOGIN_DELAYED':
+      return 'error.LOGIN_DELAYED';
     case 'RATE_LIMITED':
       return 'error.RATE_LIMITED';
     case 'VALIDATION_FAILED':
@@ -174,6 +176,19 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     default:
       return 'error.UNKNOWN';
   }
+}
+
+/**
+ * Seconds until the next sign-in try is allowed, from a 429 LOGIN_DELAYED (growing delay after
+ * wrong passwords, ADR-047).
+ *
+ * @param error - Anything thrown by the login call.
+ * @returns Whole seconds (at least 1), or null when the error is not a login delay.
+ */
+export function loginDelaySeconds(error: unknown): number | null {
+  if (!(error instanceof ApiRequestError) || error.code !== 'LOGIN_DELAYED') return null;
+  const seconds = (error.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+  return typeof seconds === 'number' && seconds > 0 ? Math.ceil(seconds) : 1;
 }
 
 /** Seconds to wait when a 429 does not say how long (the server's windows are one minute). */

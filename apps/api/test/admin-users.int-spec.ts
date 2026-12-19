@@ -9,7 +9,8 @@
  *     duplicate email / mobile → 409 EMAIL_TAKEN / PHONE_TAKEN; unknown site → 400; SUPER_ADMIN
  *     is not listed; own deactivation and own role change → 409 CANNOT_MODIFY_SELF;
  *     deactivation ends sessions and reactivation restores login; password reset; a password
- *     needs an email or a mobile; removing both clears the password; unlock after a lockout;
+ *     needs an email or a mobile; removing both clears the password; unlock clears the growing
+ *     sign-in delay (ADR-047);
  *   - "Receives visitors": the HOST role forces it (host record created, code made up when
  *     none given, the host in the gate's picker); a director (ADMIN + receives visitors) gets
  *     admin permissions AND the employeeId on /me; switching it off deactivates the host record
@@ -308,9 +309,16 @@ describe('users', () => {
     expect(weak.status).toBe(400);
   });
 
-  it('unlock clears a lockout after failed logins', async () => {
+  it('unlock clears the growing delay after failed logins (ADR-047)', async () => {
     for (let i = 0; i < 5; i += 1) await signIn(staffEmail, 'wrong-password-1');
-    expect((await signIn(staffEmail, NEW_PASSWORD)).status).toBe(423);
+    // An attacker kept going: the wait is at its cap (the first wait alone is only 1 s).
+    await t.prisma.user.update({
+      where: { id: staff.id },
+      data: { lockedUntil: new Date(Date.now() + 5 * 60_000) },
+    });
+    const held = await signIn(staffEmail, NEW_PASSWORD);
+    expect(held.status).toBe(429);
+    expect(held.body.code).toBe('LOGIN_DELAYED');
     const listed = (await get(`/admin/users?search=${staffEmail}`)).body as AdminUserListResponse;
     expect(listed.items[0]?.isLocked).toBe(true);
     expect((await post(`/admin/users/${staff.id}/unlock`, {})).status).toBe(204);

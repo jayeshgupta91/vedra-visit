@@ -13,6 +13,12 @@
  * RequestContext and the session is created through the tenant-scoped client.
  *
  * Error responses never say which part of the credentials was wrong (401 INVALID_CREDENTIALS).
+ *
+ * Wrong passwords (SECURITY_PLAN A6, ADR-047): no account lock any more, a growing delay instead
+ * (lockout.ts): 429 LOGIN_DELAYED while the wait runs, except for a client that has not tried
+ * this sign-in without success (the real guard at the gate is never locked out by someone else).
+ * Session lifetime (A13): a session ends `auth.sessionMaxDays` after the password was entered,
+ * however often it is refreshed (`refresh_tokens.session_started_at`).
  */
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -26,9 +32,10 @@ import {
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
-import { PUBLIC_ACTOR, RequestContext } from '../../common/context/request-context.js';
+import { RequestContext } from '../../common/context/request-context.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
+import { BoundedDedupe } from '../../common/rate-limit/bounded-dedupe.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ConfigService } from '../config/config.service.js';
@@ -40,7 +47,13 @@ import {
   REFRESH_REUSE_GRACE_SECONDS,
 } from './auth.constants.js';
 import { PasswordHasher, RefreshTokenCrypto } from './credentials.js';
-import { evaluateFailedAttempt, isLocked, lockRemainingSeconds } from './lockout.js';
+import {
+  LOGIN_FAILURES,
+  backoffSeconds,
+  delayRemainingSeconds,
+  isLocked,
+  loginFailureKey,
+} from './lockout.js';
 
 /** Claims of an Entry Gate access token. */
 export interface AccessTokenClaims {
@@ -87,6 +100,25 @@ const CANDIDATE_SELECT = {
  */
 const MAX_EMAIL_CANDIDATES = 5;
 
+/** One DENIED audit row per account per this window for attempts refused during the wait (A6). */
+const DELAYED_AUDIT_DEDUPE_MS = 10 * 60_000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Outcome of reserving a login attempt ({@link AuthService.reserveAttempt}). */
+type AttemptSlot =
+  /** Counted: `attempt` is its number; `nextTryAt` the wait it set (or an older one), if any. */
+  | { attempt: number; nextTryAt: Date | null; delayedUntil: null }
+  /** Refused without counting: the account's wait runs until `delayedUntil`. */
+  | { attempt: 0; nextTryAt: null; delayedUntil: Date };
+
+/** Who is trying: the registry key of (identifier, client IP) and whether it is clean (A6). */
+interface LoginClient {
+  key: string;
+  /** True when this client has not tried this sign-in without success: it may try while delayed. */
+  clean: boolean;
+}
+
 /** Raised inside a rotation transaction when another request rotated the token first. */
 class RotationConflict extends Error {}
 
@@ -115,33 +147,60 @@ export class AuthService {
     private readonly config: ConfigService,
   ) {}
 
+  /** Suppresses repeated DENIED rows for attempts refused during the wait (bounded map). */
+  private readonly delayedDedupe = new BoundedDedupe();
+
   /**
-   * The tenant's lockout policy (`auth.lockout.maxAttempts`, `auth.lockout.minutes`; defaults
-   * 5 / 15). Resolved with an explicit tenant because login runs before authentication.
+   * The tenant's growing-delay policy (`auth.lockout.maxAttempts`, `auth.lockout.maxDelayMinutes`;
+   * defaults 5 / 5). Resolved with an explicit tenant because login runs before authentication.
    */
   private async lockoutPolicy(tenantId: string): Promise<LockoutPolicy> {
-    const [maxAttempts, lockMinutes] = await Promise.all([
+    const [maxAttempts, maxDelayMinutes] = await Promise.all([
       this.config.resolve('auth.lockout.maxAttempts', { tenantId }),
-      this.config.resolve('auth.lockout.minutes', { tenantId }),
+      this.config.resolve('auth.lockout.maxDelayMinutes', { tenantId }),
     ]);
-    return { maxAttempts, lockMinutes };
+    return { maxAttempts, maxDelayMinutes };
   }
 
   /**
-   * Expiry of a new refresh token: now + `auth.sessionDays` (default 7). Sliding: each rotation
-   * issues a token valid this long again, so a device used at least that often stays signed in.
-   * The key has a ROLE scope: resolved for the user's single role, falling back to the tenant
-   * value or the default. Used by the login and by every refresh rotation.
+   * Session lengths for a user: `auth.sessionDays` (sliding, default 7) and
+   * `auth.sessionMaxDays` (absolute since the password was entered, default 30; the seed and the
+   * `session_max_age` migration give the GUARD role 90). Both keys have a ROLE scope: resolved
+   * for the user's single role, falling back to the tenant value or the default.
    *
    * @param tenantId - Explicit tenant (login runs before the request has a principal).
    * @param roleCode - The user's role code (a user has exactly one role).
-   * @param now      - Clock.
    */
-  private async refreshExpiry(tenantId: string, roleCode: string, now: Date): Promise<Date> {
+  private async sessionLimits(
+    tenantId: string,
+    roleCode: string,
+  ): Promise<{ days: number; maxDays: number }> {
     // Explicit scope with the role and no site/gate: the session belongs to the user, not to
-    // the device, so a gate or site override must never change it (the key has no such scope).
-    const days = await this.config.resolve('auth.sessionDays', { tenantId, roleCode });
-    return new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+    // the device, so a gate or site override must never change it (the keys have no such scope).
+    const [days, maxDays] = await Promise.all([
+      this.config.resolve('auth.sessionDays', { tenantId, roleCode }),
+      this.config.resolve('auth.sessionMaxDays', { tenantId, roleCode }),
+    ]);
+    return { days, maxDays };
+  }
+
+  /**
+   * Expiry of a new refresh token: now + `auth.sessionDays` (sliding: each rotation issues a
+   * token valid this long again), but never after the session's absolute end (A13), so the
+   * cookie itself dies then. Used by the login and by every refresh rotation.
+   *
+   * @param limits           - {@link sessionLimits}.
+   * @param now              - Clock.
+   * @param sessionStartedAt - When the password was entered.
+   */
+  private refreshExpiry(
+    limits: { days: number; maxDays: number },
+    now: Date,
+    sessionStartedAt: Date,
+  ): Date {
+    const sliding = now.getTime() + limits.days * DAY_MS;
+    const absolute = sessionStartedAt.getTime() + limits.maxDays * DAY_MS;
+    return new Date(Math.min(sliding, absolute));
   }
 
   /**
@@ -150,7 +209,7 @@ export class AuthService {
    * @param dto - Validated body: `login` is a lower-cased email or 10 mobile digits; optional
    *              tenantSlug (only needed after 409 TENANT_REQUIRED).
    * @returns The new session.
-   * @throws 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED, 423 ACCOUNT_LOCKED.
+   * @throws 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED, 429 LOGIN_DELAYED (A6).
    */
   async passwordLogin(dto: LoginRequest): Promise<IssuedSession> {
     const identifier: Prisma.UserWhereInput = isEmailLogin(dto.login)
@@ -177,8 +236,14 @@ export class AuthService {
       this.logger.warn('Password login failed: no active account for the email or mobile');
       throw invalidCredentials();
     }
-    if (candidates.length === 1) return this.authenticate(only, dto.password);
-    return this.ambiguousLogin(candidates, dto.password);
+    // A6: is this client clean for this sign-in? Read and marked in one synchronous step (no
+    // await in between), so of a parallel burst from one address only the first is clean.
+    const key = loginFailureKey(dto.login, RequestContext.get().ip);
+    const nowMs = Date.now();
+    const client: LoginClient = { key, clean: LOGIN_FAILURES.isClean(key, nowMs) };
+    LOGIN_FAILURES.recordAttempt(key, nowMs);
+    if (candidates.length === 1) return this.authenticate(only, dto.password, client);
+    return this.ambiguousLogin(candidates, dto.password, client);
   }
 
   /**
@@ -216,11 +281,21 @@ export class AuthService {
       await this.revokeFamily(token.familyId, token.userId, 'USER_INACTIVE', now);
       throw sessionExpired();
     }
+    const limits = await this.sessionLimits(token.tenantId, user.role.code);
+    // A13: the absolute lifetime counts from the password, not from the last refresh. Normally
+    // the cookie has already expired by then (refreshExpiry); this catches tokens issued before
+    // an admin shortened `auth.sessionMaxDays`. Audited once (only when something is revoked).
+    if (token.sessionStartedAt.getTime() + limits.maxDays * DAY_MS <= now.getTime()) {
+      await this.revokeFamily(token.familyId, token.userId, 'SESSION_MAX_AGE', now, {
+        maxDays: limits.maxDays,
+      });
+      throw sessionExpired();
+    }
 
     // Deterministic successor (ADR-019): a replay inside the grace window returns this same
     // token, so concurrent requests all set one identical cookie.
     const next = this.tokens.successorOf(raw);
-    const expiresAt = await this.refreshExpiry(token.tenantId, user.role.code, now);
+    const expiresAt = this.refreshExpiry(limits, now, token.sessionStartedAt);
     try {
       await this.db.client.$transaction(async (tx) => {
         const nextId = uuidv7();
@@ -238,6 +313,7 @@ export class AuthService {
             userId: user.id,
             tokenHash: next.hash,
             familyId: token.familyId,
+            sessionStartedAt: token.sessionStartedAt,
             expiresAt,
             ...clientFacts(),
           },
@@ -343,60 +419,87 @@ export class AuthService {
   /**
    * Checks the secret of one identified account and starts a session or records the failure.
    *
-   * Lockout under concurrency (review #2, ADR-030): the attempt is counted BEFORE the secret is
-   * verified ({@link reserveAttempt}), atomically and only while the account is unlocked. So a
-   * parallel burst can't get more than the policy's maxAttempts verifications that may lead to
-   * a session: an attempt numbered above the limit is refused (and locks the account) whatever
-   * its secret. The argon2 verification always runs, so timing doesn't reveal the lock.
+   * Growing delay under concurrency (A6, ADR-047; counting first as in ADR-030): the attempt is
+   * counted BEFORE the secret is verified ({@link reserveAttempt}), atomically, and from the
+   * delay threshold on the same statement sets the wait for the next try. So of a parallel burst
+   * only the free attempts plus one per wait are ever verified; the others are refused with
+   * 429 LOGIN_DELAYED. The argon2 verification always runs, so timing doesn't depend on the path.
    */
-  private async authenticate(user: LoginCandidate, secret: string): Promise<IssuedSession> {
+  private async authenticate(
+    user: LoginCandidate,
+    secret: string,
+    client: LoginClient,
+  ): Promise<IssuedSession> {
     const method: LoginMethod = 'PASSWORD';
     const now = new Date();
-    const slot = await this.reserveAttempt(user, now);
+    const policy = await this.lockoutPolicy(user.tenantId);
+    const slot = await this.reserveAttempt(user, now, policy, client.clean);
     const valid = await this.hasher.verify(user.passwordHash, secret);
 
-    if (slot.lockedUntil) {
-      await this.recordLockedAttempt(user, method);
-      throw accountLocked(slot.lockedUntil, now);
+    if (slot.delayedUntil) {
+      await this.recordDelayedAttempt(user, method, now);
+      throw loginDelayed(slot.delayedUntil, now);
     }
-    const policy = await this.lockoutPolicy(user.tenantId);
-    if (!valid || slot.attempt > policy.maxAttempts) {
-      const decision = await this.registerFailure(user, method, slot.attempt, now, policy);
-      if (decision.lockedUntil) throw accountLocked(decision.lockedUntil, now);
+    if (!valid) {
+      await this.registerFailure(user, method, slot.attempt, now, policy);
+      // From the threshold on, say how long to wait instead of a bare 401.
+      if (slot.nextTryAt && isLocked(slot.nextTryAt, now)) throw loginDelayed(slot.nextTryAt, now);
       throw invalidCredentials();
     }
+    LOGIN_FAILURES.clear(client.key);
     return this.startSession(user, method, now);
   }
 
   /**
-   * Counts a login attempt before its secret is checked: one atomic
-   * `UPDATE … SET failed_login_count = failed_login_count + 1 … WHERE not locked RETURNING`.
-   * Row-level locking makes concurrent attempts get distinct numbers 1, 2, 3, … A success
-   * resets the counter afterwards (startSession); a failure keeps the count it reserved.
+   * Counts a login attempt before its secret is checked, in one atomic statement:
+   * `UPDATE … SET failed_login_count = failed_login_count + 1, locked_until = <wait> … WHERE
+   * <no wait running, or the client is clean> RETURNING`. Row-level locking gives concurrent
+   * attempts distinct numbers 1, 2, 3 … From attempt number `maxAttempts` on, the same statement
+   * sets `locked_until` to now + 2^(n − maxAttempts) s, capped at `maxDelayMinutes` (the SQL
+   * mirrors {@link backoffSeconds}; never shortening a longer wait already set). A success resets
+   * both afterwards (startSession); a failure keeps them.
    *
-   * @returns `attempt` = this attempt's number since the last reset, or the lock end when the
-   *          account is locked (nothing was counted then).
+   * @param clean - The client has not tried this sign-in without success: it may try (once)
+   *                while the wait runs, so nobody can keep the real user out (A6).
+   * @returns The attempt's number and the wait now in force, or the end of the running wait
+   *          when the attempt was refused (nothing was counted then).
    */
   private async reserveAttempt(
     user: LoginCandidate,
     now: Date,
-  ): Promise<{ attempt: number; lockedUntil: null } | { attempt: 0; lockedUntil: Date }> {
-    // Two tries: if the lock expires between the refused UPDATE and the SELECT, the second
+    policy: LockoutPolicy,
+    clean: boolean,
+  ): Promise<AttemptSlot> {
+    const capSeconds = policy.maxDelayMinutes * 60;
+    // Two tries: if the wait expires between the refused UPDATE and the SELECT, the second
     // UPDATE succeeds. A third outcome is only possible for a deleted row.
     for (let i = 0; i < 2; i++) {
       // Base client with an explicit tenant_id: the request is not authenticated yet.
-      const [row] = await this.prisma.$queryRaw<Array<{ failed_login_count: number }>>(Prisma.sql`
-        UPDATE users SET failed_login_count = failed_login_count + 1
+      const [row] = await this.prisma.$queryRaw<
+        Array<{ failed_login_count: number; locked_until: Date | null }>
+      >(Prisma.sql`
+        UPDATE users
+           SET failed_login_count = failed_login_count + 1,
+               locked_until = CASE
+                 WHEN failed_login_count + 1 >= ${policy.maxAttempts}::int THEN GREATEST(
+                   COALESCE(locked_until, ${now}::timestamptz),
+                   ${now}::timestamptz + make_interval(secs => LEAST(
+                     power(2, LEAST(failed_login_count + 1 - ${policy.maxAttempts}::int, 30)),
+                     ${capSeconds}::int)))
+                 ELSE locked_until
+               END
          WHERE id = ${user.id}::uuid AND tenant_id = ${user.tenantId}::uuid
-           AND (locked_until IS NULL OR locked_until <= ${now}::timestamptz)
-        RETURNING failed_login_count`);
-      if (row) return { attempt: row.failed_login_count, lockedUntil: null };
+           AND (locked_until IS NULL OR locked_until <= ${now}::timestamptz OR ${clean}::boolean)
+        RETURNING failed_login_count, locked_until`);
+      if (row) {
+        return { attempt: row.failed_login_count, nextTryAt: row.locked_until, delayedUntil: null };
+      }
       const current = await this.prisma.user.findFirst({
         where: { id: user.id, tenantId: user.tenantId },
         select: { lockedUntil: true },
       });
       if (current?.lockedUntil && isLocked(current.lockedUntil, now)) {
-        return { attempt: 0, lockedUntil: current.lockedUntil };
+        return { attempt: 0, nextTryAt: null, delayedUntil: current.lockedUntil };
       }
       if (!current) break;
     }
@@ -404,8 +507,17 @@ export class AuthService {
     throw invalidCredentials();
   }
 
-  /** Audits an attempt on a locked account (refused whatever the secret was). */
-  private async recordLockedAttempt(user: LoginCandidate, method: LoginMethod): Promise<void> {
+  /**
+   * Audits an attempt refused because the wait runs (whatever the secret was), at most once per
+   * account per {@link DELAYED_AUDIT_DEDUPE_MS}: these attempts are not verified, so a flood of
+   * them must not flood the trail. No personal data: the account id and the reason only.
+   */
+  private async recordDelayedAttempt(
+    user: LoginCandidate,
+    method: LoginMethod,
+    now: Date,
+  ): Promise<void> {
+    if (!this.delayedDedupe.shouldRecord(user.id, DELAYED_AUDIT_DEDUPE_MS, now.getTime())) return;
     await this.audit.recordOutcome({
       tenantId: user.tenantId,
       action: 'AUTH.LOGIN_FAILED',
@@ -413,21 +525,18 @@ export class AuthService {
       entity: 'User',
       entityId: user.id,
       entityLabel: userAuditLabel(user),
-      meta: { method, reason: 'ACCOUNT_LOCKED' },
+      meta: { method, reason: 'LOGIN_DELAYED' },
     });
   }
 
   /**
-   * Records a failed attempt (already counted by {@link reserveAttempt}) and, at the threshold,
-   * locks the account, in one transaction with the `AUTH.LOGIN_FAILED` (and
-   * `AUTH.ACCOUNT_LOCKED`) audit rows. The user row is locked `FOR UPDATE` first, so of several
-   * concurrent attempts at or above the threshold exactly one sets the lock; the others see it
-   * and are recorded as DENIED (ACCOUNT_LOCKED). Uses the base client with an explicit tenantId
-   * because the request is not authenticated (no context tenant), and the ambiguous-email case
-   * touches several tenants in one request.
+   * Records a verified wrong password (already counted by {@link reserveAttempt}) as
+   * `AUTH.LOGIN_FAILED`, with the wait it set; the attempt that starts the growing delay also
+   * records `AUTH.LOGIN_DELAYED`, once per episode (the counter only resets on a success or an
+   * admin unlock). One transaction, base client with an explicit tenantId: the request is not
+   * authenticated, and the ambiguous-email case touches several tenants in one request.
    *
-   * @param attempt - The attempt number reserved for this request. Above maxAttempts the
-   *                  attempt fails whatever the secret (`reason: ATTEMPT_LIMIT_EXCEEDED`).
+   * @param attempt - The attempt number reserved for this request.
    */
   private async registerFailure(
     user: LoginCandidate,
@@ -435,25 +544,10 @@ export class AuthService {
     attempt: number,
     now: Date,
     policy: LockoutPolicy,
-  ): Promise<{ lockedUntil: Date | null }> {
-    return this.prisma.$transaction(async (tx) => {
+  ): Promise<void> {
+    const delaySeconds = backoffSeconds(attempt, policy);
+    await this.prisma.$transaction(async (tx) => {
       const target = { entity: 'User', entityId: user.id, entityLabel: userAuditLabel(user) };
-      const [row] = await tx.$queryRaw<Array<{ locked_until: Date | null }>>(Prisma.sql`
-        SELECT locked_until FROM users
-         WHERE id = ${user.id}::uuid AND tenant_id = ${user.tenantId}::uuid
-         FOR UPDATE`);
-      if (row?.locked_until && isLocked(row.locked_until, now)) {
-        // A concurrent attempt of the same burst locked the account first.
-        await this.audit.record(tx, {
-          tenantId: user.tenantId,
-          action: 'AUTH.LOGIN_FAILED',
-          outcome: Outcome.DENIED,
-          ...target,
-          meta: { method, reason: 'ACCOUNT_LOCKED' },
-        });
-        return { lockedUntil: row.locked_until };
-      }
-      const decision = evaluateFailedAttempt(attempt, now, policy);
       await this.audit.record(tx, {
         tenantId: user.tenantId,
         action: 'AUTH.LOGIN_FAILED',
@@ -461,29 +555,26 @@ export class AuthService {
         ...target,
         meta: {
           method,
-          reason: attempt > policy.maxAttempts ? 'ATTEMPT_LIMIT_EXCEEDED' : 'INVALID_CREDENTIALS',
+          reason: 'INVALID_CREDENTIALS',
           failedAttempts: attempt,
+          ...(delaySeconds > 0 ? { delaySeconds } : {}),
         },
       });
-      if (decision.lock) {
-        await tx.user.update({
-          where: { id: user.id, tenantId: user.tenantId },
-          data: { lockedUntil: decision.lockedUntil, failedLoginCount: 0 },
-        });
+      if (attempt === policy.maxAttempts) {
         await this.audit.record(tx, {
           tenantId: user.tenantId,
-          action: 'AUTH.ACCOUNT_LOCKED',
+          action: 'AUTH.LOGIN_DELAYED',
           outcome: Outcome.DENIED,
           ...target,
           meta: {
             method,
             failedAttempts: attempt,
-            lockMinutes: policy.lockMinutes,
-            lockedUntil: decision.lockedUntil,
+            delaySeconds,
+            maxDelayMinutes: policy.maxDelayMinutes,
+            at: now.toISOString(),
           },
         });
       }
-      return { lockedUntil: decision.lockedUntil };
     });
   }
 
@@ -493,12 +584,12 @@ export class AuthService {
    * owns at least one account but not which one is meant: refuse with 409 so the client asks
    * for the organisation code. Never logs in on a guess.
    *
-   * Locked accounts never count as a match (review finding #1): otherwise a correct password
-   * on a locked account would still answer 409 while wrong ones answer 401, and since failures
-   * on locked accounts aren't counted, the lockout would never stop the guessing. Every
-   * candidate is still verified, so timing doesn't depend on which accounts are locked.
+   * An account whose wait runs (and this client is not clean for it) never counts as a match
+   * (review finding #1): otherwise a correct password would still answer 409 while wrong ones
+   * answer 401, and the delay would never stop the guessing. Every candidate is still verified,
+   * so timing doesn't depend on which accounts are held back.
    *
-   * Every attempt is counted on every unlocked candidate before verification, as in
+   * Every attempt is counted on every candidate it may try before verification, as in
    * {@link authenticate} (review #2). Candidates the password does not match get an ordinary
    * failure (also when another candidate matches, so guessing across tenants is bounded too).
    * A matched candidate's attempt stays counted: a 409 is not a session, and the next login
@@ -508,46 +599,39 @@ export class AuthService {
   private async ambiguousLogin(
     candidates: LoginCandidate[],
     password: string,
+    client: LoginClient,
   ): Promise<IssuedSession> {
     const now = new Date();
     const open: Array<{
       candidate: LoginCandidate;
       attempt: number;
+      nextTryAt: Date | null;
       valid: boolean;
       policy: LockoutPolicy;
     }> = [];
-    const locked: Array<{ candidate: LoginCandidate; lockedUntil: Date }> = [];
+    const delayed: Array<{ candidate: LoginCandidate; delayedUntil: Date }> = [];
     for (const candidate of candidates) {
-      const slot = await this.reserveAttempt(candidate, now);
+      // Each candidate is in its own tenant, with its own policy.
+      const policy = await this.lockoutPolicy(candidate.tenantId);
+      const slot = await this.reserveAttempt(candidate, now, policy, client.clean);
       const valid = await this.hasher.verify(candidate.passwordHash, password);
-      if (slot.lockedUntil) locked.push({ candidate, lockedUntil: slot.lockedUntil });
-      else {
-        // Each candidate is in its own tenant, with its own lockout policy.
-        const policy = await this.lockoutPolicy(candidate.tenantId);
-        open.push({ candidate, attempt: slot.attempt, valid, policy });
-      }
+      if (slot.delayedUntil) delayed.push({ candidate, delayedUntil: slot.delayedUntil });
+      else
+        open.push({ candidate, attempt: slot.attempt, nextTryAt: slot.nextTryAt, valid, policy });
     }
-    // Attempts on a locked account are refused and audited whatever the password was.
-    for (const { candidate } of locked) await this.recordLockedAttempt(candidate, 'PASSWORD');
-    const lockEnds = locked.map((l) => l.lockedUntil);
-    // An attempt above the limit fails whatever the password (see authenticate()).
-    const isMatch = (o: (typeof open)[number]): boolean =>
-      o.valid && o.attempt <= o.policy.maxAttempts;
-    const matches = open.filter(isMatch).map((o) => o.candidate);
-    for (const o of open.filter((x) => !isMatch(x))) {
-      const decision = await this.registerFailure(
-        o.candidate,
-        'PASSWORD',
-        o.attempt,
-        now,
-        o.policy,
-      );
-      if (decision.lockedUntil) lockEnds.push(decision.lockedUntil);
+    // Attempts refused by a running wait are audited (deduplicated) whatever the password was.
+    for (const { candidate } of delayed)
+      await this.recordDelayedAttempt(candidate, 'PASSWORD', now);
+    const waits = delayed.map((d) => d.delayedUntil);
+    const matches = open.filter((o) => o.valid).map((o) => o.candidate);
+    for (const o of open.filter((x) => !x.valid)) {
+      await this.registerFailure(o.candidate, 'PASSWORD', o.attempt, now, o.policy);
+      if (o.nextTryAt && isLocked(o.nextTryAt, now)) waits.push(o.nextTryAt);
     }
     if (matches.length === 0) {
-      // Every account is locked now: same 423 as a single locked account, with the earliest
-      // time one of them becomes usable again.
-      if (lockEnds.length === candidates.length) throw accountLocked(earliest(lockEnds), now);
+      // Every account is held back now: the same 429 as a single account, with the earliest
+      // time one of them can be tried again.
+      if (waits.length === candidates.length) throw loginDelayed(earliest(waits), now);
       throw invalidCredentials();
     }
     for (const match of matches) {
@@ -570,8 +654,10 @@ export class AuthService {
   }
 
   /**
-   * Successful credentials: reset the lockout, open a token family and record
-   * `AUTH.LOGGED_IN`, all in one tenant-scoped transaction.
+   * Successful credentials: reset the attempt counter and the wait, open a token family (its
+   * `session_started_at` = now, A13) and record `AUTH.LOGGED_IN`, all in one tenant-scoped
+   * transaction. The attempt was admitted by {@link reserveAttempt}, so the reset is
+   * unconditional (a wait set by this same attempt, or by a parallel wrong one, ends here).
    */
   private async startSession(
     candidate: LoginCandidate,
@@ -585,22 +671,13 @@ export class AuthService {
 
     const token = this.tokens.generate();
     const familyId = uuidv7();
-    const expiresAt = await this.refreshExpiry(candidate.tenantId, user.role.code, now);
-    const lockedMeanwhile = await this.db.client.$transaction(async (tx) => {
-      // Conditional on "not locked": a parallel failing request of the same burst may have
-      // locked the account after this attempt was counted; the lock wins.
-      const { count } = await tx.user.updateMany({
-        where: { id: user.id, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
+    const limits = await this.sessionLimits(candidate.tenantId, user.role.code);
+    const expiresAt = this.refreshExpiry(limits, now, now);
+    await this.db.client.$transaction(async (tx) => {
+      await tx.user.updateMany({
+        where: { id: user.id },
         data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: now },
       });
-      if (count !== 1) {
-        const row = await tx.user.findFirst({
-          where: { id: user.id },
-          select: { lockedUntil: true },
-        });
-        // Nothing was written in this transaction, so returning (not throwing) is safe.
-        return { refused: true as const, lockedUntil: row?.lockedUntil ?? null };
-      }
       await tx.refreshToken.create({
         data: {
           id: uuidv7(),
@@ -608,6 +685,7 @@ export class AuthService {
           userId: user.id,
           tokenHash: token.hash,
           familyId,
+          sessionStartedAt: now,
           expiresAt,
           ...clientFacts(),
         },
@@ -619,18 +697,7 @@ export class AuthService {
         entityLabel: userAuditLabel(user),
         meta: { method, sessionId: familyId },
       });
-      return { refused: false as const, lockedUntil: null };
     });
-    if (lockedMeanwhile.refused) {
-      // Review #2: this used to be an unaudited 423 with a made-up 60 s. It is now the real
-      // lock end, audited like any attempt on a locked account (as the anonymous caller: no
-      // session was opened).
-      RequestContext.setActor({ ...PUBLIC_ACTOR });
-      const { lockedUntil } = lockedMeanwhile;
-      if (!lockedUntil || !isLocked(lockedUntil, now)) throw invalidCredentials();
-      await this.recordLockedAttempt(candidate, method);
-      throw accountLocked(lockedUntil, now);
-    }
     return this.issue(user, familyId, token.raw, expiresAt);
   }
 
@@ -732,12 +799,18 @@ export class AuthService {
     return count;
   }
 
-  /** Revokes a family for a non-security reason (e.g. the user was deactivated). */
+  /**
+   * Revokes a family for a non-theft reason (the user was deactivated, the session reached its
+   * absolute lifetime) and records `AUTH.SESSION_REVOKED` when something was revoked.
+   *
+   * @param extra - Additional non-personal meta (e.g. `maxDays`).
+   */
   private async revokeFamily(
     familyId: string,
     userId: string,
     reason: string,
     now: Date,
+    extra: Record<string, number | string> = {},
   ): Promise<void> {
     await this.db.client.$transaction(async (tx) => {
       const { count } = await tx.refreshToken.updateMany({
@@ -749,7 +822,7 @@ export class AuthService {
         action: 'AUTH.SESSION_REVOKED',
         entity: 'User',
         entityId: userId,
-        meta: { sessionId: familyId, reason },
+        meta: { sessionId: familyId, reason, ...extra },
       });
     });
   }
@@ -782,12 +855,16 @@ function invalidCredentials(): AppException {
   );
 }
 
-function accountLocked(lockedUntil: Date, now: Date): AppException {
-  const retryAfterSeconds = lockRemainingSeconds(lockedUntil, now);
+/**
+ * 429 LOGIN_DELAYED (A6): too many wrong passwords in a row; the next try is allowed after
+ * `details.retryAfterSeconds` (the controller also sets the Retry-After header).
+ */
+function loginDelayed(until: Date, now: Date): AppException {
+  const retryAfterSeconds = delayRemainingSeconds(until, now);
   return new AppException(
-    HttpStatus.LOCKED,
-    ErrorCode.ACCOUNT_LOCKED,
-    `Too many failed attempts. Try again in ${Math.ceil(retryAfterSeconds / 60)} minute(s).`,
+    HttpStatus.TOO_MANY_REQUESTS,
+    ErrorCode.LOGIN_DELAYED,
+    `Too many wrong passwords. Try again in ${retryAfterSeconds} second(s).`,
     { retryAfterSeconds },
   );
 }

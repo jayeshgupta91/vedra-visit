@@ -15,7 +15,7 @@
  * worked is remembered in localStorage (`eg.tenant`, not personal data) and sent with every later
  * sign-in on this device. Input is validated with the shared `LoginRequestSchema` (lazy-loaded on
  * submit). Errors come from the contract error code and are shown in plain language
- * (INVALID_CREDENTIALS, ACCOUNT_LOCKED, RATE_LIMITED, network). After login the user lands in the
+ * (INVALID_CREDENTIALS, LOGIN_DELAYED with the wait, RATE_LIMITED, network). After login the user lands in the
  * area their role allows (auth/roles.ts), or back on the page they wanted when it is in the same
  * area.
  *
@@ -29,7 +29,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router';
 import type { AuthUser } from '@entrygate/shared';
 import { loadContracts } from '@/api/contracts';
 import { ApiRequestError } from '@/api/client';
-import { errorLabelKey } from '@/api/errors';
+import { errorLabelKey, loginDelaySeconds } from '@/api/errors';
 import { useMockHint } from '@/api/mockHint';
 import { useAuth } from '@/auth/authContext';
 import { homePathFor } from '@/auth/roles';
@@ -146,6 +146,16 @@ export default function LoginPage() {
         form.setFieldValue('tenantSlug', readStored(TENANT_KEY));
         setAskOrganisation(true);
         setTenantInvalid(true);
+      }
+      // Growing delay after wrong passwords (ADR-047): say how long to wait.
+      const wait = loginDelaySeconds(error);
+      if (wait !== null) {
+        setFormError(
+          wait >= 90
+            ? t('error.LOGIN_DELAYED.minutes', { n: Math.ceil(wait / 60) })
+            : t('error.LOGIN_DELAYED', { n: wait }),
+        );
+        return;
       }
       setFormError(t(errorLabelKey(error, 'login')));
     },

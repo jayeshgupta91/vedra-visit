@@ -25,15 +25,16 @@ test('AUTH rows exist for the E2E logins, failures, lockout and logout', async (
   expect(counts['AUTH.LOGIN_FAILED/FAILED'] ?? counts['AUTH.LOGIN_FAILED/DENIED']).toBeGreaterThan(
     5,
   );
-  const locked = Object.keys(counts).filter((k) => k.startsWith('AUTH.ACCOUNT_LOCKED'));
+  // Growing delay (ADR-047): AUTH.LOGIN_DELAYED replaced AUTH.ACCOUNT_LOCKED.
+  const locked = Object.keys(counts).filter((k) => k.startsWith('AUTH.LOGIN_DELAYED'));
   expect(locked.length).toBeGreaterThan(0);
 });
 
-test('the lock-test account has a LOCKED row attributed to it and no password text anywhere', async () => {
+test('the lock-test account has a LOGIN_DELAYED row attributed to it and no password text anywhere', async () => {
   await withDb(async (db) => {
     const locked = await db.query(
       `SELECT count(*) AS n FROM audit_logs
-       WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'demo') AND action = 'AUTH.ACCOUNT_LOCKED'
+       WHERE tenant_id = (SELECT id FROM tenants WHERE slug = 'demo') AND action = 'AUTH.LOGIN_DELAYED'
          AND entity_id = (SELECT id::text FROM users WHERE email = $1)`,
       [LOCK_TEST.staffEmail],
     );

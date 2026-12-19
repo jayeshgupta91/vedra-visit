@@ -9,7 +9,9 @@
  *   - `login`        per client IP, login only            (AUTH_LIMITS.login)
  *   - `loginAccount` per login identifier, login only     (AUTH_LIMITS.loginAccount); the tracker
  *                    is an HMAC of the normalised email or mobile under a per-process random key,
- *                    so the plain identifier is never held as a key or logged
+ *                    so the plain identifier is never held as a key or logged. A client (IP)
+ *                    that has not tried this identifier without success since is not counted
+ *                    (A6, ADR-047: LOGIN_FAILURES), so nobody can rate-limit the real user away
  *   - `refresh`      per client IP, refresh only          (AUTH_LIMITS.refresh)
  *   - `logout`       per client IP, logout only           (AUTH_LIMITS.logout)
  * The storage is bounded (BoundedThrottlerStorage), because the account tracker is a value the
@@ -22,6 +24,7 @@ import { isEmailLogin, normalizeLoginMobile } from '@entrygate/shared';
 import type { Request } from 'express';
 import { BoundedThrottlerStorage } from '../../common/rate-limit/bounded-throttler-storage.js';
 import { AUTH_LIMITS, type AuthThrottlerName } from './auth.constants.js';
+import { LOGIN_FAILURES, loginFailureKey } from './lockout.js';
 
 /** Window of every auth throttler. */
 const TTL_MS = 60_000;
@@ -79,9 +82,15 @@ export function authThrottlerOptions(
       limit: limits[name],
       skipIf: (context: ExecutionContext) => {
         if (context.getHandler().name !== HANDLER_OF[name]) return true;
+        if (name !== 'loginAccount') return false;
+        const req = context.switchToHttp().getRequest<Request>();
         // No identifier in the body: nothing to count per account (the IP limit still applies,
         // and the body is refused by validation anyway).
-        return name === 'loginAccount' && !loginIdentifier(context.switchToHttp().getRequest());
+        const id = loginIdentifier(req);
+        if (!id) return true;
+        // A6: a client that has not tried this sign-in without success is not counted, so
+        // wrong passwords from elsewhere never block the real user (the IP limit still applies).
+        return LOGIN_FAILURES.isClean(loginFailureKey(id, req.ip ?? null), Date.now());
       },
       ...(name === 'loginAccount' ? { getTracker: accountTracker } : {}),
     }),

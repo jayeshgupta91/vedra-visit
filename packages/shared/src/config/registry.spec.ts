@@ -11,7 +11,13 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_VISITOR_IDENTIFIER } from '../contracts/visitor-identifier.js';
 import { badgeNumberFormatProblem, formatBadgeNumber } from './badge-number.js';
 import { CONFIG_KEY_PATTERN } from './codes.js';
-import { CONFIG_KEYS, CONFIG_REGISTRY, getConfigDefinition, isConfigKey } from './registry.js';
+import {
+  CONFIG_KEYS,
+  CONFIG_REGISTRY,
+  SameSiteImagePath,
+  getConfigDefinition,
+  isConfigKey,
+} from './registry.js';
 import { resolveOverride } from './resolve.js';
 
 describe('CONFIG_REGISTRY', () => {
@@ -28,7 +34,6 @@ describe('CONFIG_REGISTRY', () => {
 
   it('keeps the pre-Config-Core behaviour as defaults', () => {
     expect(getConfigDefinition('auth.lockout.maxAttempts').default).toBe(5);
-    expect(getConfigDefinition('auth.lockout.minutes').default).toBe(15);
     expect(getConfigDefinition('auth.sessionDays').default).toBe(7);
     expect(getConfigDefinition('auth.password.minLength').default).toBe(10);
     expect(getConfigDefinition('approval.callHostAfterSeconds').default).toBe(60);
@@ -44,6 +49,45 @@ describe('CONFIG_REGISTRY', () => {
       'integrations.webhookSigningSecret',
     ]);
     expect(isConfigKey('nope.key')).toBe(false);
+  });
+});
+
+describe('security hardening batch 2 keys (ADR-047)', () => {
+  it('replaces the lock duration with a growing-delay cap (A6)', () => {
+    expect(isConfigKey('auth.lockout.minutes')).toBe(false);
+    const cap = getConfigDefinition('auth.lockout.maxDelayMinutes');
+    expect(cap.default).toBe(5);
+    expect(cap.schema.safeParse(0).success).toBe(false);
+    expect(cap.schema.safeParse(61).success).toBe(false);
+  });
+
+  it('adds an absolute session lifetime with a ROLE scope (A13)', () => {
+    const max = getConfigDefinition('auth.sessionMaxDays');
+    expect(max.default).toBe(30);
+    expect(max.scopes).toEqual(['TENANT', 'ROLE']);
+    expect(max.schema.safeParse(90).success).toBe(true);
+    expect(max.schema.safeParse(0).success).toBe(false);
+  });
+
+  it('accepts only same-site image paths as the logo (A15)', () => {
+    const logo = getConfigDefinition('branding.logoUrl').schema;
+    for (const ok of ['/brand/vedra-mark.svg', '/brand/acme/logo-2.PNG', '/logo.webp', null]) {
+      expect(logo.safeParse(ok).success, String(ok)).toBe(true);
+    }
+    for (const bad of [
+      'https://cdn.example.com/logo.png',
+      'http://example.com/logo.png',
+      '//evil.example.com/logo.png',
+      '/brand/../secret.svg',
+      '/brand/logo.svg?track=1',
+      '/brand/logo.html',
+      '/api/v1/files/0193a0b0-0000-7000-8000-000000000000.png',
+      'javascript:alert(1)//.png',
+      'data:image/svg+xml,<svg/>',
+      'brand/logo.svg',
+    ]) {
+      expect(SameSiteImagePath.safeParse(bad).success, bad).toBe(false);
+    }
   });
 });
 

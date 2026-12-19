@@ -59,10 +59,12 @@ describe('LoginPage: one form', () => {
     );
   });
 
-  it('explains a locked account', async () => {
+  it('explains the growing delay with the wait in minutes for a long one', async () => {
     renderApp('/login');
     await signIn('locked@demo.local', 'whatever');
-    expect(await screen.findByRole('alert')).toHaveTextContent('locked');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Too many wrong passwords. Please wait 4 minutes',
+    );
   });
 
   it('explains rate limiting', async () => {
@@ -71,7 +73,7 @@ describe('LoginPage: one form', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts');
   });
 
-  it('locks after five wrong passwords', async () => {
+  it('asks to wait (in seconds) after five wrong passwords', async () => {
     renderApp('/login');
     for (let i = 0; i < 5; i++) {
       const user = userEvent.setup();
@@ -86,7 +88,9 @@ describe('LoginPage: one form', () => {
     await user.clear(screen.getByLabelText('Password'));
     await user.type(screen.getByLabelText('Password'), 'Demo@1234');
     await user.click(screen.getByRole('button', { name: 'Log in' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('locked'));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Please wait 30 seconds'),
+    );
   });
 });
 

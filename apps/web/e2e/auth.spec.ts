@@ -4,7 +4,8 @@
  * Risk covered (ROADMAP step 1 "Done when"): real browser + real API login flows. The one login
  * form (email or mobile number + password, ADR-041) lands in the right role area; a reload keeps the session through the httpOnly refresh
  * cookie (Vite proxy path); logout really ends it; wrong credentials show the plain-language
- * message and 5 wrong tries show the locked message; a guard cannot use an admin screen.
+ * message and 5 wrong tries ask to wait (growing delay, ADR-047: never a lock); a guard cannot
+ * use an admin screen.
  */
 import {
   DEMO,
@@ -83,7 +84,7 @@ test('a wrong password for a host email shows the plain-language message', async
   );
 });
 
-test('5 wrong passwords show the locked message, and the right password is then refused too', async ({
+test('5 wrong passwords ask to wait, and the right password works once the wait is over', async ({
   page,
 }) => {
   const wrong = 'The email, mobile number or password is not correct. Check them and try again.';
@@ -97,15 +98,16 @@ test('5 wrong passwords show the locked message, and the right password is then 
   }
   await page.getByLabel('Password').fill('wrong-5');
   await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('alert')).toContainText('This account is locked for a while');
+  await expect(page.getByRole('alert')).toContainText('Too many wrong passwords');
 
+  // The first wait is 1 second; the account is never locked.
+  await page.waitForTimeout(1_500);
   await page.getByLabel('Password').fill(DEMO.password);
   await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('alert')).toContainText('This account is locked for a while');
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).not.toHaveURL(/\/login$/);
 });
 
-test('5 wrong passwords lock a host who signs in with an email', async ({ page }) => {
+test('5 wrong passwords slow down a host who signs in with an email', async ({ page }) => {
   await staffLogin(page, LOCK_TEST.hostEmail, 'wrong-1');
   await expect(page.getByRole('alert')).toContainText('not correct');
   for (let attempt = 2; attempt <= 5; attempt++) {
@@ -113,7 +115,7 @@ test('5 wrong passwords lock a host who signs in with an email', async ({ page }
     await page.getByRole('button', { name: 'Log in' }).click();
     if (attempt < 5) await expect(page.getByRole('alert')).toContainText('not correct');
   }
-  await expect(page.getByRole('alert')).toContainText('This account is locked for a while');
+  await expect(page.getByRole('alert')).toContainText('Too many wrong passwords');
 });
 
 test('a guard cannot open an admin route', async ({ page }) => {
