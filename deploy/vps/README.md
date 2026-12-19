@@ -38,7 +38,7 @@ age (1.4.0 official release, checksum-verified, when the backup key is post-quan
 
 ```bash
 cp deploy/vps/server.env.example deploy/vps/server.env      # laptop: fill it in
-tar -c deploy/vps | ssh <host> "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar --no-same-owner -x -C /root/entrygate-setup"
+tar -c deploy/vps deploy/server-notify | ssh <host> "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar --no-same-owner -x -C /root/entrygate-setup"
 ssh <host> "bash /root/entrygate-setup/deploy/vps/provision.sh"                  # dry run: read every !!> line
 ssh -t <host> "bash /root/entrygate-setup/deploy/vps/provision.sh --apply"       # keep the session open
 DOMAIN=<domain> HOST=<host> bash deploy/vps/deploy.sh                            # laptop

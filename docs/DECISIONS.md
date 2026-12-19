@@ -541,3 +541,22 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
   - **Web:** the check-in keeps a number the server holds as `knownMobile` (masked); the details screen shows it read-only with "Change number" (an empty input, plus "Keep the number on file"), the review and side summary show the masked value, and the body leaves `mobile` out unless the guard typed one. A MOBILE-identifier invite arrival of a guard therefore has no identifier on the client; the details screen shows the masked number there. Holders still get the full number pre-filled. `ExpectedPage` / `InviteCard` show `mobile ?? mobileMasked`. The mock API mirrors all of it. Labels en + hi; `MOBILE_REQUIRED` sends the guard back to the details screen.
 - **Alternatives:** a server-issued lookup reference (signed token or visitor id) sent back with the check-in (rejected: the identifier the guard already sends finds the visitor on the server, tenant-scoped, so there is nothing to forge or expire; a client-supplied visitor id would need extra tenant/site checks); masking only on the screen (rejected by the owner: the number would still be in the response and the device's memory/devtools); dropping `mobile` from the guard's responses without a masked field (rejected: the guard needs to confirm "98xxxxxx10" with the visitor, and the badge/offline copy need a guaranteed masked value).
 - **Consequences / limits:** the guard can no longer correct a single digit of a number on file: "Change number" means retyping it. Searches (`GET /visits?q=`, `GET /visits/expected?q=`) still match on the stored number, so a guard who types digits learns whether a visit matches (needed to find a visitor by the number they give; not a disclosure of the number). Not covered by this rule: phone-type custom form fields (form answers the gate entered), host/employee phones (`hostPhone`, host picker), watchlist entries (`watchlist.manage`, supervisors who hold `visitor.mobile_view` by default), invite e-mails. Old clients that always send `mobile` keep working; a client that reads `ExpectedVisit.mobile` / lookup `visitor.mobile` as required gets `undefined` for the guard.
+
+### ADR-054 · 2026-12-20 · Server alerts and daily backup report via Telegram, as a standalone reusable tool
+- **Context:** the owner wants a message when a backup or the server has a problem, and a daily backup report. The tool must be reusable in other projects.
+- **Decision:**
+  - **A separate, project-neutral tool, `deploy/server-notify/`.** `server-notify` sends Telegram messages. `server-watch` runs from cron every 5 minutes and checks disk, memory, PostgreSQL, HTTP URLs and PM2 apps, plus project checks in `checks.d`. An `install.sh` installs both.
+  - **How projects plug in.** Through `/etc/server-notify/watch.d/*.conf` and `checks.d/*`, without editing the tool.
+  - **What Entry Gate adds.** `EG_NOTIFY=telegram`, the provision step `alerts` (its URL, PM2 app and a backup-freshness check), and a daily report plus a failure alert in `backup.sh` (`eg_notify`).
+  - **When alerts are sent.** Only on a change, after 2 confirming runs; "resolved" when the problem clears; a reminder every 6 h.
+  - **Undelivered messages.** Queued while Telegram is unreachable, and dropped while no token is set up.
+  - **The token.** Kept in a root-600 secrets file and passed to curl on stdin, so it never appears in `ps`.
+- **Alternatives:**
+  - E-mail: needs an SMTP account. It can be added later as another sender.
+  - WhatsApp: paid API and template approval.
+  - pm2-logrotate-style Node modules, or Netdata / Uptime Kuma on the server: too heavy for a 2 GB machine.
+  - Writing it inside the Entry Gate scripts: not reusable.
+- **Consequences:**
+  - A dead server cannot report itself. The optional `WATCH_HEARTBEAT_URL` (healthchecks.io) covers that case.
+  - Messages leave for an outside service, so they carry status and counts only, never personal data (rule 5).
+

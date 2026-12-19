@@ -40,7 +40,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 . "$HERE/lib/common.sh"
 
-ALL_STEPS="preflight packages runtime users postgres database pm2 logrotate nginx firewall ssh fail2ban upgrades backups verify"
+ALL_STEPS="preflight packages runtime users postgres database pm2 logrotate nginx firewall ssh fail2ban upgrades backups alerts verify"
 HOST_STEPS=" firewall ssh upgrades "
 CONFIG=""; ONLY=""; SKIP=""; ASSUME_YES=0; FORCE_HOST_WIDE=0; RENDER_DIR=""; NGINX_VERSION_ARG=""
 while [ $# -gt 0 ]; do
@@ -1010,6 +1010,31 @@ EOF
       [ -f "$EG_BACKUP_RSYNC_SSH_KEY" ] || warn "B12: rsync key $EG_BACKUP_RSYNC_SSH_KEY missing (ssh-keygen -t ed25519 -N '' -f $EG_BACKUP_RSYNC_SSH_KEY)"
       info "off-server copy: rsync to $EG_BACKUP_RSYNC_DEST" ;;
   esac
+}
+
+# ========================================================================================== alerts
+# Telegram alerts through the standalone server-notify tool (deploy/server-notify, reusable by any
+# project): installs it, then adds only this app's pieces (watch.d/entrygate.conf, checks.d/entrygate).
+# The bot token and chat id are server-wide (/etc/server-notify), set once by the owner.
+step_alerts() {
+  say "alerts: server-notify (Telegram), app checks, daily backup report"
+  if [ "$EG_NOTIFY" != telegram ]; then info "EG_NOTIFY=$EG_NOTIFY: no alerts (set EG_NOTIFY=telegram in server.env)"; return 0; fi
+  local tool=$HERE/../server-notify
+  [ -f "$tool/install.sh" ] || { warn "deploy/server-notify not found next to deploy/vps (copy both folders to the server)"; return 0; }
+  run bash "$tool/install.sh"
+  run install -o root -g root -m 755 "$HERE/notify-check.sh" /etc/server-notify/checks.d/entrygate
+  put_file /etc/server-notify/watch.d/entrygate.conf 600 <<EOF || true
+# Vedra Visit (Entry Gate), written by deploy/vps/provision.sh step alerts.
+WATCH_HTTP+=" vedra-visit-api=http://127.0.0.1:$EG_API_PORT/api/v1/health"
+WATCH_PM2+=" $EG_APP_USER:entrygate-api"
+EOF
+  if [ "$EG_APPLY" = 1 ]; then
+    grep -qs '^NOTIFY_TELEGRAM_TOKEN=.' /etc/server-notify/telegram.secrets \
+      || warn "alerts: bot token missing: put NOTIFY_TELEGRAM_TOKEN in /etc/server-notify/telegram.secrets (root 600)"
+    grep -qs '^NOTIFY_TELEGRAM_CHAT_ID=.' /etc/server-notify/notify.conf \
+      || warn "alerts: chat id missing: server-notify chats, then NOTIFY_TELEGRAM_CHAT_ID in /etc/server-notify/notify.conf"
+  fi
+  info "daily backup report: $EG_NOTIFY_BACKUP_DAILY (EG_NOTIFY_BACKUP_DAILY)"
 }
 
 # ========================================================================================== verify

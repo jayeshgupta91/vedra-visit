@@ -220,7 +220,7 @@ log redacts personal data (A10); `server_tokens off`; dotfiles denied; photos ne
    `EG_MODE`, `EG_DOMAIN`, `EG_ADMIN_EMAIL`, allow-lists, `EG_BACKUP_AGE_RECIPIENTS`, `EG_R2_ACCOUNT_ID`.
 3. **Upload** the files (they include `server.env`):
    ```bash
-   tar -c deploy/vps | ssh <host> "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar --no-same-owner -x -C /root/entrygate-setup"
+   tar -c deploy/vps deploy/server-notify | ssh <host> "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar --no-same-owner -x -C /root/entrygate-setup"
    ```
 4. **R2 key** on the server only: `ssh <host>`, then create `/etc/entrygate/backup.secrets` (section 8.2 step 5).
 5. **Dry run**, read every `!!>` line: `ssh <host> bash /root/entrygate-setup/deploy/vps/provision.sh`
@@ -477,6 +477,37 @@ Restore log (append one line per test):
 | Date | Who | Set | Result | Notes |
 |---|---|---|---|---|
 | | | | | first test after the R2 setup |
+
+### Alerts and the daily backup report (Telegram)
+
+Alerts come from **server-notify**, a standalone tool in `deploy/server-notify/` that any project can reuse (its [README](../deploy/server-notify/README.md)).
+Vedra Visit only adds its own pieces. It is set up by `EG_NOTIFY=telegram` in `server.env` and the `alerts` step of `provision.sh`
+(copy both `deploy/vps` and `deploy/server-notify` to the server).
+
+| What | When a message is sent |
+|---|---|
+| Nightly backup | After every run: a daily report (database size, photo count, disk) with `EG_NOTIFY_BACKUP_DAILY=yes`. Always on failure: the run itself failed, or the R2 upload failed |
+| `server-watch` (cron every 5 min) | When something **changes**: disk 85 / 95 %, memory below 150 MB, PostgreSQL not answering, the API health URL failing, `entrygate-api` down or crash-looping, no successful backup or R2 upload for 26 h. A problem must be seen on 2 runs in a row. "Resolved" is sent when it clears; a reminder every 6 h while it lasts |
+| Whole server down | Only an outside service can tell. Optional: a healthchecks.io ping in `WATCH_HEARTBEAT_URL` (`/etc/server-notify/watch.conf`) |
+
+| File (server) | Holds |
+|---|---|
+| `/etc/server-notify/telegram.secrets` (root 600) | `NOTIFY_TELEGRAM_TOKEN`: the bot token. A secret: set on the server by the owner, never in git or chat |
+| `/etc/server-notify/notify.conf` | `NOTIFY_TELEGRAM_CHAT_ID` (find it with `server-notify chats`) and the server name |
+| `/etc/server-notify/watch.conf` | server-wide thresholds and the heartbeat URL |
+| `/etc/server-notify/watch.d/entrygate.conf`, `checks.d/entrygate` | Vedra Visit's URL, PM2 app and backup check (written by `provision.sh`) |
+
+Commands:
+
+- `server-notify test`: send a test message.
+- `server-watch --dry-run`: show the check results without sending anything.
+- `server-notify flush`: send messages queued while Telegram was unreachable.
+
+`entrygate-verify` has an "alerts" section that checks this setup.
+Messages carry status and counts only, never personal data.
+
+**On a new server:** copy both folders, run `provision.sh --only alerts`, put the token back in `telegram.secrets` and the chat id in `notify.conf`, then run `server-notify test`.
+The same bot and group keep working.
 
 ---
 

@@ -177,6 +177,9 @@ eg_defaults() {
   : "${EG_BACKUP_KEEP_MONTHLY:=12}"
   : "${EG_BACKUP_LOCK_DAYS:=15}"
   : "${EG_BACKUP_DELETE_GRACE_DAYS:=30}"
+  : "${EG_NOTIFY:=none}"                  # telegram = alerts + daily backup report via server-notify
+  : "${EG_NOTIFY_PROJECT:=Vedra Visit}"
+  : "${EG_NOTIFY_BACKUP_DAILY:=yes}"      # yes = a message after every nightly backup, not only on failure
   : "${EG_BACKUP_LOCAL_FILES:=auto}"
   : "${EG_BACKUP_RSYNC_DEST:=}"
   : "${EG_BACKUP_RSYNC_SSH_KEY:=/root/.ssh/entrygate_backup}"
@@ -294,6 +297,8 @@ eg_validate() {
     EG_CONFIG_ERRORS=$((EG_CONFIG_ERRORS + 1))
   fi
   _eg_re EG_BACKUP_TARGET "$EG_BACKUP_TARGET" '^(none|r2|rclone|rsync)$' 'none, r2, rclone or rsync'
+  _eg_re EG_NOTIFY "$EG_NOTIFY" '^(none|telegram)$' 'none or telegram'
+  _eg_re EG_NOTIFY_BACKUP_DAILY "$EG_NOTIFY_BACKUP_DAILY" '^(yes|no)$' 'yes or no'
   _eg_re EG_BACKUP_RSYNC_DEST "$EG_BACKUP_RSYNC_DEST" '^([A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+:[A-Za-z0-9._/~-]*$|^$' 'user@host:/path/'
   _eg_re EG_BACKUP_RSYNC_SSH_KEY "$EG_BACKUP_RSYNC_SSH_KEY" '^(/[A-Za-z0-9._-]+)+$' 'an absolute path'
   _eg_re EG_BACKUP_RCLONE_REMOTE "$EG_BACKUP_RCLONE_REMOTE" '^[A-Za-z0-9._-]+:[A-Za-z0-9._/-]*$|^$' 'remote:bucket/path'
@@ -397,6 +402,13 @@ eg_remote_setup() {
 
 # ---- small utilities ----------------------------------------------------------------------------
 eg_have() { command -v "$1" >/dev/null 2>&1; }
+
+# Sends a Telegram message through the standalone server-notify tool (deploy/server-notify) when
+# EG_NOTIFY=telegram. Never fails the caller. Status and counts only: no personal data (rule 5).
+eg_notify() { # level text
+  [ "${EG_NOTIFY:-none}" = telegram ] && eg_have server-notify || return 0
+  server-notify send --level "$1" --project "${EG_NOTIFY_PROJECT:-Vedra Visit}" -- "$2" || true
+}
 
 # True when version $1 >= version $2 (x.y.z, compared field by field).
 eg_ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }

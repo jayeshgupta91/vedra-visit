@@ -1,0 +1,24 @@
+# server-watch settings: installed as /etc/server-notify/watch.conf (root 600).
+# Server-wide thresholds. Each project adds its own URLs / apps in /etc/server-notify/watch.d/<project>.conf
+# (use +=, e.g. WATCH_HTTP+=" myapp=http://127.0.0.1:3000/health") and its own checks in checks.d/.
+
+# Disk use per mount point (space separated), warn / critical percent.
+WATCH_DISKS="/"
+WATCH_DISK_WARN=85
+WATCH_DISK_CRIT=95
+
+# Warn when available memory drops below this (MB).
+WATCH_MEM_MIN_MB=150
+
+# PostgreSQL: auto (check when pg_isready exists), 1, or 0.
+WATCH_POSTGRES=auto
+
+# A problem must be seen this many runs in a row (5 min apart) before an alert: a restart is no alarm.
+WATCH_CONFIRM_RUNS=2
+
+# While a problem lasts, remind every N hours.
+WATCH_REMIND_HOURS=6
+
+# Optional dead-man's switch: a healthchecks.io (or similar) ping URL called every run. If the
+# server dies, that service sees the pings stop and alerts you (connect it to the same Telegram chat).
+WATCH_HEARTBEAT_URL=

@@ -1,0 +1,12 @@
+# server-notify settings: installed as /etc/server-notify/notify.conf (root 600).
+# The bot TOKEN is not here: it goes in /etc/server-notify/telegram.secrets.
+
+# Chat that receives the alerts. Find it with: server-notify chats
+# (a group id starts with a minus sign, e.g. -1001234567890).
+NOTIFY_TELEGRAM_CHAT_ID=
+
+# Name shown in every message (default: the short host name).
+NOTIFY_SERVER_NAME=
+
+# 0 = send nothing (e.g. during a planned maintenance window); messages are dropped, not queued.
+NOTIFY_ENABLED=1

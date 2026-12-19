@@ -50,6 +50,9 @@ done
 eg_init_config "" ""
 EG_APPLY=1
 
+# Any failure that ends the run early (dump, encryption, lock) is reported at once.
+START=$(date +%s)
+trap 'rc=$?; [ "$rc" -eq 0 ] || eg_notify error "Backup FAILED (exit $rc): no new backup was made. See /var/log/entrygate-backup.log on the server."' EXIT
 exec 9>/run/entrygate-backup.lock
 flock -w 900 9 || die "another backup is still running"
 
@@ -273,3 +276,23 @@ fi
   else grep -s '^last_files_offsite_epoch=' "$EG_BACKUP_STATUS" || true; fi
 } > "$EG_BACKUP_STATUS.part"
 mv "$EG_BACKUP_STATUS.part" "$EG_BACKUP_STATUS"
+
+# ---- Telegram report (server-notify, EG_NOTIFY=telegram) ------------------------------------------
+# Counts and sizes only; no names or numbers of people. The deploy-time --local-only dump is silent.
+if [ "$LOCAL_ONLY" = 0 ]; then
+  db_size=$(du -h "$DIR/db-$STAMP.sql.gz$EXT" 2>/dev/null | cut -f1 || true)
+  photos=$(wc -l < "$STATE/uploads.state" 2>/dev/null || echo 0)
+  disk=$(df -P / | awk 'NR==2 {print $5}' || true)
+  took=$(( $(date +%s) - START ))
+  if [ "$EG_BACKUP_TARGET" = none ] || [ -z "$EXT" ]; then
+    eg_notify warn "Backup made, but it is NOT copied off the server ($([ -z "$EXT" ] && echo "not encrypted" || echo "no off-server target")). Losing this disk loses the data."
+  elif [ "$DB_OFFSITE" = failed ] || [ "$FILES_OFFSITE" = failed ]; then
+    eg_notify error "Backup: local copy OK, but the upload to $EG_BACKUP_TARGET FAILED (database: $DB_OFFSITE, photos: $FILES_OFFSITE). The next run retries. Log: /var/log/entrygate-backup.log"
+  elif [ "$EG_NOTIFY_BACKUP_DAILY" = yes ]; then
+    eg_notify ok "Daily backup OK
+Database: $db_size, encrypted, copied to $EG_BACKUP_TARGET$([ "$DB_OFFSITE" = partial ] && echo " (weekly/monthly copy failed)")
+Photos: $photos in $EG_BACKUP_TARGET (+$FILES_UPLOADED new)
+Kept: $EG_BACKUP_KEEP_DAILY daily, $EG_BACKUP_KEEP_WEEKLY weekly, $EG_BACKUP_KEEP_MONTHLY monthly
+Disk: $disk used, took ${took} s"
+  fi
+fi

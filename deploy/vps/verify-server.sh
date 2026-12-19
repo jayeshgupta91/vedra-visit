@@ -319,6 +319,20 @@ if [ "$ROOT" = 1 ]; then
   fi
 else skip "backups (root)"; fi
 
+section "alerts (server-notify, Telegram)"
+if [ "${EG_NOTIFY:-none}" != telegram ]; then
+  wrn "EG_NOTIFY=${EG_NOTIFY:-none}: nobody is told when a backup fails or the app is down"
+elif [ "$(id -u)" -ne 0 ]; then skip "alerts (root)"
+else
+  command -v server-notify >/dev/null && pass "server-notify installed" || fail "server-notify missing: provision.sh --only alerts"
+  [ -f /etc/cron.d/server-notify ] && pass "server-watch cron installed" || fail "/etc/cron.d/server-notify missing"
+  grep -qs '^NOTIFY_TELEGRAM_TOKEN=.' /etc/server-notify/telegram.secrets && pass "bot token set" || fail "bot token missing (/etc/server-notify/telegram.secrets)"
+  grep -qs '^NOTIFY_TELEGRAM_CHAT_ID=.' /etc/server-notify/notify.conf && pass "chat id set" || fail "chat id missing (/etc/server-notify/notify.conf)"
+  [ -x /etc/server-notify/checks.d/entrygate ] && pass "Vedra Visit backup check installed" || fail "checks.d/entrygate missing"
+  q=$(find /var/lib/server-notify/queue -name '*.msg' 2>/dev/null | wc -l)
+  [ "$q" = 0 ] && pass "no undelivered alerts" || fail "$q alert(s) waiting: Telegram unreachable? (server-notify flush)"
+fi
+
 echo
 echo "Result: $PASS pass, $WARNS warn, $FAILS fail, $SKIPS skipped"
 [ "$FAILS" = 0 ]
