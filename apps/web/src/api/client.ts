@@ -130,7 +130,7 @@ export interface ApiRequestOptions {
 
 /**
  * Default time limit for a request to get its response headers. Long jobs (CSV import, exports)
- * pass a larger `timeoutMs`; the nginx proxy limits are in deploy/vps/nginx-entrygate.conf.
+ * pass a larger `timeoutMs`; the nginx proxy limits are in deploy/vps/nginx/entrygate-site.conf.tmpl.
  */
 export const DEFAULT_TIMEOUT_MS = 20_000;
 
