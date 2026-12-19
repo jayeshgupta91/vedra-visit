@@ -2,6 +2,7 @@
 
 > **What this file is:** the single place to learn **what the product does today and where each feature lives** (screens, API, config keys, permissions, audit actions, files, status).
 > **Keep it current:** when you add, change or remove a feature, update this file **in the same task** (plus SYSTEM_DESIGN, PROGRESS and an ADR as needed; see §10).
+> **Verified against code on 2026-12-20 (commit 3a5bfb6).** Method: every row was checked against the committed code (`git show HEAD:<path>`; uncommitted work was not verified): web routes against `apps/web/src/app/routes.tsx` and the page files; API endpoints and their permission decorators against every controller under `apps/api/src/modules`; §7 regenerated from `CONFIG_REGISTRY` (41 keys, identical); §8 compared with `permissions.ts` at HEAD; audit action names against `enums.ts` and grepped in `apps/api/src` to confirm they are written; file paths checked to exist; numeric limits (rate limits, SSE caps, retention, import caps) spot-checked in the code. Each row ends with `Verified: ✔ code` (all claims found) or `⚠ partial` (what was corrected or not found is stated). Rows for work that is uncommitted or not yet built (H5, §4, §5) are intentionally not verified.
 > Last generated from code and docs: 2026-12-20. Config-key and permission tables (§7, §8) come from `packages/shared/src/config/registry.ts` and `permissions.ts`; if they disagree with this file, the code wins: fix this file.
 
 | Need | Read |
@@ -36,16 +37,16 @@ Vedra Visit is a configurable Visitor Management System (VMS) for offices, schoo
 
 ## 2. Roles and areas
 
-Roles are rows in `roles` per tenant; permissions below are the **seeded defaults** (`DEFAULT_ROLE_PERMISSIONS`); admins can edit them and create custom roles (`/admin/roles`). Locked system roles cannot be edited (`LOCKED_ROLE_CODES`).
+**§2 Verified: ✔ code** for role codes, landing areas and permission lists at HEAD (`DEFAULT_ROLE_PERMISSIONS`, `routes.tsx`, `auth/roles.ts`); ADMIN/SUPER_ADMIN locked (`LOCKED_ROLE_CODES = ['ADMIN','SUPER_ADMIN']`; the doc's wording "locked system roles" = these two). Roles are rows in `roles` per tenant; permissions below are the **seeded defaults** (`DEFAULT_ROLE_PERMISSIONS`); admins can edit them and create custom roles (`/admin/roles`). Locked system roles cannot be edited (`LOCKED_ROLE_CODES`).
 
 | Role | Lands on | Screens | Default permissions |
 |---|---|---|---|
 | `SUPER_ADMIN` | `/admin` | everything | all |
 | `ADMIN` | `/admin` (an admin who is also a host defaults to `/host`, ADR-044) | all admin screens, gate group, host area | all |
-| `SECURITY_ADMIN` | `/admin` | Dashboard, Watchlist, Reports, Audit, Gate group (Inside now, Today's log, Check-in), invites | `visit.checkin`, `visit.checkout`, `visit.override`, `visit.edit`, `visit.view`, `visit.view_all_sites`, `report.view`, `report.export`, `watchlist.manage`, `audit.view`, `invite.create`, `invite.manage`, `visitor.mobile_view` |
-| `GUARD` | `/guard` | Home, Check-in, Check-out, Expected, Inside now, Today's log, visit pass | `visit.checkin`, `visit.checkout`, `visit.view` (no full mobile numbers) |
-| `HOST` | `/host` | My visitors, Approvals, Invites, Settings | `approval.decide`, `invite.create`, `visitor.mobile_view` |
-| `AUDITOR` | `/auditor` | Audit log, Visit timeline, Integrity, Jobs, User activity | `audit.view`, `audit.export`, `visitor.mobile_view` |
+| `SECURITY_ADMIN` | `/admin` | Dashboard, Watchlist, Reports, Audit, Gate group (Inside now, Today's log, Check-in), invites | `visit.checkin`, `visit.checkout`, `visit.override`, `visit.edit`, `visit.view`, `visit.view_all_sites`, `report.view`, `report.export`, `watchlist.manage`, `audit.view`, `invite.create`, `invite.manage` (+ `visitor.mobile_view` once ADR-049 is committed) |
+| `GUARD` | `/guard` | Home, Check-in, Check-out, Expected, Inside now, Today's log, visit pass | `visit.checkin`, `visit.checkout`, `visit.view` |
+| `HOST` | `/host` | My visitors, Approvals, Invites, Settings | `approval.decide`, `invite.create` (+ `visitor.mobile_view` once ADR-049 is committed) |
+| `AUDITOR` | `/auditor` | Audit log, Visit timeline, Integrity, Jobs, User activity | `audit.view`, `audit.export` (+ `visitor.mobile_view` once ADR-049 is committed) |
 
 Area rules (`apps/web/src/auth/roles.ts`, `lastArea.ts`, `RememberArea.tsx`, `app/routes.tsx`): an area opens if the user has any of its permissions; every page is also wrapped in `<RequirePermission>`; the API checks again. The **last area used is remembered per user per device** (`eg.area.v1.<userId>` in localStorage, ADR-044) and the app reopens there.
 
@@ -57,158 +58,160 @@ Conventions in the tables: **Web** = route / main file under `apps/web/src`; **A
 
 ### 3.1 Gate / guard
 
-| # | Feature | What it does | Who | Web | API (module) | Config | Permission | Audit | Status |
-|---|---|---|---|---|---|---|---|---|---|
-| G1 | **Check-in flow** | Config-driven steps (lookup, form, photo, notice, review) run by the FlowRunner; creates the visit; auto-approves, requests approval, or blocks by watchlist. | Guard | `/guard/check-in`; `pages/guard/CheckInPage.tsx`, `pages/guard/checkin/*`, `features/studio/flowModel.ts` | `POST /visits`; `GET /checkin-flow`; `GET /visitor-types`; `GET /gates` (visits, config-studio, visitor-types, org) | `visit.requiresApproval`, `visit.photoRequired`, `visit.consentCheckbox`, flows + forms (Config Studio) | `visit.checkin` | `VISIT.CHECKED_IN`, `VISIT.APPROVAL_REQUESTED`, `VISIT.BLOCKED`, `WATCHLIST.MATCHED` | Done |
-| G2 | **Repeat-visitor lookup + photo reuse** | Look a visitor up by the configured identifier (default mobile); fills the form, offers the previous photo. | Guard | check-in step "lookup" | `GET /visitors/lookup` (visitors) | `visitor.identifier` (MOBILE / EMAIL / ID_NUMBER / CUSTOM, ADR-024) | `visit.checkin` | `DATA_ACCESS.VISIT_VIEWED` (de-duplicated 10 min, ADR-043) | Done |
-| G3 | **Photo capture and upload** | In-app camera; server re-encodes to JPEG (640 px, EXIF removed); only JPEG/PNG/WebP accepted (HEIC refused); decompression-bomb limits. | Guard | check-in photo step | `POST /files`, `GET /files/:id` (files) | `visit.photoRequired`, `retention.imageDays` | `visit.checkin` | `VISIT.PHOTO_UPLOADED`, `DATA_ACCESS.PHOTO_VIEWED`, `SECURITY.UPLOAD_BLOCKED` | Done |
-| G4 | **Privacy notice (consent)** | Shows the consent text as a "Privacy notice"; tick box is optional. The visit always stores the notice hash and time (DPDP record). With the tick off, continuing counts as accepting (ADR-048). | Guard | `pages/guard/checkin/steps.tsx` (`ConsentCard`), `checkinFlow.canProceed` | none new (contract still sends `consent: true`) | `visit.consentCheckbox` (default **false**, TENANT/SITE/GATE) | `visit.checkin` | (part of `VISIT.CHECKED_IN`) | Done. Limit: with the default, the record proves the notice was shown, not active agreement |
-| G5 | **Visitor pass (badge)** | Printable pass: photo, name, host, **in time**, badge number, QR, optional two **signature lines** (visitor, employee). Print CSS: A6 width, scaled to fill the top half of an A4 sheet (`@page`). Badge number from a format. | Guard | `/guard/visit/:visitId`; `features/visit/BadgeCard.tsx`, `features/badge.css`; `pages/guard/VisitStatusPage.tsx` | `GET /visits/:id`, `GET /badge-template` (visits, config-studio) | `badge.signatureLines` (default on), `badge.numberFormat`, badge templates (Config Studio) | `visit.checkin` | (reads: `DATA_ACCESS.VISIT_VIEWED`) | Done. Limit: the printed pass is the fixed `BadgeCard`; the Config Studio badge designer edits the template record/preview, not yet every printed element |
-| G6 | **Reprint pass** | "Reprint pass" button on Inside now opens the visit's pass screen to print again. Only users with `visit.checkin` see it (the pass/QR is served only to them). | Guard | `pages/guard/InsideNowPage.tsx` (label `inside.reprint`) | `GET /visits/:id` | none | `visit.checkin` | none | Done |
-| G7 | **Check-out** | Scan the badge QR or search by name/number; "both options first, camera starts on tap"; also check out straight from the Inside list (tap twice). | Guard | `/guard/check-out`; `pages/guard/CheckOutPage.tsx` | `POST /visits/checkout` (visits) | `visit.checkoutUndoSeconds` | `visit.checkout` | `VISIT.CHECKED_OUT` | Done |
-| G8 | **Undo check-out** | Take a check-out back within N seconds; reason required. | Guard | `features/visit/UndoCheckout.tsx` | `POST /visits/:id/checkout/undo` | `visit.checkoutUndoSeconds` (default 120; 0 = off) | `visit.checkout` | `VISIT.CHECKOUT_UNDONE` | Done |
-| G9 | **Inside now (live list)** | Who is inside, host, time in, overstay flag; live by SSE (poll fallback); reprint; detail drawer. | Guard, security | `/guard/inside`; `pages/guard/InsideNowPage.tsx`, `features/visit/VisitDetailDrawer.tsx` | `GET /visits/inside`; `GET /events` + `POST /events/ticket` (visits, events) | `live.sseEnabled`, `live.pollSeconds`, `visit.maxDurationMinutes`, `visit.overstayGraceMinutes` | `visit.view` | `DATA_ACCESS.VISIT_VIEWED` | Done |
-| G10 | **Today's log** | All visits of today with status; detail drawer. | Guard | `/guard/log`; `pages/guard/TodayLogPage.tsx` | `GET /visits` (visits) | none | `visit.view` | `DATA_ACCESS.VISIT_VIEWED` | Done |
-| G11 | **Expected today (invites)** | List of pre-registered people expected today; check one in with data pre-filled; invite is used within an arrival window. | Guard | `/guard/expected`; `pages/guard/ExpectedPage.tsx`, `ExpectedTile.tsx` | `GET /visits/expected` | `invite.arrivalEarlyMinutes`, `invite.arrivalLateMinutes` | `visit.checkin` | `INVITE.COMPLETED` | Done |
-| G12 | **Pending approval screen + "Call host"** | Guard waits on the visit; after N seconds a "Call host" button (host phone) appears; shows watchlist ALERT. | Guard | `features/gate/CallHostPrompt.tsx`, `VisitStatusPage.tsx` | `GET /visits/pending`, `GET /visits/:id` | `approval.callHostAfterSeconds` (default 60) | `visit.view` | none | Done |
-| G13 | **Override (admit without approval)** | Let a visitor in when approval is pending or timed out; reason required. Not granted to guards by default. | Security admin, admin | VisitStatusPage action | `POST /visits/:id/override` | `approval.defaultTimeoutMinutes` | `visit.override` | `VISIT.OVERRIDDEN` | Done |
-| G14 | **Offline handling** | Offline check-out queue (IndexedDB, retried on reconnect, keeps the real time within `visit.offlineCheckoutMaxHours`); offline "evacuation" list of people inside; clear messages for offline/timeouts. | Guard | `features/OfflineEvacuation.tsx`, `EmergencyList.tsx`, `api/client.ts`, `sw.ts` | `POST /visits/checkout` | `visit.offlineCheckoutMaxHours` (24) | `visit.checkout` | `VISIT.CHECKED_OUT` | Partial. Offline check-out and the evacuation list only; check-in needs the server (approval, badge numbers; ADR-028, ADR-031). Not verified in a real browser in this review |
-| G15 | **Host confirms meeting ("Met host")** | See §4 (planned). | Host, guard | – | – | – | – | – | **Planned** |
+| # | Feature | What it does | Who | Web | API (module) | Config | Permission | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|---|---|---|
+| G1 | **Check-in flow** | Config-driven steps run by the FlowRunner (step ids `MOBILE`, `OTP`, `TYPE`, `PHOTO`, `FORM`, `ID_PROOF`, `HOST`, `CONSENT`, `REVIEW`; `MOBILE` and `REVIEW` are mandatory; **`OTP` and `ID_PROOF` can be added in the flow editor but are skipped at run time, the API has no support yet**: `flowPlan.ts`); creates the visit; auto-approves, requests approval, or blocks by watchlist. | Guard | `/guard/check-in`; `pages/guard/CheckInPage.tsx`, `pages/guard/checkin/*` (`FlowRunner.tsx`, `flowPlan.ts`, `steps.tsx`), `features/studio/flowModel.ts` | `POST /visits`; `GET /checkin-flow`; `GET /visitor-types`; `GET /gates` (visits, config-studio, visitor-types, org) | `visit.requiresApproval`, `visit.photoRequired`, `visit.consentCheckbox`, flows + forms (Config Studio) | `visit.checkin` | `VISIT.CHECKED_IN`, `VISIT.APPROVAL_REQUESTED`, `VISIT.BLOCKED`, `WATCHLIST.MATCHED` | Done | ⚠ partial: step ids corrected; OTP/ID_PROOF skipped at run time |
+| G2 | **Repeat-visitor lookup + photo reuse** | Look a visitor up by the configured identifier (default mobile); fills the form, offers the previous photo. | Guard | check-in step "lookup" | `GET /visitors/lookup` (visitors) | `visitor.identifier` (MOBILE / EMAIL / ID_NUMBER / CUSTOM, ADR-024) | `visit.checkin` | `DATA_ACCESS.VISIT_VIEWED` (de-duplicated 10 min, ADR-043) | Done | ✔ code |
+| G3 | **Photo capture and upload** | In-app camera; server re-encodes to JPEG (640 px, EXIF removed); only JPEG/PNG/WebP accepted (HEIC refused); decompression-bomb limits. | Guard | check-in photo step | `POST /files`, `GET /files/:id` (files) | `visit.photoRequired`, `retention.imageDays` | `visit.checkin` | `VISIT.PHOTO_UPLOADED`, `DATA_ACCESS.PHOTO_VIEWED`, `SECURITY.UPLOAD_BLOCKED` | Done | ✔ code (`GET /files/:id` needs `visit.view` or `approval.decide`) |
+| G4 | **Privacy notice (consent)** | Shows the consent text as a "Privacy notice"; tick box is optional. The visit always stores the notice hash and time (DPDP record). With the tick off, continuing counts as accepting (ADR-048). | Guard | `pages/guard/checkin/steps.tsx` (`ConsentCard`), `checkinFlow.canProceed` | none new (contract still sends `consent: true`) | `visit.consentCheckbox` (default **false**, TENANT/SITE/GATE) | `visit.checkin` | (part of `VISIT.CHECKED_IN`) | Done. Limit: with the default, the record proves the notice was shown, not active agreement | ✔ code |
+| G5 | **Visitor pass (badge)** | Printable pass: photo, name, host, **in time**, badge number, QR, optional two **signature lines** (visitor, employee). Print CSS: A6 width, scaled to fill the top half of an A4 sheet (`@page`). Badge number from a format. | Guard | `/guard/visit/:visitId`; `features/visit/BadgeCard.tsx`, `features/badge.css`; `pages/guard/VisitStatusPage.tsx` | `GET /visits/:id`, `GET /badge-template` (visits, config-studio) | `badge.signatureLines` (default on), `badge.numberFormat`, badge templates (Config Studio) | `visit.checkin` | (reads: `DATA_ACCESS.VISIT_VIEWED`) | Done. Limit: the printed pass is the fixed `BadgeCard`; the Config Studio badge designer edits the template record/preview, not yet every printed element | ✔ code |
+| G6 | **Reprint pass** | "Reprint pass" button on Inside now opens the visit's pass screen to print again. Only users with `visit.checkin` see it (the pass/QR is served only to them). | Guard | `pages/guard/InsideNowPage.tsx` (label `inside.reprint`) | `GET /visits/:id` | none | `visit.checkin` | none | Done | ✔ code |
+| G7 | **Check-out** | Scan the badge QR or search by name/number; "both options first, camera starts on tap"; also check out straight from the Inside list (tap twice). | Guard | `/guard/check-out`; `pages/guard/CheckOutPage.tsx` | `POST /visits/checkout` (visits) | `visit.checkoutUndoSeconds` | `visit.checkout` | `VISIT.CHECKED_OUT` | Done | ✔ code |
+| G8 | **Undo check-out** | Take a check-out back within N seconds; reason required. | Guard | `features/visit/UndoCheckout.tsx` | `POST /visits/:id/checkout/undo` | `visit.checkoutUndoSeconds` (default 120; 0 = off) | `visit.checkout` | `VISIT.CHECKOUT_UNDONE` | Done | ✔ code |
+| G9 | **Inside now (live list)** | Who is inside, host, time in, overstay flag; live by SSE (poll fallback); reprint; detail drawer. | Guard, security | `/guard/inside`; `pages/guard/InsideNowPage.tsx`, `features/visit/VisitDetailDrawer.tsx` | `GET /visits/inside`; `GET /events` + `POST /events/ticket` (visits, events) | `live.sseEnabled`, `live.pollSeconds`, `visit.maxDurationMinutes`, `visit.overstayGraceMinutes` | `visit.view` | `DATA_ACCESS.VISIT_VIEWED` | Done | ✔ code |
+| G10 | **Today's log** | All visits of today with status; detail drawer. | Guard | `/guard/log`; `pages/guard/TodayLogPage.tsx` | `GET /visits` (visits) | none | `visit.view` | `DATA_ACCESS.VISIT_VIEWED` | Done | ✔ code |
+| G11 | **Expected today (invites)** | List of pre-registered people expected today; check one in with data pre-filled; invite is used within an arrival window. | Guard | `/guard/expected`; `pages/guard/ExpectedPage.tsx`, `ExpectedTile.tsx` | `GET /visits/expected` | `invite.arrivalEarlyMinutes`, `invite.arrivalLateMinutes` | `visit.checkin` | `INVITE.COMPLETED` | Done | ✔ code |
+| G12 | **Pending approval screen + "Call host"** | Guard waits on the visit; after N seconds a "Call host" button (host phone) appears; shows watchlist ALERT. | Guard | `features/gate/CallHostPrompt.tsx`, `VisitStatusPage.tsx` | `GET /visits/pending`, `GET /visits/:id` | `approval.callHostAfterSeconds` (default 60) | `visit.view` | none | Done | ✔ code |
+| G13 | **Override (admit without approval)** | Let a visitor in when approval is pending or timed out; reason required. `visit.override` is not granted to guards by default, but the route also lets `visit.checkin` through so a guard can admit after a `GUARD_OVERRIDE` final timeout; the service refuses (403) a gate user in every other case. | Security admin, admin; guard only after a policy `GUARD_OVERRIDE` timeout | VisitStatusPage action | `POST /visits/:id/override` | `approval.defaultTimeoutMinutes` | `visit.override` (or `visit.checkin` for the timeout case) | `VISIT.OVERRIDDEN` | Done | ⚠ partial: permission corrected (guard can admit after GUARD_OVERRIDE timeout) |
+| G14 | **Offline handling** | Offline check-out queue (IndexedDB, retried on reconnect, keeps the real time within `visit.offlineCheckoutMaxHours`); offline "evacuation" list of people inside; clear messages for offline/timeouts. | Guard | `features/OfflineEvacuation.tsx`, `EmergencyList.tsx`, `api/client.ts`, `sw.ts` | `POST /visits/checkout` | `visit.offlineCheckoutMaxHours` (24) | `visit.checkout` | `VISIT.CHECKED_OUT` | Partial. Offline check-out and the evacuation list only; check-in needs the server (approval, badge numbers; ADR-028, ADR-031). Not verified in a real browser in this review | ⚠ partial: code present, behaviour not run in a browser |
+| G15 | **Host confirms meeting ("Met host")** | See §4 (planned). | Host, guard | – | – | – | – | – | **Planned** | not verified (planned) |
 
 ### 3.2 Host
 
-| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status |
-|---|---|---|---|---|---|---|---|---|
-| H1 | **My visitors** | The host's own visitors (waiting, inside, done), with visitor mobile in full (`visitor.mobile_view`). | `/host`; `pages/host/MyVisitorsPage.tsx` | `GET /visits/mine` (visits) | none | `approval.decide` | `DATA_ACCESS.VISIT_VIEWED` | Done |
-| H2 | **Approvals** | Approve or reject a waiting visitor from the app or from the push notification; multi-step chains and delegation by policy. | `/host/approvals`; `pages/host/ApprovalsPage.tsx`, `features/approvals/*`, `features/ring/*` | `GET /approvals/mine`, `GET /approvals/visit/:visitId`, `POST /approvals/:visitId/decision` (visits; `approval-chain.service.ts`) | `approval.*`, approval policies (§3.3) | `approval.decide` | `APPROVAL.APPROVED/REJECTED/STEP_APPROVED/AUTO_APPROVED/AUTO_REJECTED/TIMED_OUT/ESCALATED/CANCELLED` | Done |
-| H3 | **Invites (pre-registration)** | Host pre-registers visitors (one or several people, date/time) so the gate expects them; edit, cancel an invite or one person; auto-approve on arrival (optional). No public self-fill link (ADR-038). | `/host/invites`, `/host/invites/new`; `pages/host/MyInvitesPage.tsx`, `NewInvitePage.tsx`, `features/invites/*` | `POST /invites`, `GET /invites/mine`, `GET /invites/:id`, `PUT /invites/:id`, `POST /invites/:id/cancel`, `POST /invites/:id/visitors/:visitId/cancel` (invites) | `invite.enabled`, `invite.autoApprove`, `invite.maxDaysAhead`, `invite.maxVisitorsPerInvite`, `invite.arrivalEarlyMinutes`, `invite.arrivalLateMinutes` | `invite.create` | `INVITE.CREATED/UPDATED/CANCELLED/VISITOR_CANCELLED/COMPLETED/EXPIRED` | Done |
-| H4 | **Push notifications + inbox** | Web Push (VAPID) subscription per device (max 10), in-app notification inbox, test push, readiness check for admins. | `pages/host/HostSettingsPage.tsx`, `features/push/*`, `features/notifications/*`, `sw.ts` | `GET /push/public-key`, `GET/POST/DELETE /push/subscriptions`, `POST /push/test`, `GET /notifications`, `POST /notifications/read-all`, `POST /notifications/:id/read`, `GET /admin/push/readiness` (notifications) | `notify.retentionDays`; env `VAPID_*` | any signed-in user | `NOTIFY.DEVICE_SUBSCRIBED/UNSUBSCRIBED/TEST_REQUESTED/MARKED_READ/SENT/FAILED` | Done. Limit: iPhone needs the app installed to the Home Screen; push only works over HTTPS |
-| H5 | **Host sees full visitor mobile** | Hosts, admins, security, auditors see complete visitor mobile numbers; guards do not. | host/admin screens, reports | `apps/api/src/common/privacy/pii.ts` (`visits.service.ts`, `reports.service.ts`) | none | `visitor.mobile_view` | none | **In progress** (ADR-049; code uncommitted in the working tree, ADR-049 text not yet in DECISIONS.md at the time of writing) |
-| H6 | **Host confirms meeting** | See §4. | `/host` My visitors | – | – | – | – | **Planned** |
+| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|---|---|
+| H1 | **My visitors** | The host's own visitors (waiting, inside, done). (Full mobile numbers: see H5, in progress.) | `/host`; `pages/host/MyVisitorsPage.tsx` | `GET /visits/mine` (visits) | none | `approval.decide` | `DATA_ACCESS.VISIT_VIEWED` | Done | ⚠ partial: mobile claim removed (uncommitted) |
+| H2 | **Approvals** | Approve or reject a waiting visitor from the app or from the push notification; multi-step chains and delegation by policy. | `/host/approvals`; `pages/host/ApprovalsPage.tsx`, `features/approvals/*`, `features/ring/*` | `GET /approvals/mine`, `GET /approvals/visit/:visitId`, `POST /approvals/:visitId/decision` (visits; `approval-chain.service.ts`) | `approval.*`, approval policies (§3.3) | `approval.decide` | `APPROVAL.APPROVED/REJECTED/STEP_APPROVED/AUTO_APPROVED/AUTO_REJECTED/TIMED_OUT/ESCALATED/CANCELLED` | Done | ✔ code |
+| H3 | **Invites (pre-registration)** | Host pre-registers visitors (one or several people, date/time) so the gate expects them; edit, cancel an invite or one person; auto-approve on arrival (optional). No public self-fill link (ADR-038). | `/host/invites`, `/host/invites/new`; `pages/host/MyInvitesPage.tsx`, `NewInvitePage.tsx`, `features/invites/*` | `POST /invites`, `GET /invites/mine`, `GET /invites/:id`, `PUT /invites/:id`, `POST /invites/:id/cancel`, `POST /invites/:id/visitors/:visitId/cancel` (invites) | `invite.enabled`, `invite.autoApprove`, `invite.maxDaysAhead`, `invite.maxVisitorsPerInvite`, `invite.arrivalEarlyMinutes`, `invite.arrivalLateMinutes` | `invite.create` | `INVITE.CREATED/UPDATED/CANCELLED/VISITOR_CANCELLED/COMPLETED/EXPIRED` | Done | ✔ code |
+| H4 | **Push notifications + inbox** | Web Push (VAPID) subscription per device (max 10), in-app notification inbox, test push, readiness check for admins. | `pages/host/HostSettingsPage.tsx`, `features/push/*`, `features/notifications/*`, `sw.ts` | `GET /push/public-key`, `GET/POST/DELETE /push/subscriptions`, `POST /push/test`, `GET /notifications`, `POST /notifications/read-all`, `POST /notifications/:id/read`, `GET /admin/push/readiness` (notifications; needs `user.manage` or `config.manage`) | `notify.retentionDays`; env `VAPID_*` | any signed-in user (readiness: `user.manage` or `config.manage`) | `NOTIFY.DEVICE_SUBSCRIBED/UNSUBSCRIBED/TEST_REQUESTED/MARKED_READ/SENT/FAILED` | Done. Limit: iPhone needs the app installed to the Home Screen; push only works over HTTPS | ✔ code (readiness permission added) |
+| H5 | **Host sees full visitor mobile** | Hosts, admins, security, auditors see complete visitor mobile numbers; guards do not. | host/admin screens, reports | `apps/api/src/common/privacy/pii.ts` (`visits.service.ts`, `reports.service.ts`) | none | `visitor.mobile_view` | none | **In progress** (ADR-049; code uncommitted in the working tree, ADR-049 text not yet in DECISIONS.md at the time of writing) | not verified (in progress, uncommitted) |
+| H6 | **Host confirms meeting** | See §4. | `/host` My visitors | – | – | – | – | **Planned** | not verified (planned) |
 
 ### 3.3 Admin and Config Studio (`/admin`)
 
 Config Studio is one page, `/admin/config` (`pages/admin/ConfigStudioPage.tsx`, `features/studio/*`, `features/admin7/*`), permission `config.manage`. Tabs: Settings, Visitor types (form builder), Flows, Badge, Lookups, Labels, History, Approval policies, Notifications, Presets.
 
-| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status |
-|---|---|---|---|---|---|---|---|---|
-| A1 | **Settings (config registry UI)** | Settings pages generated from the registry (label, help, widget); scope picker (tenant / site / gate / visitor type / role); reset to inherited. | `features/studio/SettingsTab.tsx`, `SettingInput.tsx`, `ScopePicker.tsx` | `GET /config/snapshot`; `GET /admin/config`, `GET /admin/config/history`, `PUT /admin/config/:key`, `POST /admin/config/:key/reset` (config) | all keys (§7) | `config.manage` | `CONFIG.SETTING_CHANGED`, `CONFIG.SETTING_RESET` | Done |
-| A2 | **Config history and rollback** | Per-key history; roll a change back. | `features/studio/HistoryTab.tsx` | `POST /admin/config/rollback` (config-studio) | – | `config.manage` | `CONFIG.ROLLED_BACK` | Done |
-| A3 | **Visitor types + form builder** | Create types (colour, approval, max stay, retention); build forms with field types and json-logic show/require rules; draft → publish with versions. | `features/studio/VisitorTypesTab.tsx`, `features/admin/FormBuilder.tsx`, `RuleBuilder.tsx` | `GET/POST/PUT /admin/visitor-types`, `PUT /admin/visitor-types/:id/form`; `GET/PUT/DELETE /admin/forms/:typeId[/draft]`, `POST /admin/forms/:typeId/publish`, `GET /admin/forms/:typeId/versions`; `POST /admin/rules/test` (visitor-types, config-studio, config) | `retention.*` per type | `config.manage` | `CONFIG.VISITOR_TYPE_CREATED/UPDATED`, `CONFIG.FORM_DRAFT_SAVED/DISCARDED`, `CONFIG.FORM_PUBLISHED` | Done |
-| A4 | **Check-in flows** | Ordered steps per visitor type/site; draft → publish; activate/deactivate. | `features/studio/FlowsTab.tsx` | `/admin/checkin-flows` (list, create, `PUT :id/draft`, `DELETE :id/draft`, `POST :id/publish`, `POST :id/status`, `GET :id/versions`) | – | `config.manage` | `CONFIG.FLOW_*` | Done |
-| A5 | **Badge templates** | Templates (logo, colours, fields, QR), default and activate. | `features/studio/BadgeTab.tsx`, `BadgePreview.tsx` | `/admin/badge-templates` (CRUD, `POST :id/default`, `POST :id/status`); `GET /badge-template` | `badge.*`, `branding.*` | `config.manage` | `CONFIG.BADGE_TEMPLATE_*` | Partial (see G5) |
-| A6 | **Lookup lists** | Dropdown value lists used by forms (departments, purposes…). | `features/studio/LookupsTab.tsx` | `/admin/lookups` (+ `/:id`, `/:id/items`, `/:id/items/:itemId`) | – | `config.manage` | `CONFIG.LOOKUP_*` | Done |
-| A7 | **Labels (en + hi)** | Override any UI text per language. | `features/studio/LabelsTab.tsx`, `i18n/*` | `GET/PUT /admin/labels`, `DELETE /admin/labels/:locale/:key` | `i18n.*` | `config.manage` | `CONFIG.LABEL_SET/LABEL_RESET` | Done |
-| A8 | **Approval policies** | Rule-based, multi-step approval chains (approvers: host, manager, role, user), timeouts, auto approve/reject; link a policy to a visitor type; versions. | `features/admin7/ApprovalPoliciesTab.tsx`, `PolicyEditorDrawer.tsx` | `/admin/approval-policies` (list, create, `PUT :id`, `POST :id/status`, `GET :id/versions`); `PUT /admin/visitor-types/:id/approval-policy` | `approval.policyId`, `approval.fallbackApprover`, `approval.defaultTimeoutMinutes` | `config.manage` | `CONFIG.POLICY_*`, `CONFIG.VISITOR_TYPE_POLICY_LINKED` | Done |
-| A9 | **Notification rules, templates, channels** | Per event (`VISITOR_ARRIVED`, `APPROVAL_REQUESTED`, `APPROVAL_DECIDED`, `VISITOR_CHECKED_OUT`, `OVERSTAY`, `WATCHLIST_HIT`, `APPROVAL_TIMEOUT`, `DAILY_SUMMARY`): who, which channel, escalation ladder, templates. Channels: push + in-app (no WhatsApp/email in MVP, ADR-004). | `features/admin7/NotificationsTab.tsx`, `NotificationRulesPanel.tsx`, `TemplatesPanel.tsx`, `ChannelsPanel.tsx` | `/admin/notification-rules`, `/admin/notification-templates`, `/admin/channels` (notifications) | `integrations.webhookSigningSecret` (Phase 3) | `config.manage` | `CONFIG.NOTIFICATION_RULE_*`, `CONFIG.NOTIFICATION_TEMPLATE_*`, `CONFIG.CHANNEL_UPDATED` | Done |
-| A10 | **Presets and config bundles** | One-click presets (office, factory, hospital); export/import the whole configuration as JSON with a dry-run plan. | `features/admin7/PresetsTab.tsx`, `BundlePlanView.tsx` | `GET /admin/config/export`, `POST /admin/config/import`; `GET /admin/presets`, `POST /admin/presets/:code/apply` (bundles) | – | `config.manage` | `CONFIG.BUNDLE_EXPORTED/IMPORTED`, `CONFIG.PRESET_APPLIED` | Done |
-| A11 | **Visitor identifier setting** | Choose what identifies a returning visitor. | `features/admin/VisitorIdentifierSettings.tsx` | `GET /settings/visitor-identifier`, `PUT /admin/settings/visitor-identifier` (settings) | `visitor.identifier` | `config.manage` | `CONFIG.VISITOR_IDENTIFIER_CHANGED` | Done |
-| A12 | **Users and hosts (one screen)** | Staff logins and employees (hosts): create, edit, roles, sites, password reset, activate/deactivate, unlock. Login by email or mobile + password; no PIN (ADR-041). | `/admin/users`; `pages/admin/UsersPage.tsx`, `features/admin/users/*` | `GET/POST /admin/users`, `PUT /admin/users/:id`, `POST …/:id/password|status|unlock`, `GET /admin/roles`, `GET /admin/sites`, `GET /employees` (admin-users, org) | `auth.password.minLength` | `user.manage` | `ADMIN.USER_*`, `ADMIN.EMPLOYEE_*` | Done. Limit: lists capped at 500, no cursor |
-| A13 | **Employee CSV import** | Wizard: dry run, errors-only filter, apply all-or-nothing; ≤ 2000 rows, ≤ 500 password rows. | `features/admin/import/*` | `POST /admin/employees/import` (org-admin) | – | `user.manage` | `ADMIN.EMPLOYEES_IMPORTED` | Done |
-| A14 | **Roles and permissions** | Custom roles from the permission catalogue; locked system roles; no privilege escalation (cannot grant what you lack). | `/admin/roles`; `pages/admin/RolesPage.tsx`, `features/admin/roles/*` | `GET /admin/roles/all`, `GET /admin/permissions`, `POST /admin/roles`, `PUT/DELETE /admin/roles/:id` (org-admin) | – | `user.manage` | `ADMIN.ROLE_CREATED/UPDATED/DELETED`, `SECURITY.PERMISSION_DENIED` | Done. Changes apply within 15 min or at next login |
-| A15 | **Sites and gates** | Site/gate tree with add, edit, deactivate/reactivate; inactive gates hidden and refused at check-in (409 `GATE_INACTIVE`). | `/admin/sites`; `pages/admin/SitesPage.tsx`, `features/admin/org/*` | `GET /admin/sites/tree`, `POST/PUT /admin/sites[/:id]`, `POST /admin/sites/:id/status`, `POST /admin/sites/:siteId/gates`, `PUT /admin/gates/:id`, `POST /admin/gates/:id/status` (org-admin) | – | `org.manage` | `ADMIN.SITE_*`, `ADMIN.GATE_*` | Done |
-| A16 | **Invites admin list** | All invites of the organisation; create/edit/cancel for any host. | `/admin/invites`; `pages/admin/InvitesPage.tsx` | `GET /invites` + invite routes (invites) | `invite.*` | `invite.manage` | `INVITE.*` | Done |
-| A17 | **Background jobs** | List scheduled tasks and run on demand: overstay scan, audit verify, retention purge, visit anonymise, audit archive, invite expiry. DB-backed scheduler (no Redis). | `/admin/jobs`, `/auditor/jobs`; `pages/admin/JobsPage.tsx`, `features/admin7/JobsView.tsx` | `GET /admin/jobs`, `POST /admin/jobs/:type/run` (scheduler); `GET /admin/audit-archives` (maintenance) | `maintenance.nightlyHour` | `config.manage` or `audit.view` | `SYSTEM.JOB_REQUESTED`, `SYSTEM.JOB_FAILED`, `SYSTEM.*` | Done |
+| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|---|---|
+| A1 | **Settings (config registry UI)** | Settings pages generated from the registry (label, help, widget); scope picker (tenant / site / gate / visitor type / role); reset to inherited. | `features/studio/SettingsTab.tsx`, `SettingInput.tsx`, `ScopePicker.tsx` | `GET /config/snapshot`; `GET /admin/config`, `GET /admin/config/history`, `PUT /admin/config/:key`, `POST /admin/config/:key/reset` (config) | all keys (§7) | `config.manage` | `CONFIG.SETTING_CHANGED`, `CONFIG.SETTING_RESET` | Done | ✔ code |
+| A2 | **Config history and rollback** | Per-key history; roll a change back. | `features/studio/HistoryTab.tsx` | `POST /admin/config/rollback` (config-studio) | – | `config.manage` | `CONFIG.ROLLED_BACK` | Done | ✔ code |
+| A3 | **Visitor types + form builder** | Create types (colour, approval, max stay, retention); build forms with field types and json-logic show/require rules; draft → publish with versions. | `features/studio/VisitorTypesTab.tsx`, `features/admin/FormBuilder.tsx`, `RuleBuilder.tsx` | `GET/POST/PUT /admin/visitor-types`, `PUT /admin/visitor-types/:id/form`; `GET/PUT/DELETE /admin/forms/:typeId[/draft]`, `POST /admin/forms/:typeId/publish`, `GET /admin/forms/:typeId/versions`; `POST /admin/rules/test` (visitor-types, config-studio, config) | `retention.*` per type | `config.manage` | `CONFIG.VISITOR_TYPE_CREATED/UPDATED`, `CONFIG.FORM_DRAFT_SAVED/DISCARDED`, `CONFIG.FORM_PUBLISHED` | Done | ✔ code |
+| A4 | **Check-in flows** | Ordered steps per visitor type/site; draft → publish; activate/deactivate. | `features/studio/FlowsTab.tsx` | `/admin/checkin-flows` (list, create, `PUT :id/draft`, `DELETE :id/draft`, `POST :id/publish`, `POST :id/status`, `GET :id/versions`) | – | `config.manage` | `CONFIG.FLOW_*` | Done | ✔ code |
+| A5 | **Badge templates** | Templates (logo, colours, fields, QR), default and activate. | `features/studio/BadgeTab.tsx`, `BadgePreview.tsx` | `/admin/badge-templates` (CRUD, `POST :id/default`, `POST :id/status`); `GET /badge-template` | `badge.*`, `branding.*` | `config.manage` | `CONFIG.BADGE_TEMPLATE_*` | Partial (see G5) | ✔ code |
+| A6 | **Lookup lists** | Dropdown value lists used by forms (departments, purposes…). | `features/studio/LookupsTab.tsx` | `/admin/lookups` (+ `/:id`, `/:id/items`, `/:id/items/:itemId`) | – | `config.manage` | `CONFIG.LOOKUP_*` | Done | ✔ code |
+| A7 | **Labels (en + hi)** | Override any UI text per language. | `features/studio/LabelsTab.tsx`, `i18n/*` | `GET/PUT /admin/labels`, `DELETE /admin/labels/:locale/:key` | `i18n.*` | `config.manage` | `CONFIG.LABEL_SET/LABEL_RESET` | Done | ✔ code |
+| A8 | **Approval policies** | Rule-based, multi-step approval chains (approvers: host, manager, role, user), timeouts, auto approve/reject; link a policy to a visitor type; versions. | `features/admin7/ApprovalPoliciesTab.tsx`, `PolicyEditorDrawer.tsx` | `/admin/approval-policies` (list, create, `PUT :id`, `POST :id/status`, `GET :id/versions`); `PUT /admin/visitor-types/:id/approval-policy` | `approval.policyId`, `approval.fallbackApprover`, `approval.defaultTimeoutMinutes` | `config.manage` | `CONFIG.POLICY_*`, `CONFIG.VISITOR_TYPE_POLICY_LINKED` | Done | ✔ code |
+| A9 | **Notification rules, templates, channels** | Per event (`VISITOR_ARRIVED`, `APPROVAL_REQUESTED`, `APPROVAL_DECIDED`, `VISITOR_CHECKED_OUT`, `OVERSTAY`, `WATCHLIST_HIT`, `APPROVAL_TIMEOUT`, `DAILY_SUMMARY`): who, which channel, escalation ladder, templates. Channels: push + in-app (no WhatsApp/email in MVP, ADR-004). | `features/admin7/NotificationsTab.tsx`, `NotificationRulesPanel.tsx`, `TemplatesPanel.tsx`, `ChannelsPanel.tsx` | `/admin/notification-rules`, `/admin/notification-templates`, `/admin/channels` (notifications) | `integrations.webhookSigningSecret` (Phase 3) | `config.manage` | `CONFIG.NOTIFICATION_RULE_*`, `CONFIG.NOTIFICATION_TEMPLATE_*`, `CONFIG.CHANNEL_UPDATED` | Done | ✔ code |
+| A10 | **Presets and config bundles** | One-click presets (office, factory, hospital); export/import the whole configuration as JSON with a dry-run plan. | `features/admin7/PresetsTab.tsx`, `BundlePlanView.tsx` | `GET /admin/config/export`, `POST /admin/config/import`; `GET /admin/presets`, `POST /admin/presets/:code/apply` (bundles) | – | `config.manage` | `CONFIG.BUNDLE_EXPORTED/IMPORTED`, `CONFIG.PRESET_APPLIED` | Done | ✔ code (presets: office, factory, hospital) |
+| A11 | **Visitor identifier setting** | Choose what identifies a returning visitor. | `features/admin/VisitorIdentifierSettings.tsx` | `GET /settings/visitor-identifier`, `PUT /admin/settings/visitor-identifier` (settings) | `visitor.identifier` | `config.manage` | `CONFIG.VISITOR_IDENTIFIER_CHANGED` | Done | ✔ code |
+| A12 | **Users and hosts (one screen)** | Staff logins and employees (hosts): create, edit, roles, sites, password reset, activate/deactivate, unlock. Login by email or mobile + password; no PIN (ADR-041). | `/admin/users`; `pages/admin/UsersPage.tsx`, `features/admin/users/*` | `GET/POST /admin/users`, `PUT /admin/users/:id`, `POST …/:id/password|status|unlock`, `GET /admin/roles`, `GET /admin/sites`, `GET /employees` (admin-users, org; `/employees` needs `visit.checkin` or `invite.manage`) | `auth.password.minLength` | `user.manage` | `ADMIN.USER_*`, `ADMIN.EMPLOYEE_*` | Done. Limit: lists capped at 500, no cursor | ✔ code (500 cap confirmed) |
+| A13 | **Employee CSV import** | Wizard: dry run (`dryRun: true` writes nothing), apply all-or-nothing (any invalid row → nothing written); ≤ 2000 rows (`EMPLOYEE_IMPORT_MAX_ROWS`; a "≤ 500 password rows" limit stated earlier was not found in code; 500 is the max length of one cell). | `features/admin/import/*` | `POST /admin/employees/import` (org-admin) | – | `user.manage` | `ADMIN.EMPLOYEES_IMPORTED` | Done | ⚠ partial: '500 password rows' not found; removed |
+| A14 | **Roles and permissions** | Custom roles from the permission catalogue; locked system roles; no privilege escalation (cannot grant what you lack). | `/admin/roles`; `pages/admin/RolesPage.tsx`, `features/admin/roles/*` | `GET /admin/roles/all`, `GET /admin/permissions`, `POST /admin/roles`, `PUT/DELETE /admin/roles/:id` (org-admin) | – | `user.manage` | `ADMIN.ROLE_CREATED/UPDATED/DELETED`, `SECURITY.PERMISSION_DENIED` | Done. The API reads permissions from the database on every request, so a change is enforced at once; the web app's copy of the permission list refreshes on the next token refresh (≤ 15 min) or login (`roles-admin.service.ts`) | ⚠ partial: permission refresh wording corrected |
+| A15 | **Sites and gates** | Site/gate tree with add, edit, deactivate/reactivate; inactive gates hidden and refused at check-in (409 `GATE_INACTIVE`). | `/admin/sites`; `pages/admin/SitesPage.tsx`, `features/admin/org/*` | `GET /admin/sites/tree`, `POST/PUT /admin/sites[/:id]`, `POST /admin/sites/:id/status`, `POST /admin/sites/:siteId/gates`, `PUT /admin/gates/:id`, `POST /admin/gates/:id/status` (org-admin) | – | `org.manage` | `ADMIN.SITE_*`, `ADMIN.GATE_*` | Done | ✔ code |
+| A16 | **Invites admin list** | All invites of the organisation; create/edit/cancel for any host. | `/admin/invites`; `pages/admin/InvitesPage.tsx` | `GET /invites` + invite routes (invites) | `invite.*` | `invite.manage` | `INVITE.*` | Done | ✔ code |
+| A17 | **Background jobs** | List scheduled tasks and run on demand: overstay scan, audit verify, retention purge, visit anonymise, audit archive, invite expiry. DB-backed scheduler (no Redis). | `/admin/jobs`, `/auditor/jobs`; `pages/admin/JobsPage.tsx`, `features/admin7/JobsView.tsx` | `GET /admin/jobs`, `POST /admin/jobs/:type/run` (scheduler); `GET /admin/audit-archives` (maintenance) | `maintenance.nightlyHour` | `config.manage` or `audit.view` | `SYSTEM.JOB_REQUESTED`, `SYSTEM.JOB_FAILED`, `SYSTEM.*` | Done | ✔ code |
 
 ### 3.4 Reports and dashboard
 
-| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status |
-|---|---|---|---|---|---|---|---|---|
-| R1 | **Dashboard (today)** | Today's counts: inside, checked in/out, pending, overstay, by type. | `/admin`; `pages/admin/DashboardPage.tsx` | `GET /dashboard/today` (reports) | – | `visit.view` / `report.view` | none | Done |
-| R2 | **Reports** | Summary for a date range (max 366 days): total visits, unique visitors, average duration, by type, by day, by hour, top hosts; visitor register table. | `/admin/reports`; `pages/admin/ReportsPage.tsx` | `GET /reports/summary` (reports) | – | `report.view` | none | Done |
-| R3 | **Excel/CSV export** | Streamed visitor-register export (batches, one heavy job per tenant). Mobile numbers full only with `visitor.mobile_view` (in progress, H5). | Reports page Export | `GET /reports/export` | – | `report.export` | `DATA_ACCESS.REPORT_EXPORTED` | Done |
-| R4 | **Saved reports** | Save and reuse report filters. | `features/admin7/SavedReportsBar.tsx` | `GET/POST /reports/saved`, `PUT/DELETE /reports/saved/:id` | – | `report.view` | `ADMIN.SAVED_REPORT_*` | Done |
-| R5 | **Met-host column in reports** | See §4. | – | – | – | – | – | Planned |
+| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|---|---|
+| R1 | **Dashboard (today)** | Today's counts: inside, checked in/out, pending, overstay, by type. | `/admin`; `pages/admin/DashboardPage.tsx` (index route: `AdminHomePage`; shown for `report.view`) | `GET /dashboard/today` (reports; API needs `visit.view`) | – | `report.view` (screen), `visit.view` (API) | none | Done | ⚠ partial: API permission is `visit.view` only |
+| R2 | **Reports** | Summary for a date range (max 366 days): total visits, unique visitors, average duration, by type, by day, by hour, top hosts; visitor register table. | `/admin/reports`; `pages/admin/ReportsPage.tsx` | `GET /reports/summary` (reports) | – | `report.view` | none | Done | ✔ code |
+| R3 | **Excel/CSV export** | Streamed visitor-register export (batches, one heavy job per tenant). Full mobile numbers only with `visitor.mobile_view` (not yet in committed code, see H5). | Reports page Export | `GET /reports/export` | – | `report.export` | `DATA_ACCESS.REPORT_EXPORTED` | Done | ✔ code |
+| R4 | **Saved reports** | Save and reuse report filters. | `features/admin7/SavedReportsBar.tsx` | `GET/POST /reports/saved`, `PUT/DELETE /reports/saved/:id` | – | `report.view` | `ADMIN.SAVED_REPORT_*` | Done | ✔ code |
+| R5 | **Met-host column in reports** | See §4. | – | – | – | – | – | Planned | not verified (planned) |
 
 ### 3.5 Audit
 
-| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status |
-|---|---|---|---|---|---|---|---|---|
-| U1 | **Audit log viewer** | Search/filter the append-only trail; never shows personal data values. | `/admin/audit`, `/auditor`; `pages/admin/AuditPage.tsx`, `pages/auditor/AuditLogPage.tsx`, `features/audit/*` | `GET /audit/logs` (audit) | – | `audit.view` | `DATA_ACCESS.AUDIT_TRAIL_VIEWED` | Done |
-| U2 | **Visit timeline / entity history** | Everything that happened to one visit or entity. | `/auditor/timeline`; `VisitTimelinePage.tsx`; history tabs | `GET /audit/entity/:entity/:id` | – | `audit.view` | `DATA_ACCESS.AUDIT_TRAIL_VIEWED` | Done |
-| U3 | **Integrity check** | Verify the hash chain; nightly job; checkpoints. Append-only enforced by DB triggers and role grants. | `/admin/integrity`, `/auditor/integrity`; `pages/admin/IntegrityPage.tsx` | `GET /audit/integrity`, `POST /audit/integrity/verify` (3 runs/min per tenant) | `maintenance.nightlyHour` | `audit.view` | `SYSTEM.AUDIT_CHAIN_VERIFIED` | Done. Limit: no alert yet when a BROKEN chain is found (`TODO(step-5)` in audit.service) |
-| U4 | **Audit export** | CSV/XLSX of the trail (formula-injection safe; max 366 days). | export modal `features/audit/AuditExportModal.tsx` | `GET /audit/export` | – | `audit.export` | `DATA_ACCESS.AUDIT_EXPORTED` | Done |
-| U5 | **User activity** | What one user did. | `/admin/activity`, `/auditor/activity`; `UserActivityPage.tsx` | `GET /audit/logs` filtered | – | `audit.view` | – | Done |
-| U6 | **Retention and archive** | Nightly: purge old photos, anonymise old visits, archive old audit records to a signed file. | – | scheduler jobs; `GET /admin/audit-archives` | `retention.imageDays`, `retention.visitAnonymiseDays`, `audit.retentionDays`, `notify.retentionDays` | – | `SYSTEM.RETENTION_PURGED`, `SYSTEM.VISITS_ANONYMISED`, `SYSTEM.AUDIT_ARCHIVED` | Done |
+| # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|---|---|
+| U1 | **Audit log viewer** | Search/filter the append-only trail; never shows personal data values. | `/admin/audit`, `/auditor`; `pages/admin/AuditPage.tsx`, `pages/auditor/AuditLogPage.tsx`, `features/audit/*` | `GET /audit/logs` (audit) | – | `audit.view` | `DATA_ACCESS.AUDIT_TRAIL_VIEWED` | Done | ✔ code |
+| U2 | **Visit timeline / entity history** | Everything that happened to one visit or entity. | `/auditor/timeline`; `VisitTimelinePage.tsx`; history tabs | `GET /audit/entity/:entity/:id` | – | `audit.view` | `DATA_ACCESS.AUDIT_TRAIL_VIEWED` | Done | ✔ code |
+| U3 | **Integrity check** | Verify the hash chain; nightly job; checkpoints. Append-only enforced by DB triggers and role grants. | `/admin/integrity`, `/auditor/integrity`; `pages/admin/IntegrityPage.tsx` | `GET /audit/integrity`, `POST /audit/integrity/verify` (3 runs/min per tenant) | `maintenance.nightlyHour` | `audit.view` | `SYSTEM.AUDIT_CHAIN_VERIFIED` | Done. Limit: no alert yet when a BROKEN chain is found (`TODO(step-5)` in audit.service) | ✔ code (TODO(step-5) present) |
+| U4 | **Audit export** | CSV/XLSX of the trail (formula-injection safe; max 366 days). | export modal `features/audit/AuditExportModal.tsx` | `GET /audit/export` | – | `audit.export` | `DATA_ACCESS.AUDIT_EXPORTED` | Done | ✔ code (also 100 000-row cap) |
+| U5 | **User activity** | What one user did. | `/admin/activity`, `/auditor/activity`; `UserActivityPage.tsx` | `GET /audit/logs` filtered | – | `audit.view` | – | Done | ✔ code |
+| U6 | **Retention and archive** | Nightly: purge old photos, anonymise old visits, archive old audit records to a signed file. | – | scheduler jobs; `GET /admin/audit-archives` | `retention.imageDays`, `retention.visitAnonymiseDays`, `audit.retentionDays`, `notify.retentionDays` | – | `SYSTEM.RETENTION_PURGED`, `SYSTEM.VISITS_ANONYMISED`, `SYSTEM.AUDIT_ARCHIVED` | Done | ✔ code |
 
 ### 3.6 Watchlist and security supervision
 
-| # | Feature | What it does | Web | API (module) | Permission | Audit | Status |
-|---|---|---|---|---|---|---|---|
-| W1 | **Watchlist** | Entries by mobile or ID number (stored as HMAC + masked): `ALERT` (guard is warned) or `BLOCK` (check-in refused); reason; one active entry per identifier. | `/admin/watchlist`; `pages/admin/WatchlistPage.tsx`, `features/security/*` | `GET/POST /watchlist`, `PUT /watchlist/:id`, `POST /watchlist/:id/status` (watchlist) | `watchlist.manage` | `WATCHLIST.ENTRY_*`, `WATCHLIST.MATCHED` | Done. Limit: `TODO(step-4)` re-check the watchlist when an edit changes the ID number |
-| W2 | **Edit visit (supervisor)** | Correct purpose/answers, extend stay +30 min/1 h/2 h; reason required; only changed fields. | `features/visit/VisitDetailDrawer.tsx` (Edit drawer) | `PATCH /visits/:id` (visits) | `visit.edit` | `VISIT.EDITED` | Done. Guard status page has no Edit button |
-| W3 | **Overstay + no-show** | Scan flags visits past max duration (+grace); invited people who never come become `NO_SHOW`. | Inside list badges | scheduler `OVERSTAY_SCAN`, `INVITE_EXPIRY` | – | `VISIT.OVERSTAY_FLAGGED`, `VISIT.MARKED_NO_SHOW` | Done |
+| # | Feature | What it does | Web | API (module) | Permission | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|---|
+| W1 | **Watchlist** | Entries by mobile or ID number (stored as HMAC + masked): `ALERT` (guard is warned) or `BLOCK` (check-in refused); reason; one active entry per identifier. | `/admin/watchlist`; `pages/admin/WatchlistPage.tsx`, `features/security/*` | `GET/POST /watchlist`, `PUT /watchlist/:id`, `POST /watchlist/:id/status` (watchlist) | `watchlist.manage` | `WATCHLIST.ENTRY_*`, `WATCHLIST.MATCHED` | Done. Limit: `TODO(step-4)` re-check the watchlist when an edit changes the ID number | ✔ code (TODO(step-4) present) |
+| W2 | **Edit visit (supervisor)** | Correct purpose/answers, extend stay +30 min/1 h/2 h; reason required; only changed fields. | `features/visit/VisitDetailDrawer.tsx` (Edit drawer) | `PATCH /visits/:id` (visits) | `visit.edit` | `VISIT.EDITED` | Done. Guard status page has no Edit button | ✔ code |
+| W3 | **Overstay + no-show** | Scan flags visits past max duration (+grace); invited people who never come become `NO_SHOW`. | Inside list badges | scheduler `OVERSTAY_SCAN`, `INVITE_EXPIRY` | – | `VISIT.OVERSTAY_FLAGGED`, `VISIT.MARKED_NO_SHOW` | Done | ✔ code |
 
 ### 3.7 Auth and sessions
 
-| # | Feature | What it does | API / key files | Config | Audit | Status |
-|---|---|---|---|---|---|---|
-| S1 | **Login** | One login: email **or** mobile + password (`tenantSlug` only if the email is ambiguous, ADR-015). argon2id; dummy hash keeps timing equal for unknown users. | `POST /auth/login` (auth); `pages/LoginPage.tsx`; `contracts/auth.ts` | `auth.password.minLength` | `AUTH.LOGGED_IN`, `AUTH.LOGIN_FAILED`, `AUTH.PASSWORD_RESET` | Done |
-| S2 | **Growing login delay (no lock)** | After `maxAttempts` wrong passwords each further try waits 1 s, 2 s, 4 s … up to `maxDelayMinutes`; a device that has not failed still gets one try, so nobody can lock a guard out; admin unlock resets (ADR-047). Replaces the old 15-minute lock. | `AuthService`; 429 `LOGIN_DELAYED` | `auth.lockout.maxAttempts` (5), `auth.lockout.maxDelayMinutes` (5) | `AUTH.LOGIN_DELAYED`, `AUTH.ACCOUNT_LOCKED`, `ADMIN.USER_UNLOCKED` | Done. Docs elsewhere (SETUP troubleshooting row, older notes) may still say "locked 15 min": outdated |
-| S3 | **Sessions** | 15-min access JWT + rotating refresh cookie (httpOnly, Secure, SameSite=Strict, path `/api/v1/auth`) with reuse detection and a grace window (ADR-017, 019); sliding `auth.sessionDays`; **absolute maximum** `auth.sessionMaxDays` (30 days, new guard role 90). Cross-tab refresh single-flight. | `POST /auth/refresh`, `POST /auth/logout`; `api/refreshCoordinator.ts` | `auth.sessionDays` (7), `auth.sessionMaxDays` (30; guard 90 by migration/seed) | `AUTH.TOKEN_REFRESHED` is not audited (ADR-017); `AUTH.LOGGED_OUT`, `AUTH.SESSION_REVOKED`, `SECURITY.REFRESH_TOKEN_REUSED` | Done. Limit: expired refresh tokens are cleaned by a job only partly (see PROGRESS known issues) |
-| S4 | **Permission guard** | Global JWT guard (`@Public()` opt-out) then `@RequirePermission`; permissions read from the DB per request; denied calls are audited; inactive gate/site/user are rejected. | `common/auth/*`; `x-gate-id` header | – | `SECURITY.PERMISSION_DENIED`, `SECURITY.CROSS_TENANT_ATTEMPTED` | Done |
-| S5 | **Admin sessions** | Admin resets password, deactivates a user: sessions revoked in the same transaction. | `admin-users` | – | `AUTH.SESSION_REVOKED` | Done |
+| # | Feature | What it does | API / key files | Config | Audit | Status | Verified |
+|---|---|---|---|---|---|---|---|
+| S1 | **Login** | One login: email **or** mobile + password (`tenantSlug` only if the email is ambiguous, ADR-015). argon2id; dummy hash keeps timing equal for unknown users. | `POST /auth/login` (auth); `pages/LoginPage.tsx`; `contracts/auth.ts` | `auth.password.minLength` | `AUTH.LOGGED_IN`, `AUTH.LOGIN_FAILED` (an admin password reset is audited as `ADMIN.USER_PASSWORD_RESET`; `AUTH.PASSWORD_RESET` is in the enum but never written) | Done | ⚠ partial: `AUTH.PASSWORD_RESET` is never written |
+| S2 | **Growing login delay (no lock)** | After `maxAttempts` wrong passwords each further try waits 1 s, 2 s, 4 s … up to `maxDelayMinutes`; a device that has not failed still gets one try, so nobody can lock a guard out; admin unlock resets (ADR-047). Replaces the old fixed lock. | `AuthService`; 429 `LOGIN_DELAYED` | `auth.lockout.maxAttempts` (5), `auth.lockout.maxDelayMinutes` (5) | `AUTH.LOGIN_DELAYED` (once per episode), `ADMIN.USER_UNLOCKED` (`AUTH.ACCOUNT_LOCKED` stays in the enum but is no longer written) | Done | ⚠ partial: `AUTH.ACCOUNT_LOCKED` no longer written |
+| S3 | **Sessions** | 15-min access JWT + rotating refresh cookie (httpOnly, Secure, SameSite=Strict, path `/api/v1/auth`) with reuse detection and a grace window (ADR-017, 019); sliding `auth.sessionDays`; **absolute maximum** `auth.sessionMaxDays` (30 days, new guard role 90). Cross-tab refresh single-flight. | `POST /auth/refresh`, `POST /auth/logout`; `api/refreshCoordinator.ts` | `auth.sessionDays` (7), `auth.sessionMaxDays` (30; guard 90 by migration/seed) | `AUTH.TOKEN_REFRESHED` is not audited (ADR-017); `AUTH.LOGGED_OUT`, `AUTH.SESSION_REVOKED`, `SECURITY.REFRESH_TOKEN_REUSED` | Done. (A claim that expired refresh tokens are cleaned only partly was not confirmed in code; see PROGRESS known issues) | ⚠ partial: token-cleanup limit not confirmed |
+| S4 | **Permission guard** | Global JWT guard (`@Public()` opt-out) then `@RequirePermission`; permissions read from the DB per request; denied calls are audited; inactive gate/site/user are rejected. | `common/auth/*`; `x-gate-id` header | – | `SECURITY.PERMISSION_DENIED` (written by `permission.guard.ts`); `SECURITY.CROSS_TENANT_ATTEMPTED` is declared in `enums.ts` but **not written anywhere in `apps/api/src`** | Done (see note on the unused action) | ⚠ partial: `SECURITY.CROSS_TENANT_ATTEMPTED` never written |
+| S5 | **Admin sessions** | Admin resets password, deactivates a user: sessions revoked in the same transaction. | `admin-users` | – | `AUTH.SESSION_REVOKED` | Done | ✔ code |
 
 ### 3.8 Branding, language, labels, PWA
 
-| # | Feature | What it does | Where | Config | Status |
-|---|---|---|---|---|---|
-| B1 | **Branding** | App name, logo (same-site path, e.g. `/brand/logo.svg`, no external URLs), primary colour, short name, splash colour; PWA manifest per tenant. | `theme/branding.ts`, `components/BrandMark.tsx`, `GET /pwa/manifest.webmanifest` (pwa) | `branding.appName`, `branding.logoUrl`, `branding.primaryColor`, `branding.shortName`, `branding.backgroundColor` | Done. Limit: no logo upload yet; a tenant logo must be added under `apps/web/public/brand/` |
-| B2 | **Themes** | Light, dark, high-contrast (Ant Design tokens). | `theme/*` | – | Done |
-| B3 | **Languages en + hi** | Full English and Hindi dictionaries; per-device language switch; defaults and enabled list by config. Newer admin screens (sites, roles, import, watchlist, edit visit) are English with fallback. | `i18n/en.ts`, `hi.ts`, `enScreens.ts`, `admin7.ts` | `i18n.defaultLocale`, `i18n.enabledLocales` | Partial (Hindi gaps on some admin screens) |
-| B4 | **Label overrides** | Tenant-level text overrides (A7). | see A7 | – | Done |
-| B5 | **PWA** | Installable app, service worker (precache, push handler), idle auto-update (applies when backgrounded or idle, never mid-form, ADR-042), offline pages, icons. | `vite-plugin-pwa`, `sw.ts`, `npm run icons -w @entrygate/web` | `pwa.guardAutoUpdateIdleMinutes` (2) | Done |
-| B6 | **Responsive UI** | All screens work at 390 px portrait: sider → drawer, tables → cards. Guard route budget 250 KB gz (currently ~245 KB). | `components/ResponsiveList`, `PageHeader` | – | Done |
-| B7 | **Last-area memory and admin+host default** | App reopens on the last area used on this device; users who are admin and host land in Host. | `auth/lastArea.ts`, `RememberArea.tsx`, `roles.ts` (`homePathFor`, `areaFor`) | – | Done (ADR-044) |
-| B8 | **UX helpers** | Command palette search, first-run tours, shared empty/error states. | `features/tour/*`, command palette | – | Done (ADR-033) |
+| # | Feature | What it does | Where | Config | Status | Verified |
+|---|---|---|---|---|---|---|
+| B1 | **Branding** | App name, logo (same-site path, e.g. `/brand/logo.svg`, no external URLs), primary colour, short name, splash colour; PWA manifest per tenant. | `theme/branding.ts`, `components/BrandMark.tsx`, `GET /pwa/manifest.webmanifest` (pwa) | `branding.appName`, `branding.logoUrl`, `branding.primaryColor`, `branding.shortName`, `branding.backgroundColor` | Done. Limit: no logo upload yet; a tenant logo must be added under `apps/web/public/brand/` | ✔ code |
+| B2 | **Themes** | Light, dark, high-contrast (Ant Design tokens). | `theme/*` | – | Done | ✔ code (`light`/`dark`/`contrast`) |
+| B3 | **Languages en + hi** | Full English and Hindi dictionaries; per-device language switch; defaults and enabled list by config. Newer admin screens (sites, roles, import, watchlist, edit visit) are English with fallback. | `i18n/en.ts`, `hi.ts`, `enScreens.ts`, `admin7.ts` | `i18n.defaultLocale`, `i18n.enabledLocales` | Partial (Hindi gaps on some admin screens) | ✔ code |
+| B4 | **Label overrides** | Tenant-level text overrides (A7). | see A7 | – | Done | ✔ code |
+| B5 | **PWA** | Installable app, service worker (precache, push handler), idle auto-update (applies when backgrounded or idle, never mid-form, ADR-042), offline pages, icons. | `vite-plugin-pwa`, `sw.ts`, `npm run icons -w @entrygate/web` | `pwa.guardAutoUpdateIdleMinutes` (2) | Done | ✔ code |
+| B6 | **Responsive UI** | All screens work at 390 px portrait: sider → drawer, tables → cards. Guard route budget 250 KB gz (currently ~245 KB). | `components/ResponsiveList`, `PageHeader` | – | Done | ✔ code |
+| B7 | **Last-area memory and admin+host default** | App reopens on the last area used on this device; users who are admin and host land in Host. | `auth/lastArea.ts`, `RememberArea.tsx`, `roles.ts` (`homePathFor`, `areaFor`) | – | Done (ADR-044) | ✔ code |
+| B8 | **UX helpers** | Command palette search (admin layout only, `components/CommandPalette.tsx`), first-run tours, shared empty/error states. | `features/tour/*`, `components/CommandPalette.tsx` | – | Done (ADR-033) | ⚠ partial: command palette is admin-only |
 
 ### 3.9 Live updates and platform services
 
-| # | Feature | What it does | Where | Config | Status |
-|---|---|---|---|---|---|
-| P1 | **SSE live stream** | Server-sent events (`config.changed`, visit updates); single-use 30 s ticket (EventSource cannot send headers); max 5 per user, 500 total; heartbeat 25 s. | `POST /events/ticket`, `GET /events` (events); `api/liveStream` in web | `live.sseEnabled`, `live.pollSeconds` | Done |
-| P2 | **Config Core** | Typed registry, scoped resolver GATE → SITE → VISITOR_TYPE → ROLE → TENANT → default (ADR-032); sensitive keys encrypted; history; snapshot API. | `packages/shared/src/config/*`, `modules/config` | all keys | Done |
-| P3 | **Rules engine** | json-logic with allow-listed operators, depth/size limits; used by forms, flows, policies. | `packages/shared/src/rules`, `POST /admin/rules/test` | – | Done |
-| P4 | **Scheduler** | DB-backed task queue (approval timeout, notify ladder step, overstay scan, audit verify, retention purge, anonymise, audit archive, housekeeping, invite expiry). | `modules/scheduler` | `maintenance.nightlyHour` | Done |
-| P5 | **Health** | `GET /health` (public; db status). | `modules/health` | – | Done |
+| # | Feature | What it does | Where | Config | Status | Verified |
+|---|---|---|---|---|---|---|
+| P1 | **SSE live stream** | Server-sent events (`config.changed`, visit updates); single-use 30 s ticket (EventSource cannot send headers); max 5 per user, 500 total; heartbeat 25 s. | `POST /events/ticket`, `GET /events` (events); `live/liveClient.ts`, `live/LiveSync.tsx` in web | `live.sseEnabled`, `live.pollSeconds` | Done | ✔ code |
+| P2 | **Config Core** | Typed registry, scoped resolver GATE → SITE → VISITOR_TYPE → ROLE → TENANT → default (ADR-032); sensitive keys encrypted; history; snapshot API. | `packages/shared/src/config/*`, `modules/config` | all keys | Done | ✔ code |
+| P3 | **Rules engine** | json-logic with allow-listed operators, depth/size limits; used by forms, flows, policies. | `packages/shared/src/rules`, `POST /admin/rules/test` | – | Done | ✔ code |
+| P4 | **Scheduler** | DB-backed task queue (approval timeout, notify ladder step, overstay scan, audit verify, retention purge, anonymise, audit archive, housekeeping, invite expiry). | `modules/scheduler` | `maintenance.nightlyHour` | Done | ✔ code |
+| P5 | **Health** | `GET /health` (public; db status). | `modules/health` | – | Done | ✔ code |
 
 ### 3.10 Security hardening (SECURITY_PLAN.md, ADR-045/046/047)
 
 Implemented 2026-12-19/20, committed locally, **not deployed**; server files exist but nothing was changed on the server.
 
-| ID | Measure | Where | Status |
-|---|---|---|---|
-| A1 | Global per-IP (1200/min) and per-user (600/min) rate limit, 429 `RATE_LIMITED` + `Retry-After`, audited once per window (`SECURITY.RATE_LIMITED`); env `RATE_LIMIT_IP_PER_MIN`, `RATE_LIMIT_USER_PER_MIN` | `app.module.ts` guards | Done |
-| A2, A8 | Photo decompression-bomb limits, concurrent photo job cap; JPEG/PNG/WebP only | `files/image.ts` | Done |
-| A3, A4 | Streamed Excel export; one heavy job per tenant+kind, two per process | `HeavyJobGate`, reports, audit-log, import | Done |
-| A5 | Separate limits: login 10/min per IP and per account, refresh 120/min, logout | auth throttler guards | Done |
-| A6, A13 | Growing login delay; absolute session lifetime (see S2, S3) | auth | Done |
-| A7 | Cross-site refresh/logout refused (`FORBIDDEN_ORIGIN`) | auth controller | Done |
-| A9 | Production env refuses weak settings | `common/config/env.ts` | Done |
-| A10 | No personal data in 5xx logs | `http-error.filter.ts` | Done |
-| A11 | Route-inventory test: only approved routes may be public | `test/route-audit-coverage.int-spec.ts` and public-route test | Done |
-| A12 | Max 10 push devices per user | push service | Done |
-| A14 | Node request/header timeouts | `main.ts` | Done |
-| A15 | Logo from same site only; CSP without `img-src https:` | registry `SameSiteImagePath` | Done |
-| A16 | Dependency advisories tracked (exceljs/prisma transitive) | `deploy.sh` warning | Tracked |
-| B1–B14 | nginx limits/headers/https redirect/timeouts/body sizes (`nginx-entrygate-*.conf`), `harden-server.sh` (ufw, sshd, fail2ban, unattended-upgrades; dry run first), DB role timeouts 120 s, backup encryption, log rotation, release ownership | `deploy/vps/` | **Partial**: files ready, B1/B5/B6/B9/B10/B11 only run on the owner's go; B12–B14 open; `nginx -t` and browser CSP smoke test not run |
+| ID | Measure | Where | Status | Verified |
+|---|---|---|---|---|
+| A1 | Global per-IP (default 1200/min) and per-user (default 600/min) rate limit, 429 `RATE_LIMITED` + `Retry-After`, audited once per window (`SECURITY.RATE_LIMITED`); env `RATE_LIMIT_IP_PER_MIN`, `RATE_LIMIT_USER_PER_MIN`; `GET /health` exempt (`@SkipApiRateLimit`) | `modules/auth/auth.module.ts` (APP_GUARD order: IP limit, JWT, user limit, permission), `modules/auth/api-rate-limit.guard.ts`, `common/config/env.ts` | Done | ⚠ partial: guard location corrected |
+| A2, A8 | Photo decompression-bomb limits, concurrent photo job cap; JPEG/PNG/WebP only | `files/image.ts` | Done | ✔ code |
+| A3, A4 | Streamed Excel export; one heavy job per tenant+kind, two per process | `common/concurrency/heavy-job.gate.ts`, reports, audit-log, import | Done | ✔ code (path corrected) |
+| A5 | Separate limits: login 10/min per IP and 10/min per account, refresh 120/min, logout 30/min | `modules/auth/auth.constants.ts` (`AUTH_LIMITS`), `auth-throttler.guard.ts` | Done | ✔ code (logout 30/min added) |
+| A6, A13 | Growing login delay; absolute session lifetime (see S2, S3) | auth | Done | ✔ code |
+| A7 | Cross-site refresh/logout refused (`FORBIDDEN_ORIGIN`) | auth controller | Done | ✔ code |
+| A9 | Production env refuses weak settings | `common/config/env.ts` | Done | ✔ code |
+| A10 | No personal data in 5xx logs | `common/errors/http-error.filter.ts` | Done | ✔ code (path corrected) |
+| A11 | Route-inventory test: only approved routes may be public | `apps/api/test/route-audit-coverage.int-spec.ts` and public-route test | Done | ✔ code |
+| A12 | Max 10 push devices per user | push service | Done | ✔ code |
+| A14 | Node request/header timeouts | `app.setup.ts` (`applyServerTimeouts`, called from `main.ts`) | Done | ⚠ partial: location corrected (`app.setup.ts`) |
+| A15 | Logo from same site only; CSP without `img-src https:` | registry `SameSiteImagePath` | Done | ✔ code |
+| A16 | Dependency advisories tracked (exceljs/prisma transitive) | `deploy.sh` warning | Tracked | ✔ code |
+| B1–B14 | nginx limits/headers/https redirect/timeouts/body sizes (`nginx-entrygate-*.conf`), `harden-server.sh` (ufw, sshd, fail2ban, unattended-upgrades; dry run first), DB role timeouts 120 s, backup encryption, log rotation, release ownership | `deploy/vps/` (`nginx-entrygate-*.conf`, `harden-server.sh`, `setup-server.sh` sets the 120 s role timeouts; **backup encryption and log rotation were not found in `deploy/vps`**: consistent with B12–B14 being open) | **Partial**: files ready, B1/B5/B6/B9/B10/B11 only run on the owner's go; B12–B14 open; `nginx -t` and browser CSP smoke test not run | ⚠ partial: files present; backup encryption and log rotation not found in `deploy/vps` |
 
 Open owner decisions: shared-server approval for ufw/sshd/fail2ban, provider proxy IP ranges, HSTS `includeSubDomains`, backup destination and key holder (SECURITY_PLAN §5).
 
 ### 3.11 Platform and operations
 
-| # | Feature | What it does | Where | Status |
-|---|---|---|---|---|
-| O1 | **Audit core** | Append-only hash-chained `audit_logs` + checkpoints; write in the same transaction; redaction; dedupe of sensitive reads (10 min); DB triggers + `REVOKE` for the app role. | `modules/audit`, `packages/shared/src/audit` | Done |
-| O2 | **Tenant scoping** | `TenantPrismaService` adds `tenant_id` to every query; site scoping through assigned sites. | `common/prisma/*` | Done |
-| O3 | **Database and seed** | Prisma 7 + PostgreSQL; `db:setup` creates roles `entrygate_owner` / `entrygate_app`; seed gives the demo tenant, users, 4 visitor types, ~66 visits, watchlist, avatars. | `apps/api/prisma`, `scripts/` | Done |
-| O4 | **Deploy** | `deploy/vps/` (setup-server, deploy, backup, nginx, PM2) onto the shared Linux VPS; built on the laptop. Live demo at visit.vedratech.com. **Only on the owner's explicit go.** | `deploy/vps/README.md`, ADR-021 | Done (release 2026-12-17; later work not deployed) |
-| O5 | **Tests** | Unit (api, shared, web ~900), API integration against `entrygate_test` (~250), Playwright e2e against the real API. | `apps/*/test`, `apps/web/e2e` | Done. Last full e2e run predates the 2026-12-19/20 changes |
-| O6 | **In-app mock API** | `npm run dev:mock -w @entrygate/web`: whole web app without server/DB. Mock handlers must follow API changes. | `apps/web/src/api/mock/*` | Done |
+| # | Feature | What it does | Where | Status | Verified |
+|---|---|---|---|---|---|
+| O1 | **Audit core** | Append-only hash-chained `audit_logs` + checkpoints; write in the same transaction; redaction; dedupe of sensitive reads (10 min); DB triggers + `REVOKE` for the app role. | `modules/audit`, `packages/shared/src/audit` | Done | ✔ code |
+| O2 | **Tenant scoping** | `TenantPrismaService` adds `tenant_id` to every query; site scoping through assigned sites. | `common/prisma/*` | Done | ✔ code |
+| O3 | **Database and seed** | Prisma 7 + PostgreSQL; `db:setup` creates roles `entrygate_owner` / `entrygate_app`; seed gives the demo tenant, users, 4 visitor types, ~66 visits, watchlist, avatars. | `apps/api/prisma`, `scripts/` | Done | ✔ code |
+| O4 | **Deploy** | `deploy/vps/` (setup-server, deploy, backup, nginx, PM2) onto the shared Linux VPS; built on the laptop. Live demo at visit.vedratech.com. **Only on the owner's explicit go.** | `deploy/vps/README.md`, ADR-021 | Done (release 2026-12-17; later work not deployed) | ✔ code |
+| O5 | **Tests** | Unit (api, shared, web ~900), API integration against `entrygate_test` (~250), Playwright e2e against the real API. | `apps/*/test`, `apps/web/e2e` | Done. Last full e2e run predates the 2026-12-19/20 changes | ⚠ partial: test counts are approximate, not re-counted |
+| O6 | **In-app mock API** | `npm run dev:mock -w @entrygate/web`: whole web app without server/DB. Mock handlers must follow API changes. | `apps/web/src/api/mock/*` | Done | ✔ code |
 
 ---
 
 ## 4. Planned: "Host confirms meeting" (Met host)
+
+**Verified: n/a (planned).** Checked that no code exists yet: no `visit.hostMeetingConfirm` key in the registry and no `VISIT.HOST_MET` action in `enums.ts`.
 
 Client requirement: the visitor meets the host; the host marks it in the app; the guard can see it. **Status: Planned (owner decisions recorded, no code yet).**
 
@@ -226,6 +229,8 @@ Client requirement: the visitor meets the host; the host marks it in the app; th
 
 ## 5. In progress (uncommitted work by other sessions)
 
+**Verified: n/a (uncommitted).** Confirmed only that `visitor.mobile_view` is absent from `permissions.ts` at HEAD; the working-tree changes were not verified.
+
 | Item | Detail |
 |---|---|
 | **Full mobile for non-guard roles (ADR-049)** | Permission `visitor.mobile_view` (note the underscore: the code is two-part because `role_permissions` has a CHECK for `area.action`). Default roles: all except GUARD. Touches `common/privacy/pii.ts`, `visits.service.ts`, `reports.service.ts`, `contracts/visits.ts`, web mocks, migration `20261219190808_visitor_mobile_view` (adds the permission to existing roles). Guards keep masked numbers on lists, details and badges. Until committed, treat the code as unfinished. |
@@ -233,6 +238,8 @@ Client requirement: the visitor meets the host; the host marks it in the app; th
 ---
 
 ## 6. Where things live (map)
+
+**Verified: ✔ code** (every path exists).
 
 | Area | Path |
 |---|---|
@@ -254,7 +261,7 @@ Client requirement: the visitor meets the host; the host marks it in the app; th
 
 ---
 
-## 7. Config keys index (41 registry keys)
+## 7. Config keys index (41 registry keys) — Verified: ✔ code (regenerated from `CONFIG_REGISTRY`, identical)
 
 Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resolution order GATE → SITE → VISITOR_TYPE → ROLE → TENANT → default. `null` default = "not set / use the lower-level value". Never rename a key that may have overrides.
 
@@ -300,40 +307,42 @@ Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resol
 | `i18n.enabledLocales` | Language | `["en","hi"]` | TENANT, SITE | Languages users can switch to. |
 | `pwa.guardAutoUpdateIdleMinutes` | App | `2` | TENANT, SITE, GATE | On every screen, a waiting app update is applied when the app goes to the background or after this many minutes without input, never while a form is being filled in. 0 = off (users tap Reload). |
 | `maintenance.nightlyHour` | App | `2` | TENANT | Local hour (0–23, time zone of the first site) at which the audit check, photo purge, anonymisation and audit archive run. |
-| `integrations.webhookSigningSecret` | Integrations | `(secret)` | TENANT | Signs outgoing integration webhooks (Phase 3). Stored encrypted; it is never shown again after saving. (sensitive) |
+| `integrations.webhookSigningSecret` | Integrations | (secret) | TENANT | Signs outgoing integration webhooks (Phase 3). Stored encrypted; it is never shown again after saving. |
 
 ---
 
-## 8. Permissions index (18 codes)
+## 8. Permissions index (17 committed codes + 1 in progress)
 
-Source: `packages/shared/src/config/permissions.ts` (`PERMISSIONS`). Default roles: SA = SUPER_ADMIN, AD = ADMIN (both get all), SEC = SECURITY_ADMIN, GU = GUARD, HO = HOST, AU = AUDITOR.
+Source: `packages/shared/src/config/permissions.ts` (`PERMISSIONS`) at commit 3a5bfb6, regenerated by script. Default roles: SA = SUPER_ADMIN, AD = ADMIN (both get all), SEC = SECURITY_ADMIN, GU = GUARD, HO = HOST, AU = AUDITOR. **Verified: ✔ code** (codes, groups, labels and default roles match `PERMISSIONS` / `DEFAULT_ROLE_PERMISSIONS`).
 
 | Code | Group | Label | Default roles |
 |---|---|---|---|
 | `visit.checkin` | Visits | Check visitors in | SA AD SEC GU |
 | `visit.checkout` | Visits | Check visitors out | SA AD SEC GU |
-| `visit.override` | Visits | Admit without approval (reason required) | SA AD SEC |
-| `visit.edit` | Visits | Edit visits (reason required) | SA AD SEC |
-| `visit.view` | Visits | View visits, inside now, timelines (assigned sites) | SA AD SEC GU |
+| `visit.override` | Visits | Admit without approval | SA AD SEC |
+| `visit.edit` | Visits | Edit visits | SA AD SEC |
+| `visit.view` | Visits | View visits | SA AD SEC GU |
 | `visit.view_all_sites` | Visits | View visits at all sites | SA AD SEC |
-| `visitor.mobile_view` | Visits | See full mobile numbers (in progress, ADR-049) | SA AD SEC HO AU |
-| `invite.create` | Visits | Invite visitors (own) | SA AD SEC HO |
+| `invite.create` | Visits | Invite visitors | SA AD SEC HO |
 | `invite.manage` | Visits | Manage all invites | SA AD SEC |
-| `approval.decide` | Approvals | Approve or reject visitors | SA AD HO |
-| `report.view` | Reports | Dashboard and reports | SA AD SEC |
-| `report.export` | Reports | Export reports (audited) | SA AD SEC |
+| `approval.decide` | Approvals | Approve visitors | SA AD HO |
+| `report.view` | Reports | View reports | SA AD SEC |
+| `report.export` | Reports | Export reports | SA AD SEC |
 | `watchlist.manage` | Security | Manage the watchlist | SA AD SEC |
-| `org.manage` | Administration | Sites, gates, employees, CSV import | SA AD |
-| `user.manage` | Administration | Users and roles | SA AD |
-| `config.manage` | Administration | Config Studio | SA AD |
-| `audit.view` | Audit | View the audit trail, timelines, integrity | SA AD SEC AU |
+| `org.manage` | Administration | Manage sites, gates and employees | SA AD |
+| `user.manage` | Administration | Manage users and roles | SA AD |
+| `config.manage` | Administration | Configure the system | SA AD |
+| `audit.view` | Audit | View the audit trail | SA AD SEC AU |
 | `audit.export` | Audit | Export the audit trail | SA AD AU |
+| `visitor.mobile_view` | Visits | See full mobile numbers | **In progress, uncommitted** (ADR-049): not in `permissions.ts` at HEAD; intended default SA AD SEC HO AU (not verified) |
 
-`SECURITY_ADMIN` does not get `approval.decide`; `GUARD` does not get `visitor.mobile_view`.
+`SECURITY_ADMIN` does not get `approval.decide`; once ADR-049 lands `GUARD` will not get `visitor.mobile_view`. At HEAD the default role lists in the code do **not** yet contain `visitor.mobile_view`, so the §2 role table lists it as intended, not as committed.
 
 ---
 
 ## 9. Glossary
+
+**Verified: ✔ code** for the status list (`VisitStatus` has exactly these 8 values), config scopes and `LOCKED_ROLE_CODES`; other terms are definitions, checked against the code paths cited in §3.
 
 | Term | Meaning |
 |---|---|
