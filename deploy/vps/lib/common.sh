@@ -375,6 +375,9 @@ eg_render() { # template [NAME=VALUE ...]
 # For R2 it defines the remote `egr2` through environment variables: no rclone.conf with the key on disk,
 # and the key never appears on a command line (ps). Standard storage class only: Infrequent Access
 # is outside R2's free tier and charges for every retrieval (a restore test would cost money).
+# NO_HEAD: rclone re-reads each upload with HEAD ?versionId=..., which R2 answers 501 Not
+# Implemented (seen with Ubuntu 24.04's rclone 1.60 on a bucket with lock rules). Integrity still
+# holds: every PUT carries Content-MD5 and R2 rejects a body that does not match it.
 # shellcheck disable=SC2034  # EG_REMOTE_BASE is read by the scripts that source this file
 eg_remote_setup() {
   EG_REMOTE_BASE=""
@@ -386,7 +389,7 @@ eg_remote_setup() {
         RCLONE_CONFIG_EGR2_ENDPOINT="https://$EG_R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
         RCLONE_CONFIG_EGR2_REGION=auto RCLONE_CONFIG_EGR2_ACL=private \
         RCLONE_CONFIG_EGR2_STORAGE_CLASS=STANDARD \
-        RCLONE_CONFIG_EGR2_NO_CHECK_BUCKET=true
+        RCLONE_CONFIG_EGR2_NO_CHECK_BUCKET=true RCLONE_CONFIG_EGR2_NO_HEAD=true
       EG_REMOTE_BASE="egr2:$EG_R2_BUCKET" ;;
     rclone) EG_REMOTE_BASE=${EG_BACKUP_RCLONE_REMOTE%/} ;;
   esac
