@@ -6,10 +6,14 @@
  *   - A2: a decompression-bomb photo is refused with 400 INVALID_IMAGE and audited once per user
  *     per 10 minutes as SECURITY.UPLOAD_BLOCKED (reason only); parallel uploads are processed at
  *     most PHOTO_JOBS_MAX_ACTIVE at a time and the rest wait instead of failing.
+ *   - A4: a second heavy job of the same kind for the same tenant is refused with
+ *     429 BUSY_TRY_LATER + Retry-After while the first runs; the slot is freed afterwards.
  */
 import sharp from 'sharp';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { HeavyJobGate } from '../src/common/concurrency/heavy-job.gate.js';
+import { RequestContext } from '../src/common/context/request-context.js';
 import { PHOTO_JOBS, PHOTO_JOBS_MAX_ACTIVE } from '../src/modules/files/files.service.js';
 import {
   FIXTURE_PASSWORD,
@@ -24,6 +28,7 @@ import {
 let t: TestApp;
 let a: TenantFixture;
 let guard: string;
+let admin: string;
 
 const api = (path: string) => `/api/v1${path}`;
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -40,6 +45,7 @@ beforeAll(async () => {
   t = await createTestApp();
   a = await createTenantFixture(t.prisma);
   guard = await login(a.guard.email);
+  admin = await login(a.admin.email);
 });
 
 afterAll(async () => {
@@ -105,5 +111,35 @@ describe('A2: photo uploads cannot exhaust memory', () => {
     expect(peak).toBeGreaterThan(0);
     expect(peak).toBeLessThanOrEqual(PHOTO_JOBS_MAX_ACTIVE);
     expect(PHOTO_JOBS.activeCount).toBe(0);
+  });
+});
+
+describe('A4: heavy jobs run one per tenant and kind', () => {
+  it('refuses a second report export of the tenant while one runs, then allows it', async () => {
+    const gate = t.app.get(HeavyJobGate);
+    let finish: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    // Hold the tenant's REPORT_EXPORT slot, as a long export would.
+    const held = RequestContext.runAsSystem(() => gate.run('REPORT_EXPORT', () => running), {
+      tenantId: a.tenantId,
+    });
+    try {
+      const busy = await request(t.http).get(api('/reports/export')).set(bearer(admin));
+      expect(busy.status).toBe(429);
+      expect(busy.body.code).toBe('BUSY_TRY_LATER');
+      expect(busy.body.details.retryAfterSeconds).toBe(10);
+      expect(busy.headers['retry-after']).toBe('10');
+      // Another kind for the same tenant is not blocked by it.
+      const verify = await request(t.http).post(api('/audit/integrity/verify')).set(bearer(admin));
+      expect(verify.status).toBe(200);
+    } finally {
+      finish();
+      await held;
+    }
+    expect(gate.activeCount).toBe(0);
+    const ok = await request(t.http).get(api('/reports/export')).set(bearer(admin));
+    expect(ok.status).toBe(200);
   });
 });

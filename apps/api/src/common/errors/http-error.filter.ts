@@ -162,6 +162,16 @@ export class HttpErrorFilter implements ExceptionFilter {
       this.logger.error(line.message, line.stack);
     }
     if (res.headersSent) return;
+    // 429/503 refusals carry `details.retryAfterSeconds`; also send the standard header that
+    // clients and proxies understand (guards that set it themselves are not overridden).
+    const retry = (body.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+    if (
+      (status === 429 || status === 503) &&
+      typeof retry === 'number' &&
+      !res.getHeader('Retry-After')
+    ) {
+      res.setHeader('Retry-After', String(retry));
+    }
     res.status(status).json(body);
   }
 }

@@ -12,6 +12,7 @@
  */
 import { type MiddlewareConsumer, Module, type NestModule, RequestMethod } from '@nestjs/common';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { HeavyJobModule } from './concurrency/heavy-job.gate.js';
 import { EnvModule } from './config/env.module.js';
 import { requestContextMiddleware } from './context/request-context.middleware.js';
 import { HttpErrorFilter } from './errors/http-error.filter.js';
@@ -20,7 +21,8 @@ import { ZodValidationPipe } from './validation/zod-validation.pipe.js';
 
 /** Global infrastructure module; imported once by AppModule. */
 @Module({
-  imports: [EnvModule, PrismaModule],
+  // HeavyJobModule: the process-wide limit on exports/imports/verify (SECURITY_PLAN A4).
+  imports: [EnvModule, PrismaModule, HeavyJobModule],
   providers: [
     // useValue, not useClass: the pipe's optional `schema` constructor argument is not a DI token.
     { provide: APP_PIPE, useValue: new ZodValidationPipe() },

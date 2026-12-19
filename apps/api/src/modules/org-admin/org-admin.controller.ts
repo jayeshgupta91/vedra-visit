@@ -49,6 +49,7 @@ import {
 } from '@entrygate/shared';
 import { z } from 'zod';
 import { RequirePermission } from '../../common/auth/auth.decorators.js';
+import { HeavyJobGate } from '../../common/concurrency/heavy-job.gate.js';
 import { UuidParam } from '../../common/validation/uuid-param.js';
 import { createZodDto } from '../../common/validation/zod-validation.pipe.js';
 import { EmployeeImportService } from './employee-import.service.js';
@@ -220,8 +221,14 @@ export class RolesAdminController {
 @Controller('admin/employees')
 @RequirePermission('user.manage')
 export class EmployeeImportController {
-  /** @param importer - Service. */
-  constructor(private readonly importer: EmployeeImportService) {}
+  /**
+   * @param importer - Service.
+   * @param heavy    - One import per tenant at a time (SECURITY_PLAN A4).
+   */
+  constructor(
+    private readonly importer: EmployeeImportService,
+    private readonly heavy: HeavyJobGate,
+  ) {}
 
   /**
    * @param body - Mode, dryRun and the rows.
@@ -230,6 +237,6 @@ export class EmployeeImportController {
   @Post('import')
   @HttpCode(HttpStatus.OK)
   import(@Body() body: EmployeeImportDto): Promise<EmployeeImportResult> {
-    return this.importer.import(body);
+    return this.heavy.run('USER_IMPORT', () => this.importer.import(body));
   }
 }

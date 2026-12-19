@@ -13,6 +13,7 @@ import { AuditExportQuerySchema, AuditLogQuerySchema, type AuditLogPage } from '
 import type { Response } from 'express';
 import { z } from 'zod';
 import { RequirePermission } from '../../common/auth/auth.decorators.js';
+import { HeavyJobGate } from '../../common/concurrency/heavy-job.gate.js';
 import { ZodValidationPipe, createZodDto } from '../../common/validation/zod-validation.pipe.js';
 import { AuditLogService } from './audit-log.service.js';
 
@@ -32,8 +33,14 @@ export const ENTITY_ID_PARAM_PIPE = new ZodValidationPipe(z.string().min(1).max(
 @Controller('audit')
 @RequirePermission('audit.view')
 export class AuditLogController {
-  /** @param logs - Service. */
-  constructor(private readonly logs: AuditLogService) {}
+  /**
+   * @param logs  - Service.
+   * @param heavy - One audit export per tenant at a time (SECURITY_PLAN A4).
+   */
+  constructor(
+    private readonly logs: AuditLogService,
+    private readonly heavy: HeavyJobGate,
+  ) {}
 
   /**
    * @param query - Filters + cursor.
@@ -63,11 +70,12 @@ export class AuditLogController {
    *
    * @param query - Filters + format.
    * @param res   - Response the file is streamed to.
+   * @throws AppException 429 BUSY_TRY_LATER while another audit export of the tenant runs (A4).
    * @sideeffect Audit `DATA_ACCESS.AUDIT_EXPORTED` before streaming.
    */
   @Get('export')
   @RequirePermission('audit.export')
   async export(@Query() query: AuditExportQueryDto, @Res() res: Response): Promise<void> {
-    await this.logs.export(query, res);
+    await this.heavy.run('AUDIT_EXPORT', () => this.logs.export(query, res));
   }
 }

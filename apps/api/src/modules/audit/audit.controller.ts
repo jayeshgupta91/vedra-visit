@@ -11,6 +11,7 @@
 import { Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import type { AuditIntegrity } from '@entrygate/shared';
 import { RequirePermission } from '../../common/auth/auth.decorators.js';
+import { HeavyJobGate } from '../../common/concurrency/heavy-job.gate.js';
 import { RequestContext } from '../../common/context/request-context.js';
 import { AuditService } from './audit.service.js';
 import { IntegrityVerifyThrottleGuard } from './integrity-verify-throttle.guard.js';
@@ -18,8 +19,14 @@ import { IntegrityVerifyThrottleGuard } from './integrity-verify-throttle.guard.
 /** Audit integrity status and on-demand verification. */
 @Controller('audit/integrity')
 export class AuditController {
-  /** @param audit - Chain verification. */
-  constructor(private readonly audit: AuditService) {}
+  /**
+   * @param audit - Chain verification.
+   * @param heavy - One verification per tenant at a time (SECURITY_PLAN A4).
+   */
+  constructor(
+    private readonly audit: AuditService,
+    private readonly heavy: HeavyJobGate,
+  ) {}
 
   /**
    * @returns The latest checkpoint of the caller's tenant, or null if never verified.
@@ -44,6 +51,9 @@ export class AuditController {
   @RequirePermission('audit.view')
   @UseGuards(IntegrityVerifyThrottleGuard)
   verify(): Promise<AuditIntegrity> {
-    return this.audit.verifyChain(RequestContext.requireTenantId());
+    // One verification per tenant at a time, and it counts as a heavy job (SECURITY_PLAN A4).
+    return this.heavy.run('AUDIT_VERIFY', () =>
+      this.audit.verifyChain(RequestContext.requireTenantId()),
+    );
   }
 }

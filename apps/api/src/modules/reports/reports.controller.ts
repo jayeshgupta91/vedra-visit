@@ -20,6 +20,7 @@ import {
 } from '@entrygate/shared';
 import type { Response } from 'express';
 import { RequirePermission } from '../../common/auth/auth.decorators.js';
+import { HeavyJobGate } from '../../common/concurrency/heavy-job.gate.js';
 import { UuidParam } from '../../common/validation/uuid-param.js';
 import { createZodDto } from '../../common/validation/zod-validation.pipe.js';
 import { ReportsService } from './reports.service.js';
@@ -46,8 +47,14 @@ export class DashboardController {
 /** Reports. */
 @Controller('reports')
 export class ReportsController {
-  /** @param reports - Service. */
-  constructor(private readonly reports: ReportsService) {}
+  /**
+   * @param reports - Service.
+   * @param heavy   - One export per tenant at a time (SECURITY_PLAN A4).
+   */
+  constructor(
+    private readonly reports: ReportsService,
+    private readonly heavy: HeavyJobGate,
+  ) {}
 
   /**
    * @param query - from/to (default: last 30 days).
@@ -62,12 +69,13 @@ export class ReportsController {
   /**
    * @param query - from/to.
    * @param res   - Response the workbook is written to.
+   * @throws AppException 429 BUSY_TRY_LATER while another export of the tenant runs.
    * @sideeffect Audit `DATA_ACCESS.REPORT_EXPORTED`.
    */
   @Get('export')
   @RequirePermission('report.export')
   async export(@Query() query: ReportQueryDto, @Res() res: Response): Promise<void> {
-    await this.reports.exportXlsx(query, res);
+    await this.heavy.run('REPORT_EXPORT', () => this.reports.exportXlsx(query, res));
     res.end();
   }
 }
