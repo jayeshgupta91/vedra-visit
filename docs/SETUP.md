@@ -2,17 +2,21 @@
 
 Windows 11 developer machine. Kept current by whoever changes commands, env vars or setup steps.
 
-## 1. Prerequisites
+## 1. Prerequisites (developer machine software)
 
 | Tool | Version on dev machine | Notes |
 |---|---|---|
 | Node.js | 26.x (min 22) | Uses the built-in `process.loadEnvFile` |
 | npm | 11.x | Workspaces |
 | PostgreSQL | 18 (Windows service `postgresql-x64-18`) | `localhost:5432`, superuser `postgres` |
-| Git | 2.5x | Repo on branch `main` |
-| Docker | optional | Not needed for local dev (ADR-006) |
+| Git (with Git Bash) | 2.5x | Repo on branch `main`; Git Bash runs `deploy/vps/deploy.sh` |
+| OpenSSH client | Windows built-in | Only for deploying (`deploy.sh`) |
+| Docker | optional | Not needed for local dev (ADR-006); used by `deploy/vps/test/run-container-tests.sh` |
+| VS Code extensions | none configured | There is no `.vscode/extensions.json` |
 
 psql isn't on PATH: `"C:\Program Files\PostgreSQL\18\bin\psql.exe" -h localhost -U postgres`.
+
+Server software, server setup, hardening, backups and moving to a new server: [SERVER_SECURITY.md](SERVER_SECURITY.md).
 
 ## 2. Environment file
 

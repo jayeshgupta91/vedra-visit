@@ -29,6 +29,7 @@ Every action is recorded in a tamper-evident audit trail.
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture decision log (append-only) |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Coding, commenting, naming, API, DB, audit and config rules |
 | [docs/SETUP.md](docs/SETUP.md) | Local environment setup, commands, troubleshooting |
+| [docs/SERVER_SECURITY.md](docs/SERVER_SECURITY.md) | Server software, security, provisioning (`deploy/vps/provision.sh`), backups (R2), moving to a new server, checklists |
 
 Other AI tools (Codex, Cursor, Copilot, Gemini…) start from [AGENTS.md](AGENTS.md), which points back here.
 

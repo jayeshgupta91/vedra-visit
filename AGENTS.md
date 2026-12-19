@@ -9,6 +9,7 @@
 3. [docs/FEATURES.md](docs/FEATURES.md): what exists, where it lives, config keys, permissions, status.
 4. [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md): the design (source of truth); read the section for your task.
 5. [docs/CONVENTIONS.md](docs/CONVENTIONS.md): coding, comments, naming, API, DB, audit rules. Also: [docs/DECISIONS.md](docs/DECISIONS.md) (why), [docs/SECURITY_PLAN.md](docs/SECURITY_PLAN.md), [docs/SETUP.md](docs/SETUP.md).
+6. Servers (setup, hardening, backups, moving to a new server): [docs/SERVER_SECURITY.md](docs/SERVER_SECURITY.md) and [deploy/vps/README.md](deploy/vps/README.md). Never apply or deploy to a server without the owner's go.
 
 ## Non-negotiable rules (summary; CLAUDE.md is authoritative)
 
