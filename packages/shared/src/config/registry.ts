@@ -170,6 +170,17 @@ export const CONFIG_REGISTRY = [
     ui: { widget: TRI_STATE },
   }),
   defineConfig({
+    key: 'visit.consentCheckbox',
+    category: 'Visits',
+    label: 'Consent tick box at check-in',
+    description:
+      'On: the guard must tick "The visitor agrees" below the privacy notice. Off: the notice is shown without a tick box and continuing counts as accepting it. Either way the visit records which notice was shown and when.',
+    schema: z.boolean(),
+    default: false,
+    scopes: ['TENANT', 'SITE', 'GATE'],
+    ui: { widget: 'switch' },
+  }),
+  defineConfig({
     key: 'visit.maxDurationMinutes',
     category: 'Visits',
     label: 'Maximum visit duration',
