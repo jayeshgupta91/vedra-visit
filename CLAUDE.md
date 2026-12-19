@@ -21,6 +21,7 @@ Every action is recorded in a tamper-evident audit trail.
 |---|---|
 | [PLAN.md](PLAN.md) | Business plan, full feature list (MVP / Phase 2 / Phase 3) |
 | [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | Architecture, data model, config engine, audit, API, screens, build order |
+| [docs/FEATURES.md](docs/FEATURES.md) | Feature catalogue: what exists, where it lives, config keys, permissions, status |
 | [docs/DEMO_PLAN.md](docs/DEMO_PLAN.md) | **Client demo 2026-12-18 13:00**: demo story, waves, contract (priority until the demo) |
 | [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | Click-by-click presenter script, accounts, reset steps, fallbacks |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | All phases → steps → agent waves, contracts, acceptance criteria |
@@ -28,6 +29,8 @@ Every action is recorded in a tamper-evident audit trail.
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture decision log (append-only) |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Coding, commenting, naming, API, DB, audit and config rules |
 | [docs/SETUP.md](docs/SETUP.md) | Local environment setup, commands, troubleshooting |
+
+Other AI tools (Codex, Cursor, Copilot, Gemini…) start from [AGENTS.md](AGENTS.md), which points back here.
 
 ## Stack (summary)
 
