@@ -510,7 +510,7 @@ function handleVisitExtras(req: MockRequest): Response | null {
     const x = s.visits.find((v) => v.id === one[1]);
     if (!x) return err(404, 'VISIT_NOT_FOUND', 'Not found');
     return json(200, {
-      ...detail(s, x),
+      ...detail(s, x, req),
       approvals: approvalRows(x, account, now),
       checkoutUndoUntil: undoUntilOf(loadLive(), x, now),
     });
@@ -553,7 +553,7 @@ function handleVisitExtras(req: MockRequest): Response | null {
     const live = loadLive();
     live.undoUntil[x.id] = iso(at + UNDO_SECONDS * 1000);
     saveLive(live);
-    return json(200, summary(s, x));
+    return json(200, summary(s, x, req));
   }
 
   const undo = /^\/visits\/([\w-]+)\/checkout\/undo$/.exec(path);
@@ -587,7 +587,7 @@ function handleVisitExtras(req: MockRequest): Response | null {
     );
     save(s);
     saveLive(live);
-    return json(200, summary(s, x));
+    return json(200, summary(s, x, req));
   }
   return null;
 }

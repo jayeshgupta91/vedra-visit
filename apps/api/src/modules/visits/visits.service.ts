@@ -160,13 +160,15 @@ function invalidState(
  * @param includeQr - Only `visit.checkin` users receive the QR token (they print the badge).
  * @param now       - For the overstay flag.
  * @param graceMinutes - `visit.overstayGraceMinutes` of the visit's site (0 = flag at once).
- * @returns The contract shape (mobile masked).
+ * @param includeMobile - The caller holds `visitor.mobile_view` (ADR-049): add the full number.
+ * @returns The contract shape; `mobileMasked` always, `mobile` only with `includeMobile`.
  */
 export function toVisitSummary(
   row: SummaryRow,
   includeQr: boolean,
   now = new Date(),
   graceMinutes = 0,
+  includeMobile = false,
 ): VisitSummary {
   return {
     id: row.id,
@@ -178,6 +180,8 @@ export function toVisitSummary(
       id: row.visitor.id,
       fullName: row.visitor.fullName,
       mobileMasked: maskMobile(row.visitor.mobile) ?? '',
+      // Guards (no visitor.mobile_view) never receive the number; an anonymised visitor has ''.
+      ...(includeMobile && row.visitor.mobile ? { mobile: row.visitor.mobile } : {}),
       photoFileId: row.photoFileId ?? row.visitor.photoFileId,
     },
     visitorType: row.visitorType,
@@ -1899,14 +1903,18 @@ export class VisitsService implements OnModuleInit {
   }
 
   private async toSummaries(rows: SummaryRow[]): Promise<VisitSummary[]> {
-    const includeQr = requirePrincipal().permissions.has('visit.checkin');
+    const principal = requirePrincipal();
+    const includeQr = principal.permissions.has('visit.checkin');
+    const includeMobile = principal.permissions.has('visitor.mobile_view');
     const now = new Date();
     // One (cached) resolve per site in the page, not per row.
     const grace = new Map<string, number>();
     for (const siteId of new Set(rows.map((r) => r.siteId))) {
       grace.set(siteId, await this.config.resolve('visit.overstayGraceMinutes', { siteId }));
     }
-    return rows.map((r) => toVisitSummary(r, includeQr, now, grace.get(r.siteId) ?? 0));
+    return rows.map((r) =>
+      toVisitSummary(r, includeQr, now, grace.get(r.siteId) ?? 0, includeMobile),
+    );
   }
 
   /**

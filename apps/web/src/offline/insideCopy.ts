@@ -61,6 +61,8 @@ export function toInsideRows(items: readonly VisitSummary[], withMobile = false)
     badgeNo: v.badgeNo,
     checkInAt: v.checkInAt ?? v.createdAt,
     overstay: v.overstay,
+    // Only ever the masked number: `visitor.mobile` (full, ADR-049) is never copied, so neither
+    // the printout nor the device keeps a full number.
     ...(withMobile ? { mobileMasked: v.visitor.mobileMasked } : {}),
   }));
 }

@@ -37,6 +37,7 @@ import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
 import { UndoCheckoutButton } from '@/features/visit/UndoCheckout';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
+import { VisitorMobile } from '@/components/VisitorMobile';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime, formatElapsed } from '@/lib/format';
 
@@ -84,7 +85,7 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
             <TypeTag type={v.visitorType} />
             <StatusTag status={v.status} overstay={v.overstay} />
           </Flex>
-          <Typography.Text type="secondary">{v.visitor.mobileMasked}</Typography.Text>
+          <VisitorMobile visitor={v.visitor} />
         </Flex>
       </Flex>
       {v.status === 'CHECKED_OUT' && v.checkoutUndoUntil && (

@@ -35,6 +35,7 @@ import { useLabels } from '@/i18n/labels';
 import { formatDateTime, formatElapsed } from '@/lib/format';
 import { queueCheckout, useCheckoutQueue, useInsideCopy } from '@/offline/offlineSync';
 import { playTone, unlockAudio } from '@/lib/sound';
+import { visitorMobileText } from '@/lib/visitorMobile';
 
 const READER_ID = 'eg-qr-reader';
 
@@ -391,7 +392,7 @@ export default function CheckOutPage() {
                   />
                   <Flex vertical flex={1}>
                     <strong style={{ fontSize: 18 }}>{v.visitor.fullName}</strong>
-                    <Typography.Text type="secondary">{`${v.visitorType.name} · ${v.host.name} · ${v.visitor.mobileMasked}${v.badgeNo ? ` · #${v.badgeNo}` : ''}`}</Typography.Text>
+                    <Typography.Text type="secondary">{`${v.visitorType.name} · ${v.host.name} · ${visitorMobileText(v.visitor)}${v.badgeNo ? ` · #${v.badgeNo}` : ''}`}</Typography.Text>
                   </Flex>
                   <Button
                     key="out"

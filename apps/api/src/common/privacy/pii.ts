@@ -4,7 +4,8 @@
  *
  * Small, pure helpers that keep personal data out of storage, lists and exports
  * (CLAUDE.md rule 5, SYSTEM_DESIGN §5.3, §11.4):
- *   - {@link maskMobile}: `98xxxxxx21` for lists, badges, host picker and Excel exports;
+ *   - {@link maskMobile}: `98xxxxxx21` for badges, the host picker, and lists/exports of users
+ *     without `visitor.mobile_view` (ADR-049);
  *   - {@link maskIdNumber} / {@link hashIdNumber}: ID numbers (Aadhaar, PAN…) are stored only as
  *     the last 4 characters plus an HMAC for watchlist matching (db-engineer decision, D1);
  *   - {@link newQrToken}: the opaque random token printed as the badge QR;
@@ -14,16 +15,10 @@
 import { createHmac, randomBytes } from 'node:crypto';
 
 /**
- * Masks a phone number for display: first 2 and last 2 digits visible.
- *
- * @param mobile - A phone number (any length), or null.
- * @returns e.g. `98xxxxxx21`; short values are fully masked; null stays null.
+ * Masks a phone number for display (`98xxxxxx21`). Defined in `@entrygate/shared` so the web app
+ * masks exactly like the API (ADR-049); re-exported here for the API's existing imports.
  */
-export function maskMobile(mobile: string | null | undefined): string | null {
-  if (!mobile) return null;
-  if (mobile.length <= 4) return 'x'.repeat(mobile.length);
-  return `${mobile.slice(0, 2)}${'x'.repeat(mobile.length - 4)}${mobile.slice(-2)}`;
-}
+export { maskMobile } from '@entrygate/shared';
 
 /**
  * Normalises an ID number before hashing: upper case, spaces and dashes removed, so

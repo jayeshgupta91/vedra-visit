@@ -155,6 +155,8 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           >
             {visit.visitor.fullName}
           </div>
+          {/* Always masked, even for users who see full numbers (ADR-049): the pass is handed
+              to the visitor and may be lost or left behind. */}
           <div style={{ fontSize: 14, color: LABEL_COLOR }}>{visit.visitor.mobileMasked}</div>
           <div
             style={{

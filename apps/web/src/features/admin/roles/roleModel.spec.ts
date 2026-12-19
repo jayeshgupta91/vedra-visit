@@ -60,6 +60,7 @@ describe('groupPermissions', () => {
       'visit.edit',
       'visit.view',
       'visit.view_all_sites',
+      'visitor.mobile_view',
       'invite.create',
       'invite.manage',
     ]);

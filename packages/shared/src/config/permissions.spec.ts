@@ -15,8 +15,8 @@ describe('permission catalogue', () => {
     for (const code of PERMISSION_CODES) expect(code).toMatch(/^[a-z]+\.[a-z_]+$/);
   });
 
-  it('contains the 15 MVP permissions from SYSTEM_DESIGN §8 plus the 2 invite permissions', () => {
-    expect(PERMISSION_CODES).toHaveLength(17);
+  it('contains the 15 MVP permissions, the 2 invite permissions and visitor.mobile_view', () => {
+    expect(PERMISSION_CODES).toHaveLength(18);
     expect(PERMISSION_CODES).toEqual(expect.arrayContaining(['invite.create', 'invite.manage']));
   });
 
@@ -34,10 +34,26 @@ describe('permission catalogue', () => {
   });
 
   it('keeps the auditor read-only and the host limited to approvals and own invites', () => {
-    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.AUDITOR]).toEqual(['audit.view', 'audit.export']);
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.AUDITOR]).toEqual([
+      'audit.view',
+      'audit.export',
+      'visitor.mobile_view',
+    ]);
     // ADR-038: a host may invite their own visitors but never manage other hosts' invites.
-    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.HOST]).toEqual(['approval.decide', 'invite.create']);
+    expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.HOST]).toEqual([
+      'approval.decide',
+      'invite.create',
+      'visitor.mobile_view',
+    ]);
     expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.GUARD]).not.toContain('visit.override');
     expect(DEFAULT_ROLE_PERMISSIONS[RoleCode.GUARD]).not.toContain('invite.create');
+  });
+
+  it('shows full visitor mobiles to every system role except the guard (ADR-049)', () => {
+    for (const role of ROLE_CODES) {
+      expect(DEFAULT_ROLE_PERMISSIONS[role].includes('visitor.mobile_view')).toBe(
+        role !== RoleCode.GUARD,
+      );
+    }
   });
 });

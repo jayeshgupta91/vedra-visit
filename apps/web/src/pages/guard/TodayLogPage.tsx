@@ -18,6 +18,7 @@ import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { ResponsiveList } from '@/components/ResponsiveList';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
+import { VisitorMobile } from '@/components/VisitorMobile';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabels } from '@/i18n/labels';
 import { formatTime, todayIso } from '@/lib/format';
@@ -89,7 +90,7 @@ export default function TodayLogPage() {
                 <VisitorAvatar fileId={v.visitor.photoFileId} name={v.visitor.fullName} size={40} />
                 <Flex vertical>
                   <strong>{v.visitor.fullName}</strong>
-                  <Typography.Text type="secondary">{v.visitor.mobileMasked}</Typography.Text>
+                  <VisitorMobile visitor={v.visitor} />
                 </Flex>
               </Flex>
             ),

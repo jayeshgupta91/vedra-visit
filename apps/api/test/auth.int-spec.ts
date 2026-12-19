@@ -486,8 +486,13 @@ describe('host login by email or mobile (ADR-041)', () => {
       role: { code: 'HOST' },
       employeeId: tenant.host.employeeId,
     });
-    // HOST defaults: approvals plus inviting their own visitors (ADR-038).
-    expect(res.body.user.permissions).toEqual(['approval.decide', 'invite.create']);
+    // HOST defaults: approvals, inviting their own visitors (ADR-038) and full visitor mobiles
+    // (ADR-049).
+    expect(res.body.user.permissions).toEqual([
+      'approval.decide',
+      'invite.create',
+      'visitor.mobile_view',
+    ]);
     const row = (await auditRows(t.prisma, tenant.tenantId)).findLast(
       (r) => r.action === 'AUTH.LOGGED_IN',
     );

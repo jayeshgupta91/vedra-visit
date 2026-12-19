@@ -15,7 +15,8 @@
  *
  * The export is a sensitive read: `DATA_ACCESS.REPORT_EXPORTED` (filters + row count) is
  * written BEFORE the file is streamed, in its own transaction, so no export leaves unrecorded.
- * Mobile numbers are masked in the file. The file is streamed in batches (never built in memory,
+ * Mobile numbers are in full when the exporter holds `visitor.mobile_view`, masked otherwise
+ * (ADR-049; the audit meta records which, as `fullMobiles`). The file is streamed in batches (never built in memory,
  * SECURITY_PLAN A3).
  */
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
@@ -24,7 +25,7 @@ import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
-import { siteWhere, visibleSiteIds } from '../../common/context/site-scope.js';
+import { requirePrincipal, siteWhere, visibleSiteIds } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
 import { maskMobile } from '../../common/privacy/pii.js';
@@ -234,7 +235,8 @@ export class ReportsService {
    *
    * @param query  - from/to.
    * @param target - HTTP response (headers + body stream).
-   * @sideeffect Audit `DATA_ACCESS.REPORT_EXPORTED` (filters + row count) before streaming.
+   * @sideeffect Audit `DATA_ACCESS.REPORT_EXPORTED` (filters, row count, `fullMobiles`) before
+   *             streaming.
    */
   async exportXlsx(query: { from?: string; to?: string }, target: Response): Promise<void> {
     const r = await this.range(query);
@@ -242,6 +244,8 @@ export class ReportsService {
     const end = r.end < now ? r.end : now;
     const where: Prisma.VisitWhereInput = { ...siteWhere(), checkInAt: { gte: r.start, lt: end } };
     const rowCount = Math.min(await this.db.client.visit.count({ where }), MAX_EXPORT_ROWS);
+    // Full numbers only for exporters with visitor.mobile_view (ADR-049); masked otherwise.
+    const fullMobiles = requirePrincipal().permissions.has('visitor.mobile_view');
     await this.audit.recordOutcome({
       action: 'DATA_ACCESS.REPORT_EXPORTED',
       entity: 'Report',
@@ -252,6 +256,8 @@ export class ReportsService {
         from: r.from,
         to: r.to,
         rowCount,
+        // A flag only: the file's contents never go into the audit trail.
+        fullMobiles,
       },
     });
 
@@ -319,7 +325,7 @@ export class ReportsService {
                   ? Math.round((v.checkOutAt.getTime() - v.checkInAt.getTime()) / 60_000)
                   : null,
               visitor: v.visitor.fullName,
-              mobile: maskMobile(v.visitor.mobile) ?? '',
+              mobile: (fullMobiles ? v.visitor.mobile : maskMobile(v.visitor.mobile)) ?? '',
               type: v.visitorType.name,
               host: v.host.name,
               department: v.host.department ?? '',

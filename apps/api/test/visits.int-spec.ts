@@ -12,9 +12,12 @@
  *   - sensitive ID numbers are stored masked + hashed only;
  *   - watchlist BLOCK → 409 and a stored BLOCKED visit;
  *   - photo upload/download, tenant isolation (another tenant's guard sees 404);
- *   - report summary counts, xlsx export + audit row, audit viewer.
+ *   - report summary counts, xlsx export + audit row, audit viewer;
+ *   - full visitor mobiles only with `visitor.mobile_view` (ADR-049): the guard gets none, admin
+ *     and host do; the export is full or masked by the exporter's permission.
  */
 import type { AuditLogPage, VisitSummary, VisitorType } from '@entrygate/shared';
+import ExcelJS from 'exceljs';
 import sharp from 'sharp';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
@@ -179,6 +182,8 @@ describe('check-in', () => {
     expect(visit.badgeNo).toMatch(/^HQ-\d{6}-0001$/);
     expect(visit.qrToken).toMatch(/^[A-Za-z0-9_-]{24}$/);
     expect(visit.visitor.mobileMasked).toBe('91xxxxxx80');
+    // ADR-049: the guard has no visitor.mobile_view, so the full number is not in the response.
+    expect(visit.visitor.mobile).toBeUndefined();
     expect(visit.gateIn?.id).toBe(a.gateId);
     expect(visit.expectedOutAt).not.toBeNull();
     const rows = await auditRows(t.prisma, a.tenantId);
@@ -245,6 +250,11 @@ describe('approval flow', () => {
     const items = mine.body.items as VisitSummary[];
     expect(items.map((v) => v.id)).toContain(pending.id);
     expect(items[0]?.qrToken).toBeNull();
+    // ADR-049: the host holds visitor.mobile_view by default and sees the full number.
+    expect(items.find((v) => v.id === pending.id)?.visitor.mobile).toBe('9123456783');
+    const gateItem = (gateList.body.items as VisitSummary[]).find((v) => v.id === pending.id);
+    expect(gateItem?.visitor.mobileMasked).toBe('91xxxxxx83');
+    expect(gateItem?.visitor.mobile).toBeUndefined();
 
     const decided = await request(t.http)
       .post(api(`/approvals/${pending.id}/decision`))
@@ -496,6 +506,77 @@ describe('dashboard, reports and audit viewer', () => {
       (r) => r.action === 'DATA_ACCESS.REPORT_EXPORTED',
     );
     expect(row?.meta).toMatchObject({ rowCount: 6, format: 'xlsx' });
+  });
+
+  it('shows full mobiles to admins only with visitor.mobile_view (ADR-049)', async () => {
+    const inside = await request(t.http).get(api('/visits/inside')).set(bearer(adminA));
+    expect(inside.status).toBe(200);
+    const ravi = (inside.body.items as VisitSummary[]).find(
+      (v) => v.visitor.mobileMasked === '91xxxxxx80',
+    );
+    expect(ravi?.visitor.mobile).toBe('9123456780');
+    const asAdmin = await request(t.http)
+      .get(api(`/visits/${ravi?.id}`))
+      .set(bearer(adminA));
+    expect(asAdmin.body.visitor.mobile).toBe('9123456780');
+    const asGuard = await request(t.http)
+      .get(api(`/visits/${ravi?.id}`))
+      .set(bearer(guardA));
+    expect(asGuard.status).toBe(200);
+    expect(asGuard.body.visitor).not.toHaveProperty('mobile');
+    expect(asGuard.body.visitor.mobileMasked).toBe('91xxxxxx80');
+  });
+
+  it('exports full mobiles with visitor.mobile_view and masked ones without (ADR-049)', async () => {
+    /** Downloads the register and returns the Mobile column (header excluded). */
+    const mobiles = async (): Promise<string[]> => {
+      const res = await request(t.http)
+        .get(api('/reports/export?format=xlsx'))
+        .set(bearer(adminA))
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (c: Buffer) => chunks.push(c));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+      expect(res.status).toBe(200);
+      const book = new ExcelJS.Workbook();
+      // ExcelJS types its input as its own Buffer interface; a Node Buffer is accepted at runtime.
+      await book.xlsx.load(res.body as ExcelJS.Buffer);
+      const sheet = book.worksheets[0];
+      const col = sheet?.getRow(1).values as unknown[];
+      const idx = col.indexOf('Mobile');
+      const out: string[] = [];
+      sheet?.eachRow((row, n) => {
+        if (n > 1) out.push(row.getCell(idx).text);
+      });
+      return out;
+    };
+    const exportRows = async () =>
+      (await auditRows(t.prisma, a.tenantId)).filter(
+        (r) => r.action === 'DATA_ACCESS.REPORT_EXPORTED',
+      );
+
+    const full = await mobiles();
+    expect(full).toContain('9123456780');
+    expect(full.every((m) => !m.includes('x'))).toBe(true);
+    expect((await exportRows()).at(-1)?.meta).toMatchObject({ fullMobiles: true });
+
+    // An exporter without the permission (an admin edited their role) gets masked numbers.
+    const admin = await t.prisma.user.findUniqueOrThrow({ where: { id: a.admin.id } });
+    await t.prisma.rolePermission.delete({
+      where: { roleId_permission: { roleId: admin.roleId, permission: 'visitor.mobile_view' } },
+    });
+    try {
+      const masked = await mobiles();
+      expect(masked).toContain('91xxxxxx80');
+      expect(masked).not.toContain('9123456780');
+      expect((await exportRows()).at(-1)?.meta).toMatchObject({ fullMobiles: false });
+    } finally {
+      await t.prisma.rolePermission.create({
+        data: { tenantId: a.tenantId, roleId: admin.roleId, permission: 'visitor.mobile_view' },
+      });
+    }
   });
 
   it('lists the audit log with a cursor and an entity timeline', async () => {

@@ -160,6 +160,20 @@ export const CreateVisitSchema = z.object({
 /** Check-in request body. */
 export type CreateVisit = z.infer<typeof CreateVisitSchema>;
 
+/**
+ * Masks a phone number for display: first 2 and last 2 digits visible (`98xxxxxx21`). The one
+ * masking scheme of the system: the API (`common/privacy/pii.ts` re-exports it) and
+ * the web app (screens of users without `visitor.mobile_view`, the mock API) both use it.
+ *
+ * @param mobile - A phone number (any length), or null.
+ * @returns The masked number; values of 4 characters or fewer are fully masked; null stays null.
+ */
+export function maskMobile(mobile: string | null | undefined): string | null {
+  if (!mobile) return null;
+  if (mobile.length <= 4) return 'x'.repeat(mobile.length);
+  return `${mobile.slice(0, 2)}${'x'.repeat(mobile.length - 4)}${mobile.slice(-2)}`;
+}
+
 /** A visit as shown in lists and on the badge. */
 export const VisitSummarySchema = z.object({
   id: Uuid,
@@ -170,7 +184,16 @@ export const VisitSummarySchema = z.object({
   visitor: z.object({
     id: Uuid,
     fullName: z.string(),
+    /**
+     * Always present (`98xxxxxx21`): the printed badge and the guard's offline copy only ever use
+     * this one (ADR-049).
+     */
     mobileMasked: z.string(),
+    /**
+     * The full number, only for users with `visitor.mobile_view` (every default role except
+     * GUARD, ADR-049). Absent otherwise; screens show `mobile ?? mobileMasked`.
+     */
+    mobile: z.string().optional(),
     photoFileId: Uuid.nullable(),
   }),
   visitorType: z.object({ id: Uuid, code: z.string(), name: z.string(), color: z.string() }),
@@ -318,7 +341,8 @@ export type DashboardToday = z.infer<typeof DashboardTodaySchema>;
 /**
  * `GET /reports/summary?from=&to=` (report.view).
  * `GET /reports/export?from=&to=&format=xlsx` (report.export) streams an Excel visitor register
- * (audited `DATA_ACCESS.REPORT_EXPORTED` with filters + row count; mobile numbers masked).
+ * (audited `DATA_ACCESS.REPORT_EXPORTED` with filters + row count; mobile numbers in full with
+ * `visitor.mobile_view`, masked otherwise, ADR-049).
  */
 export const ReportSummarySchema = z.object({
   from: z.iso.date(),

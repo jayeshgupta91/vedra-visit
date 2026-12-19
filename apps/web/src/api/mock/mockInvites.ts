@@ -342,7 +342,7 @@ export function handleInvitesApi(req: MockRequest): Response | null {
       fresh.nextBadge += 1;
     }
     save(fresh);
-    return json(201, summary(fresh, visit));
+    return json(201, summary(fresh, visit, req));
   }
 
   /* ------------------------------------------------------------------ guard: expected list -- */

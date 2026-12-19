@@ -27,6 +27,8 @@ function visit(id: string, name: string, badgeNo: string | null): VisitSummary {
       id: 'v-' + id,
       fullName: name,
       mobileMasked: 'XXXXXX3210',
+      // Full number as an admin/host receives it (ADR-049): must never reach the copy.
+      mobile: '9876543210',
       photoFileId: 'photo-' + id,
     },
     visitorType: { id: 't1', code: 'GUEST', name: 'Guest', color: '#1677ff' },
@@ -61,6 +63,14 @@ describe('toInsideRows', () => {
 
   it('adds the masked mobile only for the live printout', () => {
     expect(toInsideRows([visit('1', 'Ravi', null)], true)[0]?.mobileMasked).toBe('XXXXXX3210');
+  });
+
+  it('never copies the full mobile, not even for the live printout (ADR-049)', () => {
+    for (const withMobile of [false, true]) {
+      expect(JSON.stringify(toInsideRows([visit('1', 'Ravi', null)], withMobile))).not.toContain(
+        '9876543210',
+      );
+    }
   });
 });
 

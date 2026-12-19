@@ -68,6 +68,14 @@ export const PERMISSIONS = [
     description: 'See visits across every site of the organisation, not only assigned sites.',
   },
   {
+    // Two-part code: role_permissions has a CHECK for `area.action` (ADR-049).
+    code: 'visitor.mobile_view',
+    group: 'Visits',
+    label: 'See full mobile numbers',
+    description:
+      "See visitors' complete mobile numbers on screens and in report exports. Without it numbers are masked (98xxxxxx21).",
+  },
+  {
     code: 'invite.create',
     group: 'Visits',
     label: 'Invite visitors',
@@ -169,6 +177,8 @@ export function isPermission(value: string): value is Permission {
  *   every visit at the site.
  * - SECURITY_ADMIN also manages every invite (`invite.manage`), as it runs the gates.
  * - AUDITOR: read-only audit access (§11.7).
+ * - `visitor.mobile_view` (ADR-049): every role except GUARD sees visitors' full mobile numbers.
+ *   Guards work on shared gate devices in public view, so lists, detail and badges stay masked.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RoleCode, readonly Permission[]>> = {
   [RoleCode.SUPER_ADMIN]: PERMISSION_CODES,
@@ -186,8 +196,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RoleCode, readonly Permis
     'audit.view',
     'invite.create',
     'invite.manage',
+    'visitor.mobile_view',
   ],
   [RoleCode.GUARD]: ['visit.checkin', 'visit.checkout', 'visit.view'],
-  [RoleCode.HOST]: ['approval.decide', 'invite.create'],
-  [RoleCode.AUDITOR]: ['audit.view', 'audit.export'],
+  [RoleCode.HOST]: ['approval.decide', 'invite.create', 'visitor.mobile_view'],
+  [RoleCode.AUDITOR]: ['audit.view', 'audit.export', 'visitor.mobile_view'],
 };

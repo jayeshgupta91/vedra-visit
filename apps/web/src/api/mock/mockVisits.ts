@@ -13,13 +13,16 @@
  */
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- dev-only mock with fixed demo data */
 import {
+  DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_VISITOR_IDENTIFIER,
+  maskMobile,
   maskVisitorIdentifier,
   normalizeVisitorIdentifier,
   VisitorIdentifierConfigSchema,
   type AuditIntegrity,
   type AuditLogItem,
   type FormDefinition,
+  type RoleCode,
   type VisitDetail,
   type VisitorIdentifierConfig,
   type VisitorType,
@@ -296,10 +299,22 @@ export function save(s: MockState): void {
   }
 }
 
-const maskMobile = (m: string) => `${m.slice(0, 2)}xxxxxx${m.slice(-2)}`;
+/**
+ * Does the mock caller see full visitor mobiles? Mirrors the API (ADR-049): every default role
+ * except GUARD holds `visitor.mobile_view`.
+ */
+function seesFullMobile(req: MockRequest): boolean {
+  return (DEFAULT_ROLE_PERMISSIONS[req.account.roleCode as RoleCode] ?? []).includes(
+    'visitor.mobile_view',
+  );
+}
 
-/** One visit shaped like a `VisitSummary` (shared with mockLive.ts). */
-export function summary(s: MockState, x: MockVisit): VisitSummary {
+/**
+ * One visit shaped like a `VisitSummary` (shared with mockLive.ts).
+ *
+ * @param req - The caller: the full mobile is added only for `visitor.mobile_view` holders.
+ */
+export function summary(s: MockState, x: MockVisit, req: MockRequest): VisitSummary {
   const type = s.types.find((t) => t.id === x.typeId) as VisitorType;
   const host = EMPLOYEES.find((e) => e.id === x.hostId) ?? {
     id: x.hostId,
@@ -318,7 +333,8 @@ export function summary(s: MockState, x: MockVisit): VisitSummary {
     visitor: {
       id: x.visitorId,
       fullName: x.fullName,
-      mobileMasked: maskMobile(x.mobile),
+      mobileMasked: maskMobile(x.mobile) ?? '',
+      ...(seesFullMobile(req) && x.mobile ? { mobile: x.mobile } : {}),
       photoFileId: x.photoFileId,
     },
     visitorType: { id: type.id, code: type.code, name: type.name, color: type.color },
@@ -338,11 +354,11 @@ export function summary(s: MockState, x: MockVisit): VisitSummary {
   };
 }
 
-/** One visit shaped like `GET /visits/:id`. */
-export function detail(s: MockState, x: MockVisit): VisitDetail {
+/** One visit shaped like `GET /visits/:id` (`req`: see {@link summary}). */
+export function detail(s: MockState, x: MockVisit, req: MockRequest): VisitDetail {
   const type = s.types.find((t) => t.id === x.typeId) as VisitorType;
   return {
-    ...summary(s, x),
+    ...summary(s, x, req),
     customData: x.customData,
     formDefinition: type.form.definition,
     approvals: x.approvals,
@@ -632,7 +648,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       req,
     );
     save(s);
-    return json(201, summary(s, x));
+    return json(201, summary(s, x, req));
   }
 
   if (method === 'POST' && path === '/visits/checkout') {
@@ -656,7 +672,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       req,
     );
     save(s);
-    return json(200, summary(s, x));
+    return json(200, summary(s, x, req));
   }
 
   const override = m(/^\/visits\/([\w-]+)\/override$/);
@@ -683,23 +699,23 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       req,
     );
     save(s);
-    return json(200, summary(s, x));
+    return json(200, summary(s, x, req));
   }
 
   if (method === 'GET' && path === '/visits/inside')
     return json(200, {
-      items: s.visits.filter((x) => x.status === 'CHECKED_IN').map((x) => summary(s, x)),
+      items: s.visits.filter((x) => x.status === 'CHECKED_IN').map((x) => summary(s, x, req)),
     });
   if (method === 'GET' && path === '/visits/mine')
     return json(200, {
       items: s.visits
         .filter((x) => x.hostId === account.employeeId)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .map((x) => summary(s, x)),
+        .map((x) => summary(s, x, req)),
     });
   if (method === 'GET' && path === '/visits/pending')
     return json(200, {
-      items: s.visits.filter((x) => x.status === 'PENDING_APPROVAL').map((x) => summary(s, x)),
+      items: s.visits.filter((x) => x.status === 'PENDING_APPROVAL').map((x) => summary(s, x, req)),
     });
   if (method === 'GET' && path === '/visits') {
     const status = query.get('status');
@@ -712,19 +728,19 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 200)
-      .map((x) => summary(s, x));
+      .map((x) => summary(s, x, req));
     return json(200, { items });
   }
   const one = m(/^\/visits\/([\w-]+)$/);
   if (method === 'GET' && one) {
     const x = s.visits.find((y) => y.id === one[1]);
-    return x ? json(200, detail(s, x)) : err(404, 'VISIT_NOT_FOUND', 'Not found');
+    return x ? json(200, detail(s, x, req)) : err(404, 'VISIT_NOT_FOUND', 'Not found');
   }
 
   if (method === 'GET' && path === '/approvals/mine') {
     const items = s.visits
       .filter((x) => x.status === 'PENDING_APPROVAL' && x.hostId === account.employeeId)
-      .map((x) => summary(s, x));
+      .map((x) => summary(s, x, req));
     return json(200, { items });
   }
   const decision = m(/^\/approvals\/([\w-]+)\/decision$/);
@@ -761,7 +777,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       req,
     );
     save(s);
-    return json(200, summary(s, x));
+    return json(200, summary(s, x, req));
   }
 
   if (method === 'GET' && path === '/dashboard/today') {
@@ -778,7 +794,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       checkedOutToday: todays.filter((x) => x.checkOutAt).length,
       insideNow: s.visits.filter((x) => x.status === 'CHECKED_IN').length,
       pendingApproval: s.visits.filter((x) => x.status === 'PENDING_APPROVAL').length,
-      overstay: s.visits.filter((x) => summary(s, x).overstay).length,
+      overstay: s.visits.filter((x) => summary(s, x, req).overstay).length,
       last7Days,
     });
   }

@@ -6,7 +6,8 @@
  * `actions` it also shows Approve / Reject buttons (the approvals list) and a "Who has to approve"
  * toggle that opens the approval chain (steps, due times, decisions); without, a status chip
  * (the decided list). `highlight` marks the card a notification pointed at (`?visit=<id>`) and
- * `startRejecting` opens it on the reject form (a notification's Reject action).
+ * `startRejecting` opens it on the reject form (a notification's Reject action). The visitor's
+ * full mobile (tap to call) shows when the API sent it (`visitor.mobile_view`, ADR-049).
  * Governing permission: approval.decide (host area).
  */
 import { useEffect, useRef, useState } from 'react';
@@ -17,6 +18,7 @@ import { useDecide } from '@/api/visits';
 import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
+import { VisitorMobile } from '@/components/VisitorMobile';
 import { useLabels } from '@/i18n/labels';
 import { formatTime } from '@/lib/format';
 
@@ -74,6 +76,8 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
           <Typography.Text type="secondary">
             {visit.purpose} · {formatTime(visit.createdAt)}
           </Typography.Text>
+          {/* ADR-049: hosts see the full number (tap to call); nothing when only masked. */}
+          {visit.visitor.mobile && <VisitorMobile visitor={visit.visitor} />}
         </Flex>
       </Flex>
       {actions && (

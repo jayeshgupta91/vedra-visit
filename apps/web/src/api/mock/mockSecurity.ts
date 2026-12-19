@@ -230,7 +230,7 @@ function handleEditVisit(req: MockRequest): Response | null {
     req,
   );
   save(s);
-  return json(200, detail(s, x));
+  return json(200, detail(s, x, req));
 }
 
 function handleAuditExport(req: MockRequest): Response | null {
