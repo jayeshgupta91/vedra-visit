@@ -17,7 +17,7 @@
  * written BEFORE the file is streamed, in its own transaction, so no export leaves unrecorded.
  * Mobile numbers are in full when the exporter holds `visitor.mobile_view`, masked otherwise
  * (ADR-049; the audit meta records which, as `fullMobiles`). The file is streamed in batches (never built in memory,
- * SECURITY_PLAN A3).
+ * SECURITY_PLAN A3). The "Met host" column is the time the host confirmed the meeting (ADR-050).
  */
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { DashboardToday, ReportSummary } from '@entrygate/shared';
@@ -307,6 +307,8 @@ export class ReportsService {
       { header: 'Status', key: 'status', width: 13 },
       { header: 'Gate in', key: 'gateIn', width: 14 },
       { header: 'Gate out', key: 'gateOut', width: 14 },
+      // ADR-050: when the host confirmed the meeting; blank = not confirmed (or the setting off).
+      { header: 'Met host', key: 'metHost', width: 10 },
     ];
     const header = sheet.getRow(1);
     header.font = { bold: true };
@@ -333,6 +335,7 @@ export class ReportsService {
               status: v.status,
               gateIn: v.checkInGate?.name ?? '',
               gateOut: v.checkOutGate?.name ?? '',
+              metHost: v.hostMetAt ? fmtTime.format(v.hostMetAt) : '',
             })
             .commit();
         }

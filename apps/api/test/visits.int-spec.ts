@@ -14,14 +14,18 @@
  *   - photo upload/download, tenant isolation (another tenant's guard sees 404);
  *   - report summary counts, xlsx export + audit row, audit viewer;
  *   - full visitor mobiles only with `visitor.mobile_view` (ADR-049): the guard gets none, admin
- *     and host do; the export is full or masked by the exporter's permission.
+ *     and host do; the export is full or masked by the exporter's permission;
+ *   - "Met host" (ADR-050): only the visit's own host marks it, only while CHECKED_IN, once
+ *     (idempotent), audited VISIT.HOST_MET + SSE; the guard sees `hostMetAt`; the setting off
+ *     hides the field and refuses the call; the register export has the "Met host" column.
  */
 import type { AuditLogPage, VisitSummary, VisitorType } from '@entrygate/shared';
 import ExcelJS from 'exceljs';
 import sharp from 'sharp';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { EventsHub } from '../src/modules/events/events-hub.service.js';
 import {
   FIXTURE_PASSWORD,
   type TenantFixture,
@@ -611,5 +615,182 @@ describe('dashboard, reports and audit viewer', () => {
     ).toBe(true);
     const guard = await request(t.http).get(api('/audit/logs')).set(bearer(guardA));
     expect(guard.status).toBe(403);
+  });
+});
+
+describe('met host (ADR-050)', () => {
+  /** Checks a Guest (no approval) in and returns the CHECKED_IN visit. */
+  async function admitted(mobile: string): Promise<VisitSummary> {
+    const res = await checkIn(visitBody(guest, mobile, {}));
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('CHECKED_IN');
+    return res.body as VisitSummary;
+  }
+  const markMet = (id: string, token: string) =>
+    request(t.http)
+      .post(api(`/visits/${id}/met`))
+      .set(bearer(token));
+  const metRows = async (visitId: string) =>
+    (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) => r.action === 'VISIT.HOST_MET' && r.entityId === visitId,
+    );
+
+  it('lets the host mark their own visitor once; audited, live, visible to the guard', async () => {
+    const visit = await admitted('9123456791');
+    expect(visit.hostMetAt).toBeNull();
+    const hub = t.app.get(EventsHub);
+    const spy = vi.spyOn(hub, 'visitUpdated');
+    try {
+      const res = await markMet(visit.id, hostA);
+      expect(res.status).toBe(200);
+      const metAt = (res.body as VisitSummary).hostMetAt;
+      expect(metAt).toEqual(expect.any(String));
+      expect(spy).toHaveBeenCalledWith(
+        a.tenantId,
+        expect.objectContaining({ visitId: visit.id, status: 'CHECKED_IN' }),
+      );
+
+      const rows = await metRows(visit.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.actorUserId).toBe(a.host.id);
+      expect(rows[0]?.meta).toMatchObject({ minutesAfterCheckIn: expect.any(Number) });
+      // No personal data in the record (CLAUDE.md rule 5).
+      const recorded = JSON.stringify([rows[0]?.changes, rows[0]?.meta, rows[0]?.entityLabel]);
+      expect(recorded).not.toContain('Ravi');
+      expect(recorded).not.toContain('9123456791');
+      const stored = await t.prisma.visit.findUniqueOrThrow({ where: { id: visit.id } });
+      expect(stored.hostMetBy).toBe(a.host.id);
+
+      // Idempotent: a second tap answers 200 with the same time, writes and sends nothing.
+      spy.mockClear();
+      const again = await markMet(visit.id, hostA);
+      expect(again.status).toBe(200);
+      expect(again.body.hostMetAt).toBe(metAt);
+      expect(await metRows(visit.id)).toHaveLength(1);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+
+    // The guard sees it on Inside now and in the detail.
+    const inside = await request(t.http).get(api('/visits/inside')).set(bearer(guardA));
+    const row = (inside.body.items as VisitSummary[]).find((v) => v.id === visit.id);
+    expect(row?.hostMetAt).toEqual(expect.any(String));
+    const detail = await request(t.http)
+      .get(api(`/visits/${visit.id}`))
+      .set(bearer(guardA));
+    expect(detail.body.hostMetAt).toEqual(expect.any(String));
+  });
+
+  it('refuses the guard, an admin and another host (403)', async () => {
+    const visit = await admitted('9123456792');
+    // Guard: no approval.decide at all.
+    expect((await markMet(visit.id, guardA)).status).toBe(403);
+    // Admin: holds approval.decide but is not this visit's host.
+    const asAdmin = await markMet(visit.id, adminA);
+    expect([asAdmin.status, asAdmin.body.code]).toEqual([403, 'NOT_YOUR_VISIT']);
+    // Another host of the same tenant.
+    const hostUser = await t.prisma.user.findUniqueOrThrow({ where: { id: a.host.id } });
+    const employeeId = uuidv7();
+    await t.prisma.employee.create({
+      data: {
+        id: employeeId,
+        tenantId: a.tenantId,
+        code: 'E002',
+        name: 'Host Two',
+        siteId: a.siteId,
+      },
+    });
+    const otherEmail = `host2@${a.slug}.test`;
+    await t.prisma.user.create({
+      data: {
+        id: uuidv7(),
+        tenantId: a.tenantId,
+        name: 'Host Two',
+        email: otherEmail,
+        employeeId,
+        passwordHash: hostUser.passwordHash,
+        roleId: hostUser.roleId,
+        siteIds: [a.siteId],
+      },
+    });
+    const other = await request(t.http)
+      .post(api('/auth/login'))
+      .send({ login: otherEmail, password: FIXTURE_PASSWORD });
+    expect(other.status).toBe(200);
+    const asOther = await markMet(visit.id, (other.body as { accessToken: string }).accessToken);
+    expect([asOther.status, asOther.body.code]).toEqual([403, 'NOT_YOUR_VISIT']);
+    expect(await metRows(visit.id)).toHaveLength(0);
+    // Unknown visit: 404.
+    expect((await markMet(uuidv7(), hostA)).status).toBe(404);
+  });
+
+  it('only while the visitor is inside (409), and check-out is never blocked', async () => {
+    const visit = await admitted('9123456793');
+    // Not met, but the guard can still check out (the warning is the web app's job).
+    const out = await request(t.http)
+      .post(api('/visits/checkout'))
+      .set(bearer(guardA))
+      .set('x-gate-id', a.gateId)
+      .send({ visitId: visit.id });
+    expect(out.status).toBe(200);
+    expect(out.body.hostMetAt).toBeNull();
+    const late = await markMet(visit.id, hostA);
+    expect([late.status, late.body.code]).toEqual([409, 'INVALID_STATE']);
+
+    const pending = await checkIn({
+      ...visitBody(vendor, '9123456794', { company: 'Acme', idNumber: 'ABCD9876' }),
+    });
+    expect(pending.body.status).toBe('PENDING_APPROVAL');
+    expect((await markMet(pending.body.id as string, hostA)).status).toBe(409);
+  });
+
+  it('switched off at the site: no hostMetAt in lists and the call is refused', async () => {
+    const visit = await admitted('9123456795');
+    const set = await request(t.http)
+      .put(api('/admin/config/visit.hostConfirmsMeeting'))
+      .set(bearer(adminA))
+      .send({ scopeType: 'SITE', scopeId: a.siteId, value: false, reason: 'Not used here' });
+    expect(set.status).toBe(200);
+    try {
+      const inside = await request(t.http).get(api('/visits/inside')).set(bearer(guardA));
+      const row = (inside.body.items as VisitSummary[]).find((v) => v.id === visit.id);
+      expect(row).toBeDefined();
+      expect(row).not.toHaveProperty('hostMetAt');
+      const off = await markMet(visit.id, hostA);
+      expect([off.status, off.body.code]).toEqual([403, 'HOST_MEET_DISABLED']);
+    } finally {
+      const reset = await request(t.http)
+        .post(api('/admin/config/visit.hostConfirmsMeeting/reset'))
+        .set(bearer(adminA))
+        .send({ scopeType: 'SITE', scopeId: a.siteId });
+      expect(reset.status).toBe(200);
+    }
+    expect((await markMet(visit.id, hostA)).status).toBe(200);
+  });
+
+  it('puts the met time in the register export', async () => {
+    const res = await request(t.http)
+      .get(api('/reports/export?format=xlsx'))
+      .set(bearer(adminA))
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(res.status).toBe(200);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(res.body as ExcelJS.Buffer);
+    const sheet = book.worksheets[0];
+    const header = sheet?.getRow(1).values as unknown[];
+    const idx = header.indexOf('Met host');
+    expect(idx).toBeGreaterThan(0);
+    const times: string[] = [];
+    sheet?.eachRow((row, n) => {
+      if (n > 1) times.push(row.getCell(idx).text);
+    });
+    expect(times.some((x) => /^\d{2}:\d{2}$/.test(x))).toBe(true);
+    expect(times.some((x) => x === '')).toBe(true);
   });
 });

@@ -5,7 +5,8 @@
  * Host home: the one-time "Enable alerts" tap (browser autoplay policy: sound only plays after a
  * user gesture; the choice is remembered), the visitors waiting for me, and my recent visitors
  * (`GET /visits/mine`: today and the previous 7 days). When the API does not have that endpoint
- * yet (404) only this session's decisions show.
+ * yet (404) only this session's decisions show. A visitor who is inside gets the one-tap
+ * "Mark as met" button on their card ("Met host", ADR-050, see PendingCard / HostMet).
  * Governing permission: none beyond the host area; deciding needs approval.decide.
  */
 import { Button, Card, Flex, Typography, theme } from 'antd';

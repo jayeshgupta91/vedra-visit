@@ -10,7 +10,8 @@
  * visit is PENDING_APPROVAL or CHECKED_IN; opens EditVisitDrawer to correct it or extend the stay),
  * visit.checkout for "Undo check-out" (a CHECKED_OUT visit whose `checkoutUndoUntil` has not
  * passed; asks for a reason). The approval chain (who, due times, decisions) is shown while the
- * visit has approval steps.
+ * visit has approval steps. "Met host" (ADR-050): a status chip under the name and a "Met host"
+ * row with the time the host confirmed (only where `visit.hostConfirmsMeeting` is on).
  */
 import { useState } from 'react';
 import {
@@ -34,6 +35,8 @@ import { AuditTimeline } from '@/features/audit/AuditViews';
 import { EditVisitDrawer } from '@/features/security/EditVisitDrawer';
 import { isVisitEditable } from '@/features/security/editVisitModel';
 import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
+import { HostMetTag } from '@/features/visit/HostMet';
+import { hostMetEnabled } from '@/features/visit/hostMetModel';
 import { UndoCheckoutButton } from '@/features/visit/UndoCheckout';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
@@ -84,6 +87,7 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
           <Flex gap={4} wrap>
             <TypeTag type={v.visitorType} />
             <StatusTag status={v.status} overstay={v.overstay} />
+            <HostMetTag visit={v} />
           </Flex>
           <VisitorMobile visitor={v.visitor} />
         </Flex>
@@ -121,6 +125,15 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
         <Descriptions.Item label={t('detail.checkOut')}>
           {formatDateTime(v.checkOutAt)} {v.gateOut ? `· ${v.gateOut.name}` : ''}
         </Descriptions.Item>
+        {hostMetEnabled(v) && (
+          <Descriptions.Item label={t('met.label')}>
+            {v.hostMetAt
+              ? formatDateTime(v.hostMetAt)
+              : v.status === 'CHECKED_IN'
+                ? t('met.notYet')
+                : '—'}
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label={t('detail.duration')}>
           {formatElapsed(v.checkInAt, v.checkOutAt ? new Date(v.checkOutAt) : new Date())}
         </Descriptions.Item>

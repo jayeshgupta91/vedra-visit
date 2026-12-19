@@ -13,6 +13,7 @@ export const hiRegistry: Readonly<Record<string, string>> = {
   'config.visit.photoRequired.label': 'विज़िटर की फ़ोटो ज़रूरी',
   'config.visit.maxDurationMinutes.label': 'विज़िट की अधिकतम अवधि',
   'config.visit.overstayGraceMinutes.label': 'ज़्यादा रुकने की छूट',
+  'config.visit.hostConfirmsMeeting.label': 'होस्ट मुलाक़ात की पुष्टि करें ("होस्ट से मिले")',
   'config.visit.checkoutUndoSeconds.label': 'चेक-आउट वापस करने का समय',
   'config.visit.offlineCheckoutMaxHours.label': 'ऑफ़लाइन चेक-आउट कितने घंटे तक मान्य',
   'config.visitor.identifier.label': 'विज़िटर पहचान',

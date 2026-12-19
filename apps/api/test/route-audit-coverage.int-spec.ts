@@ -173,6 +173,8 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   // ROADMAP Steps 5–7 (ADR-034). Behaviour proven in approvals.int-spec.ts,
   // notifications.int-spec.ts, jobs.int-spec.ts and bundles.int-spec.ts.
   'POST /visits/:id/checkout/undo': { actions: ['VISIT.CHECKOUT_UNDONE'] },
+  // ADR-050. Behaviour proven in visits.int-spec.ts ("met host").
+  'POST /visits/:id/met': { actions: ['VISIT.HOST_MET'] },
   'POST /admin/approval-policies': { actions: ['CONFIG.POLICY_CREATED'] },
   'PUT /admin/approval-policies/:id': { actions: ['CONFIG.POLICY_PUBLISHED'] },
   'POST /admin/approval-policies/:id/status': {

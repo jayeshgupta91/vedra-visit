@@ -9,6 +9,10 @@
  * number and tap "Check out". Success plays a tone, vibrates and shows the visitor card.
  * Governing permission: visit.checkout (route). Uses `POST /visits/checkout`.
  *
+ * "Met host" (ADR-050): each search result shows "Met host · 11:42" or "Not met yet", and the
+ * visitor card after a check-out warns "Host had not confirmed the meeting." when so. A QR scan
+ * checks out at once, so the card is where a scanned visitor's warning shows. It never blocks.
+ *
  * Undo (ADR-034): the visitor card shows an "Undo check-out (mm:ss)" button until
  * `VisitDetail.checkoutUndoUntil` (`visit.checkoutUndoSeconds` after the check-out; the card stays
  * on screen that long). Undo asks for a reason and restores the visit and its badge.
@@ -28,6 +32,8 @@ import { PageHeader } from '@/components/PageHeader';
 import { ApiRequestError, isConnectionError } from '@/api/client';
 import { useCheckout, useVisit, useVisitList } from '@/api/visits';
 import { useConfig } from '@/config/appConfig';
+import { HostMetTag } from '@/features/visit/HostMet';
+import { needsMetWarning } from '@/features/visit/hostMetModel';
 import { UndoCheckoutButton } from '@/features/visit/UndoCheckout';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
@@ -302,6 +308,20 @@ export default function CheckOutPage() {
                   </Typography.Text>
                 </Flex>
               </Flex>
+              {needsMetWarning(done) && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  role="alert"
+                  style={{ marginTop: 12 }}
+                  title={t('met.warning.checkout')}
+                />
+              )}
+              {done.hostMetAt && (
+                <div style={{ marginTop: 8 }}>
+                  <HostMetTag visit={done} />
+                </div>
+              )}
               <div style={{ marginTop: 12 }}>
                 <UndoCheckoutButton
                   visitId={done.id}
@@ -393,6 +413,9 @@ export default function CheckOutPage() {
                   <Flex vertical flex={1}>
                     <strong style={{ fontSize: 18 }}>{v.visitor.fullName}</strong>
                     <Typography.Text type="secondary">{`${v.visitorType.name} · ${v.host.name} · ${visitorMobileText(v.visitor)}${v.badgeNo ? ` · #${v.badgeNo}` : ''}`}</Typography.Text>
+                    <div>
+                      <HostMetTag visit={v} />
+                    </div>
                   </Flex>
                   <Button
                     key="out"

@@ -8,6 +8,8 @@
  * (the decided list). `highlight` marks the card a notification pointed at (`?visit=<id>`) and
  * `startRejecting` opens it on the reject form (a notification's Reject action). The visitor's
  * full mobile (tap to call) shows when the API sent it (`visitor.mobile_view`, ADR-049).
+ * Without `actions` (My visitors), a visitor who is inside gets the big one-tap "Mark as met"
+ * button, then "Met at 11:42" ("Met host", ADR-050; nothing when the setting is off).
  * Governing permission: approval.decide (host area).
  */
 import { useEffect, useRef, useState } from 'react';
@@ -19,6 +21,8 @@ import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { VisitorMobile } from '@/components/VisitorMobile';
+import { MarkMetButton } from '@/features/visit/HostMet';
+import { hostMetEnabled } from '@/features/visit/hostMetModel';
 import { useLabels } from '@/i18n/labels';
 import { formatTime } from '@/lib/format';
 
@@ -80,6 +84,11 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
           {visit.visitor.mobile && <VisitorMobile visitor={visit.visitor} />}
         </Flex>
       </Flex>
+      {!actions && hostMetEnabled(visit) && (visit.status === 'CHECKED_IN' || visit.hostMetAt) && (
+        <div style={{ marginTop: 12 }}>
+          <MarkMetButton visit={visit} />
+        </div>
+      )}
       {actions && (
         <div style={{ marginTop: 10 }}>
           <Button

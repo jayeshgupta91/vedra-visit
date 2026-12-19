@@ -211,6 +211,12 @@ export const VisitSummarySchema = z.object({
   approvalRequestedAt: IsoDateTime.nullable(),
   /** Phase 2 (Step 8): the invite this visit came from, null for a walk-in. */
   inviteId: Uuid.nullable().optional(),
+  /**
+   * "Met host" (ADR-050): when the visit's host confirmed the meeting (`POST /visits/:id/met`);
+   * null = not confirmed yet. ABSENT when `visit.hostConfirmsMeeting` is off at the visit's site:
+   * screens then show no button, no status and no check-out warning.
+   */
+  hostMetAt: IsoDateTime.nullable().optional(),
 });
 /** A visit as shown in lists, on the badge and in the host's approval list. */
 export type VisitSummary = z.infer<typeof VisitSummarySchema>;
@@ -278,6 +284,20 @@ export type Checkout = z.infer<typeof CheckoutSchema>;
 export const UndoCheckoutSchema = z.object({ reason: z.string().trim().min(5).max(300) });
 /** Undo check-out body. */
 export type UndoCheckout = z.infer<typeof UndoCheckoutSchema>;
+
+/**
+ * `POST /visits/:id/met` (approval.decide; ADR-050), no body: the host confirms the visitor has
+ * met them. Only the visit's own host (the employee linked to the caller's user), only while the
+ * visit is CHECKED_IN, only with `visit.hostConfirmsMeeting` on at the visit's site. Idempotent:
+ * a visit already marked answers 200 with the unchanged visit (no second audit row). Returns
+ * `VisitSummary` with `hostMetAt`. Audited `VISIT.HOST_MET`; sends `visit.updated`.
+ * Errors: 404 VISIT_NOT_FOUND, 403 NOT_YOUR_VISIT (anyone but the host, admins included),
+ * 403 HOST_MEET_DISABLED (setting off), 409 INVALID_STATE (not inside).
+ */
+export const HostMetErrorCode = {
+  NOT_YOUR_VISIT: 'NOT_YOUR_VISIT',
+  HOST_MEET_DISABLED: 'HOST_MEET_DISABLED',
+} as const;
 
 /**
  * `POST /visits/:id/override` (visit.override): admit a PENDING_APPROVAL visit without the

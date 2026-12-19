@@ -40,6 +40,10 @@
  * scan still answers 404) so that `POST /visits/:id/checkout/undo` can restore the visit within
  * `visit.checkoutUndoSeconds`; anonymisation clears it. An offline-queued check-out may carry
  * `clientCheckedOutAt` (validated by effectiveCheckoutTime in visit-state.ts).
+ *
+ * "Met host" (ADR-050): the visit's own host confirms the meeting (`markHostMet`, audited
+ * `VISIT.HOST_MET`); summaries carry `hostMetAt` only where `visit.hostConfirmsMeeting` is on at
+ * the visit's site. Check-out is never blocked by it (the guard only sees a warning).
  */
 import { HttpStatus, Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import {
@@ -52,6 +56,7 @@ import {
   type EditVisit,
   type FormDefinition,
   type FormRuleContext,
+  HostMetErrorCode,
   InviteErrorCode,
   LookupErrorCode,
   OrgAdminErrorCode,
@@ -161,7 +166,9 @@ function invalidState(
  * @param now       - For the overstay flag.
  * @param graceMinutes - `visit.overstayGraceMinutes` of the visit's site (0 = flag at once).
  * @param includeMobile - The caller holds `visitor.mobile_view` (ADR-049): add the full number.
- * @returns The contract shape; `mobileMasked` always, `mobile` only with `includeMobile`.
+ * @param hostMetOn - `visit.hostConfirmsMeeting` of the visit's site (ADR-050): add `hostMetAt`.
+ * @returns The contract shape; `mobileMasked` always, `mobile` only with `includeMobile`,
+ *          `hostMetAt` only with `hostMetOn` (absent = the screens hide the feature).
  */
 export function toVisitSummary(
   row: SummaryRow,
@@ -169,6 +176,7 @@ export function toVisitSummary(
   now = new Date(),
   graceMinutes = 0,
   includeMobile = false,
+  hostMetOn = false,
 ): VisitSummary {
   return {
     id: row.id,
@@ -198,6 +206,7 @@ export function toVisitSummary(
     overstay: isOverstay(row, new Date(now.getTime() - graceMinutes * 60_000)),
     approvalRequestedAt: row.approvalRequestedAt?.toISOString() ?? null,
     inviteId: row.inviteId,
+    ...(hostMetOn ? { hostMetAt: row.hostMetAt?.toISOString() ?? null } : {}),
   };
 }
 
@@ -1059,6 +1068,89 @@ export class VisitsService implements OnModuleInit {
     return this.summary(visit.id);
   }
 
+  /* ----------------------------------------------------------------------------- met host -- */
+
+  /**
+   * "Met host" (`POST /visits/:id/met`, ADR-050): the visit's own host confirms in the app that
+   * the visitor has met them. One tap, no note; the time and the host's user are recorded.
+   *
+   * Who: only the host the visit is for (the employee linked to the caller's user). Admins and
+   * other hosts hold approval.decide too, but confirming a meeting someone else had would make
+   * the guard's "Met host" meaningless, so they get 403. Not site-scoped, like `GET /visits/mine`:
+   * a host sees every visit they host. Idempotent: a visit already marked is returned unchanged
+   * (a double tap or a retry after a lost answer must not fail or write a second audit row).
+   *
+   * @param id - Visit id.
+   * @returns The visit with `hostMetAt`.
+   * @throws AppException 404 VISIT_NOT_FOUND, 403 NOT_YOUR_VISIT, 403 HOST_MEET_DISABLED
+   *         (`visit.hostConfirmsMeeting` off at the visit's site), 409 INVALID_STATE (not inside).
+   * @sideeffect Sets `host_met_at` / `host_met_by`; audit `VISIT.HOST_MET` in the same
+   *             transaction; SSE `visit.updated` after commit (the guard's lists refetch).
+   */
+  async markHostMet(id: string): Promise<VisitSummary> {
+    const principal = requirePrincipal();
+    const visit = await this.db.client.visit.findFirst({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        badgeNo: true,
+        siteId: true,
+        hostEmployeeId: true,
+        checkInAt: true,
+        hostMetAt: true,
+      },
+    });
+    if (!visit) throw visitNotFound();
+    const employeeId = await this.myEmployeeId();
+    if (employeeId === null || visit.hostEmployeeId !== employeeId) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        HostMetErrorCode.NOT_YOUR_VISIT,
+        'Only the host this visitor came to see can confirm the meeting.',
+      );
+    }
+    if (!(await this.config.resolve('visit.hostConfirmsMeeting', { siteId: visit.siteId }))) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        HostMetErrorCode.HOST_MEET_DISABLED,
+        'Confirming meetings is switched off for this site.',
+      );
+    }
+    if (visit.hostMetAt) return this.summary(visit.id);
+    if (visit.status !== VisitStatus.CHECKED_IN)
+      throw invalidState('You can only confirm the meeting while the visitor is inside.');
+    const now = new Date();
+    const marked = await this.db.client.$transaction(async (tx) => {
+      // Optimistic: a check-out (or a second tap) between the read and this write wins.
+      const { count } = await tx.visit.updateMany({
+        where: { id: visit.id, status: VisitStatus.CHECKED_IN, hostMetAt: null },
+        data: { hostMetAt: now, hostMetBy: principal.userId },
+      });
+      if (count !== 1) return false;
+      await this.audit.record(tx, {
+        action: 'VISIT.HOST_MET',
+        entity: 'Visit',
+        entityId: visit.id,
+        entityLabel: visitAuditLabel(visit.badgeNo),
+        meta: {
+          minutesAfterCheckIn: visit.checkInAt
+            ? Math.round((now.getTime() - visit.checkInAt.getTime()) / 60_000)
+            : null,
+        },
+      });
+      return true;
+    });
+    if (!marked) {
+      // Lost the race: fine if it was another tap of the same host, a conflict if checked out.
+      const current = await this.summary(visit.id);
+      if (current.hostMetAt) return current;
+      throw invalidState('You can only confirm the meeting while the visitor is inside.');
+    }
+    this.notify(visit, VisitStatus.CHECKED_IN);
+    return this.summary(visit.id);
+  }
+
   /* --------------------------------------------------------------------------------- edit -- */
 
   /**
@@ -1909,11 +2001,20 @@ export class VisitsService implements OnModuleInit {
     const now = new Date();
     // One (cached) resolve per site in the page, not per row.
     const grace = new Map<string, number>();
+    const hostMet = new Map<string, boolean>();
     for (const siteId of new Set(rows.map((r) => r.siteId))) {
       grace.set(siteId, await this.config.resolve('visit.overstayGraceMinutes', { siteId }));
+      hostMet.set(siteId, await this.config.resolve('visit.hostConfirmsMeeting', { siteId }));
     }
     return rows.map((r) =>
-      toVisitSummary(r, includeQr, now, grace.get(r.siteId) ?? 0, includeMobile),
+      toVisitSummary(
+        r,
+        includeQr,
+        now,
+        grace.get(r.siteId) ?? 0,
+        includeMobile,
+        hostMet.get(r.siteId) ?? false,
+      ),
     );
   }
 

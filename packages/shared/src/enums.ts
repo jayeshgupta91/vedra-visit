@@ -220,6 +220,11 @@ export const VISIT_ACTIONS = [
   'VISIT.OVERSTAY_FLAGGED',
   /** An invited person did not arrive within the window + late grace (job, ADR-038). */
   'VISIT.MARKED_NO_SHOW',
+  /**
+   * The visit's own host confirmed in the app that the visitor has met them ("Met host",
+   * ADR-050). `meta.minutesAfterCheckIn` only; no names or numbers.
+   */
+  'VISIT.HOST_MET',
 ] as const;
 
 /**

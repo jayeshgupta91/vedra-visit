@@ -336,6 +336,30 @@ function adminItem(
   };
 }
 
+/**
+ * The effective value of a registry key for the mock tenant's first site (no gate or role
+ * override), for other mock handlers: e.g. "Met host" in mockVisits.ts (ADR-050) follows
+ * `visit.hostConfirmsMeeting` as set in the mock Config Studio.
+ *
+ * @param key - Registry key.
+ * @returns The value, or undefined for an unknown key.
+ */
+export function mockSettingValue(key: string): unknown {
+  const def = CONFIG_REGISTRY.find((d) => d.key === key);
+  if (!def) return undefined;
+  return resolveOverride(
+    overridesOf(load(), key),
+    {
+      tenantId: MOCK_TENANT.id,
+      siteId: loadOrg().sites[0]?.id ?? null,
+      gateId: null,
+      roleId: null,
+    },
+    def.scopes,
+    def.default as unknown,
+  ).value;
+}
+
 function snapshot(s: MockConfigState, req: MockRequest): ConfigSnapshot {
   const org = loadOrg();
   const gateId = req.headers.get('x-gate-id');

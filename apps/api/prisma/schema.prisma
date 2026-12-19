@@ -218,6 +218,7 @@ model User {
   visitsCheckedIn          Visit[]                @relation("VisitCheckInBy")
   visitsCheckedOut         Visit[]                @relation("VisitCheckOutBy")
   visitsOverridden         Visit[]                @relation("VisitOverrideBy")
+  visitsHostMet            Visit[]                @relation("VisitHostMetBy")
   approvalsDecided         Approval[]             @relation("ApprovalDecidedBy")
   watchlistCreated         WatchlistEntry[]       @relation("WatchlistCreatedBy")
   configEntriesSet         ConfigEntry[]          @relation("ConfigEntryUpdatedBy")
@@ -634,6 +635,12 @@ model Visit {
   /// Guard who admitted a PENDING_APPROVAL visit without the host; reason is mandatory (CHECK).
   overrideBy          String?   @map("override_by") @db.Uuid
   overrideReason      String?   @map("override_reason")
+  /// "Met host" (ADR-050, config `visit.hostConfirmsMeeting`): when the visit's own host tapped
+  /// "Mark as met" while the visitor was inside. NULL = not confirmed (yet). Set once, never
+  /// cleared; kept after check-out for the register (not personal data, survives anonymisation).
+  hostMetAt           DateTime? @map("host_met_at") @db.Timestamptz(3)
+  /// The host's user account that confirmed the meeting (CHECK: never without `host_met_at`).
+  hostMetBy           String?   @map("host_met_by") @db.Uuid
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -649,6 +656,7 @@ model Visit {
   checkInUser   User?          @relation("VisitCheckInBy", fields: [checkInBy], references: [id], onDelete: SetNull)
   checkOutUser  User?          @relation("VisitCheckOutBy", fields: [checkOutBy], references: [id], onDelete: SetNull)
   overrideUser  User?          @relation("VisitOverrideBy", fields: [overrideBy], references: [id], onDelete: SetNull)
+  hostMetUser   User?          @relation("VisitHostMetBy", fields: [hostMetBy], references: [id], onDelete: SetNull)
   purposeItem   LookupItem?    @relation("VisitPurpose", fields: [purposeItemId], references: [id], onDelete: SetNull)
   checkinFlow   CheckinFlow?   @relation(fields: [checkinFlowId], references: [id], onDelete: SetNull)
   invite        Invite?        @relation(fields: [inviteId], references: [id], onDelete: Restrict)

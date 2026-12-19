@@ -181,6 +181,17 @@ export const CONFIG_REGISTRY = [
     ui: { widget: 'switch' },
   }),
   defineConfig({
+    key: 'visit.hostConfirmsMeeting',
+    category: 'Visits',
+    label: 'Host confirms the meeting ("Met host")',
+    description:
+      'On: hosts get a "Mark as met" button for visitors who are inside, and guards see "Met host" or "Not met yet" on Inside now, the visit details and check-out (check-out still works, with a warning). Off: no button and no status.',
+    schema: z.boolean(),
+    default: true,
+    scopes: ['TENANT', 'SITE'],
+    ui: { widget: 'switch' },
+  }),
+  defineConfig({
     key: 'visit.maxDurationMinutes',
     category: 'Visits',
     label: 'Maximum visit duration',

@@ -4,7 +4,8 @@
  *
  * English labels of the live host/guard/PWA features of Steps 5 to 7 (ADR-036): the approval chain
  * view, the "call the host" prompt, check-out undo, the notification inbox, "Notifications on this
- * device" (push setup), the offline check-out time notes and the API errors those screens show.
+ * device" (push setup), the offline check-out time notes, "Met host" (ADR-050) and the API errors
+ * those screens show.
  * Spread into `enScreens`, so it is part of the lazy screens dictionary (never in the guard
  * route's first download; the few labels the guard header itself needs are in `en.ts`). The Hindi
  * counterpart is `hiLive.ts`; `hi.spec.ts` checks keys and placeholders.
@@ -127,6 +128,16 @@ export const enLive = {
   'push.err.BAD_SUBSCRIPTION':
     'This browser gave an incomplete answer. Try again, or use another browser.',
 
+  // "Met host" (ADR-050): host button, guard status and check-out warning
+  'met.mark': 'Mark as met',
+  'met.markedAt': 'Met at {time}',
+  'met.tag': 'Met host · {time}',
+  'met.notYet': 'Not met yet',
+  'met.label': 'Met host',
+  'met.warning': 'Host has not confirmed the meeting',
+  'met.warning.checkout': 'Host had not confirmed the meeting.',
+  'met.done': 'Marked as met. The gate can see it.',
+
   // API errors of these screens
   'error.UNDO_WINDOW_PASSED':
     'It is too late to undo this check-out. Check the visitor in again instead.',
@@ -138,4 +149,6 @@ export const enLive = {
   'error.NOTIFICATION_NOT_FOUND': 'That notification no longer exists.',
   'error.APPROVAL_NOT_YOURS':
     'This request is not waiting for you any more. Someone else may have answered it.',
+  'error.NOT_YOUR_VISIT': 'Only the host this visitor came to see can confirm the meeting.',
+  'error.HOST_MEET_DISABLED': 'Confirming meetings is switched off for this site.',
 } as const;

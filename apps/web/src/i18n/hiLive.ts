@@ -119,6 +119,15 @@ export const hiLive: Readonly<Record<keyof typeof enLive, string>> = {
   'push.err.BAD_SUBSCRIPTION':
     'इस ब्राउज़र ने अधूरा जवाब दिया। दोबारा कोशिश करें, या दूसरा ब्राउज़र इस्तेमाल करें।',
 
+  'met.mark': 'मुलाक़ात हो गई',
+  'met.markedAt': '{time} पर मुलाक़ात हुई',
+  'met.tag': 'होस्ट से मिले · {time}',
+  'met.notYet': 'अभी नहीं मिले',
+  'met.label': 'होस्ट से मुलाक़ात',
+  'met.warning': 'होस्ट ने मुलाक़ात की पुष्टि नहीं की है',
+  'met.warning.checkout': 'होस्ट ने मुलाक़ात की पुष्टि नहीं की थी।',
+  'met.done': 'मुलाक़ात दर्ज हो गई। गेट पर दिख रहा है।',
+
   'error.UNDO_WINDOW_PASSED':
     'इस चेक-आउट को वापस लेने में बहुत देर हो गई। इसके बजाय विज़िटर को फिर से चेक-इन करें।',
   'error.PUSH_ENDPOINT_NOT_ALLOWED':
@@ -128,4 +137,6 @@ export const hiLive: Readonly<Record<keyof typeof enLive, string>> = {
   'error.NOTIFICATION_NOT_FOUND': 'वह सूचना अब मौजूद नहीं है।',
   'error.APPROVAL_NOT_YOURS':
     'यह अनुरोध अब आपके जवाब का इंतज़ार नहीं कर रहा। हो सकता है किसी और ने जवाब दे दिया हो।',
+  'error.NOT_YOUR_VISIT': 'मुलाक़ात की पुष्टि सिर्फ़ वही होस्ट कर सकते हैं जिनसे विज़िटर मिलने आया है।',
+  'error.HOST_MEET_DISABLED': 'इस साइट पर मुलाक़ात की पुष्टि बंद है।',
 };

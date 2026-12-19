@@ -9,6 +9,7 @@
  *   POST /visits/checkout        { qrToken } | { visitId }            visit.checkout
  *   POST /visits/:id/override    admit without approval (reason)      visit.override | visit.checkin*
  *   POST /visits/:id/checkout/undo  reopen a just-closed visit (reason) visit.checkout (ADR-034)
+ *   POST /visits/:id/met         the host confirms the meeting        approval.decide** (ADR-050)
  *   GET  /visits/inside          on the premises now                  visit.view
  *   GET  /visits/pending         waiting for approval                 visit.view
  *   GET  /visits/mine            the host's visits, last 7 days        approval.decide
@@ -22,6 +23,8 @@
  *
  * * A gate user without visit.override may override only after the approval chain timed out with
  *   `onFinalTimeout = GUARD_OVERRIDE`; the service enforces that (ADR-034).
+ * ** Only the visit's own host (the employee linked to the caller); admins and other hosts get
+ *   403 NOT_YOUR_VISIT from the service (ADR-050).
  */
 import {
   Body,
@@ -132,6 +135,18 @@ export class VisitsController {
     @Body() body: UndoCheckoutDto,
   ): Promise<VisitSummary> {
     return this.visits.undoCheckout(id, body.reason);
+  }
+
+  /**
+   * "Met host": the visit's host confirms the visitor has met them (one tap, no body).
+   * @param id - Visit id.
+   * @returns The visit with `hostMetAt`. Audited `VISIT.HOST_MET`; idempotent.
+   */
+  @Post(':id/met')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('approval.decide')
+  markHostMet(@Param('id', UuidParam) id: string): Promise<VisitSummary> {
+    return this.visits.markHostMet(id);
   }
 
   /** @returns `{ items }`: visitors inside now. */

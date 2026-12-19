@@ -28,6 +28,9 @@ import {
   type VisitorType,
   type VisitSummary,
 } from '@entrygate/shared';
+// mockConfig imports this file too; the cycle is safe because both only call each other inside
+// request handlers, never while the modules load.
+import { mockSettingValue } from './mockConfig';
 import type { MockAccount } from './mockData';
 import { matchWatchlist } from './mockWatchlistStore';
 
@@ -182,6 +185,8 @@ export interface MockVisit {
   formVersionId: string;
   approvals: VisitDetail['approvals'];
   overrideReason: string | null;
+  /** "Met host" (ADR-050): when the host confirmed the meeting. Older saved state lacks it. */
+  hostMetAt?: string | null;
 }
 
 /** The whole mock state (persisted in localStorage). */
@@ -244,7 +249,11 @@ function seed(): MockState {
     };
   };
   const visits = [
-    v(1, 'Sanjay Verma', '9820011122', 0, 1, 45, null, 'Project discussion'),
+    // Inside and already confirmed by his host ("Met host", ADR-050).
+    {
+      ...v(1, 'Sanjay Verma', '9820011122', 0, 1, 45, null, 'Project discussion'),
+      hostMetAt: minutesAgo(15),
+    },
     v(2, 'Kavita Joshi', '9930022233', 3, 0, 25, null, 'Interview, 2nd round'),
     // Overstaying: a Vendor allowed 240 minutes who came 5 hours ago.
     v(3, 'Arun Nair', '9890033344', 1, 3, 300, null, 'Stationery delivery'),
@@ -351,6 +360,10 @@ export function summary(s: MockState, x: MockVisit, req: MockRequest): VisitSumm
       !!x.expectedOutAt &&
       new Date(x.expectedOutAt).getTime() < Date.now(),
     approvalRequestedAt: x.approvalRequestedAt,
+    // Like the API: only while `visit.hostConfirmsMeeting` is on (ADR-050).
+    ...(mockSettingValue('visit.hostConfirmsMeeting') === false
+      ? {}
+      : { hostMetAt: x.hostMetAt ?? null }),
   };
 }
 
@@ -668,6 +681,33 @@ export function handleVisitsApi(req: MockRequest): Response | null {
         entityLabel: x.fullName,
         gateName: 'Main Gate',
         changes: { status: { from: 'CHECKED_IN', to: 'CHECKED_OUT' } },
+      },
+      req,
+    );
+    save(s);
+    return json(200, summary(s, x, req));
+  }
+
+  // "Met host" (ADR-050): only the visit's own host, only while inside, once (idempotent).
+  const met = m(/^\/visits\/([\w-]+)\/met$/);
+  if (method === 'POST' && met) {
+    const x = s.visits.find((y) => y.id === met[1]);
+    if (!x) return err(404, 'VISIT_NOT_FOUND', 'Not found');
+    if (!account.employeeId || x.hostId !== account.employeeId)
+      return err(403, 'NOT_YOUR_VISIT', 'Only the host can confirm the meeting');
+    if (mockSettingValue('visit.hostConfirmsMeeting') === false)
+      return err(403, 'HOST_MEET_DISABLED', 'Switched off');
+    if (x.hostMetAt) return json(200, summary(s, x, req));
+    if (x.status !== 'CHECKED_IN') return err(409, 'INVALID_STATE', 'Not inside');
+    x.hostMetAt = iso(new Date());
+    addAudit(
+      s,
+      {
+        action: 'VISIT.HOST_MET',
+        entity: 'visit',
+        entityId: x.id,
+        entityLabel: x.badgeNo ? `Visit ${x.badgeNo}` : 'Visit',
+        changes: null,
       },
       req,
     );

@@ -10,6 +10,9 @@
  * must not check anyone out), the second checks the person out. Offline, the check-out is saved
  * on the device and sent later, like on the Check-out page. Users with visit.checkin also get a
  * "Reprint pass" button that opens the visit's pass screen (`/guard/visit/:id`) to print it again.
+ * "Met host" (ADR-050): each row shows "Met host · 11:42" or "Not met yet" (live: the host's tap
+ * sends `visit.updated`); a "Check out" waiting for its second tap also says "Host has not
+ * confirmed the meeting" when that is so. It never blocks the check-out.
  * Governing permission: visit.view (route).
  *
  * Offline (SYSTEM_DESIGN §9.2): every successful load is saved on the device (names, badge, host,
@@ -31,6 +34,8 @@ import { PageHeader } from '@/components/PageHeader';
 import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { EmergencyList } from '@/features/EmergencyList';
+import { HostMetTag } from '@/features/visit/HostMet';
+import { needsMetWarning } from '@/features/visit/hostMetModel';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
@@ -325,6 +330,9 @@ export default function InsideNowPage() {
                   <Typography.Text type="secondary">
                     {t('inside.hostLine', { host: v.host.name, since: formatTime(v.checkInAt) })}
                   </Typography.Text>
+                  <div>
+                    <HostMetTag visit={v} />
+                  </div>
                 </Flex>
                 <Flex vertical align={mobile ? 'flex-start' : 'flex-end'}>
                   <Typography.Text
@@ -377,6 +385,17 @@ export default function InsideNowPage() {
                   >
                     {confirmId === v.id ? t('inside.checkout.confirm') : t('inside.checkout')}
                   </Button>
+                )}
+                {canCheckout && confirmId === v.id && needsMetWarning(v) && (
+                  // A warning only: the second tap still checks the visitor out.
+                  <Typography.Text
+                    type="warning"
+                    strong
+                    role="alert"
+                    style={{ width: '100%', textAlign: mobile ? 'left' : 'right' }}
+                  >
+                    <WarningFilled /> {t('met.warning')}
+                  </Typography.Text>
                 )}
               </Flex>
             </div>
