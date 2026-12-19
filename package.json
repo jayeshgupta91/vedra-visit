@@ -9,7 +9,7 @@
     "apps/*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=26.15.1 <27"
   },
   "scripts": {
     "dev": "concurrently --kill-others-on-fail -n api,web -c blue,magenta \"npm run dev -w @entrygate/api\" \"npm run dev -w @entrygate/web --if-present\"",
