@@ -4,9 +4,12 @@
  *
  * Authentication and authorisation:
  *   - the auth endpoints (login, refresh, logout) with their rate limit;
- *   - the two GLOBAL guards, in this order: JwtAuthGuard (who are you; `@Public()` opts out)
- *     then PermissionGuard (`@RequirePermission`). APP_GUARD providers run in registration
- *     order, so authentication always happens before the permission check.
+ *   - the GLOBAL guards, in this order (APP_GUARD providers run in registration order):
+ *       1. ApiIpRateLimitGuard: general per-IP limit, before any token check (A1, ADR-045);
+ *       2. JwtAuthGuard: who are you (`@Public()` opts out);
+ *       3. ApiUserRateLimitGuard: general per-user limit (A1);
+ *       4. PermissionGuard (`@RequirePermission`).
+ *     So authentication always happens before the permission check.
  *
  * JWT: HS256 with JWT_ACCESS_SECRET, 15-minute lifetime, fixed issuer/audience; verification
  * only accepts HS256 (no `alg: none`/algorithm confusion).
@@ -17,6 +20,12 @@ import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_ENV, type AppEnv } from '../../common/config/env.js';
 import { UsersModule } from '../users/users.module.js';
+import {
+  ApiIpRateLimitGuard,
+  ApiRateLimiter,
+  ApiUserRateLimitGuard,
+  apiRateLimitOptionsProvider,
+} from './api-rate-limit.guard.js';
 import { AuthThrottlerGuard } from './auth-throttler.guard.js';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
@@ -60,7 +69,11 @@ import { PermissionGuard } from './permission.guard.js';
     PasswordHasher,
     RefreshTokenCrypto,
     AuthThrottlerGuard,
+    apiRateLimitOptionsProvider,
+    ApiRateLimiter,
+    { provide: APP_GUARD, useClass: ApiIpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: ApiUserRateLimitGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
   ],
   // Exported for people administration (ADR-025): the same argon2id parameters for new

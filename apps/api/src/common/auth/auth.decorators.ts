@@ -11,12 +11,16 @@
  *     compile error because the parameter type is the catalogue's `Permission` union.
  *   - `@RequireAnyPermission('visit.view', 'approval.decide')` requires AT LEAST ONE of them
  *     (e.g. a photo that both guards and the approving host may see).
+ *   - `@SkipApiRateLimit()` exempts a cheap probe (`GET /health`) from the general per-IP and
+ *     per-user rate limit (ApiRateLimiter, SECURITY_PLAN A1).
  */
 import { SetMetadata } from '@nestjs/common';
 import type { Permission } from '@entrygate/shared';
 
 /** Metadata key set by {@link Public}. */
 export const IS_PUBLIC_KEY = 'eg:isPublic';
+/** Metadata key set by {@link SkipApiRateLimit}. */
+export const SKIP_API_RATE_LIMIT_KEY = 'eg:skipApiRateLimit';
 /** Metadata key set by {@link RequirePermission}. */
 export const REQUIRED_PERMISSIONS_KEY = 'eg:requiredPermissions';
 /** Metadata key set by {@link RequireAnyPermission}. */
@@ -28,6 +32,16 @@ export const ANY_PERMISSIONS_KEY = 'eg:anyPermissions';
  * @returns A method/class decorator.
  */
 export const Public = (): MethodDecorator & ClassDecorator => SetMetadata(IS_PUBLIC_KEY, true);
+
+/**
+ * Exempts a route (or controller) from the general per-IP / per-user API rate limit
+ * (SECURITY_PLAN A1). Only for cheap probes that monitors call often (`GET /health`); never
+ * for a route that reads personal data or writes anything.
+ *
+ * @returns A method/class decorator.
+ */
+export const SkipApiRateLimit = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(SKIP_API_RATE_LIMIT_KEY, true);
 
 /**
  * Requires the current user to hold every listed permission. A refusal answers

@@ -74,6 +74,17 @@ export const EnvSchema = z.object({
     .transform((v) => v === 'true'),
   /** Seconds between poller ticks (due approval timeouts fire at most this late). */
   SCHEDULER_POLL_SECONDS: z.coerce.number().int().min(2).max(300).default(15),
+  /**
+   * General API rate limit per client IP, requests per minute over all routes (SECURITY_PLAN A1,
+   * ADR-045). Generous on purpose: every guard tablet and host phone of an office can share one
+   * NAT address. An infrastructure value (it protects this server), not a tenant setting.
+   */
+  RATE_LIMIT_IP_PER_MIN: z.coerce.number().int().min(10).max(1_000_000).default(1200),
+  /**
+   * General API rate limit per signed-in user, requests per minute (A1). The "Inside now" screen
+   * loads one photo thumbnail per visitor, so this must stay well above a busy screen's burst.
+   */
+  RATE_LIMIT_USER_PER_MIN: z.coerce.number().int().min(10).max(1_000_000).default(600),
   /** Where audit archive files are written (§11.4); relative to the API's working directory. */
   AUDIT_ARCHIVE_DIR: z.string().min(1).default('./var/audit-archive'),
   /**

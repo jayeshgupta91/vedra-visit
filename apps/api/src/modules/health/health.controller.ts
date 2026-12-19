@@ -9,12 +9,16 @@
 import { Controller, Get, HttpStatus, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { HealthResponse } from '@entrygate/shared';
-import { Public } from '../../common/auth/auth.decorators.js';
+import { Public, SkipApiRateLimit } from '../../common/auth/auth.decorators.js';
 import { HealthService } from './health.service.js';
 
-/** Health endpoint. Public by design (no access token, no permission). */
+/**
+ * Health endpoint. Public by design (no access token, no permission). Exempt from the general
+ * API rate limit: monitors and the web app's offline banner poll it, and it reads no data.
+ */
 @Controller('health')
 @Public()
+@SkipApiRateLimit()
 export class HealthController {
   /**
    * @param health - Performs the actual checks.

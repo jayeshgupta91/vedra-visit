@@ -4,8 +4,9 @@
  *
  * Integration-test helpers:
  *   - {@link createTestApp}: the real AppModule with the production HTTP setup
- *     (`configureApp`), connected to entrygate_test as `entrygate_app`. The auth rate limit is
- *     raised so normal tests don't trip it (rate-limit.int-spec.ts uses a low one).
+ *     (`configureApp`), connected to entrygate_test as `entrygate_app`. The auth rate limits and
+ *     the general API rate limit are raised so normal tests don't trip them
+ *     (rate-limit.int-spec.ts and security-hardening.int-spec.ts use low ones).
  *   - {@link createTenantFixture}: a brand-new tenant (unique slug and emails) with a site, two
  *     gates, ADMIN/GUARD/HOST roles and one user each. Needed because audit rows can never be
  *     deleted: every run works on its own tenants, so tests are re-runnable and chains start at
@@ -27,6 +28,10 @@ import { configureApp } from '../src/app.setup.js';
 import { loadEnv } from '../src/common/config/env.js';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
 import { AuditService } from '../src/modules/audit/audit.service.js';
+import {
+  API_RATE_LIMIT_OPTIONS,
+  type ApiRateLimitOptions,
+} from '../src/modules/auth/api-rate-limit.guard.js';
 import { ARGON2_OPTIONS } from '../src/modules/auth/auth.constants.js';
 
 /** A running test application. */
@@ -42,12 +47,18 @@ export interface TestApp {
  * Builds and initialises the API against the test database.
  *
  * @param authRateLimit - Requests per minute per IP and auth route (default: effectively off).
+ * @param apiRateLimit  - General per-IP / per-user limits (default: effectively off).
  * @returns The app and handles to its services. Call `app.close()` in afterAll.
  */
-export async function createTestApp(authRateLimit = 10_000): Promise<TestApp> {
+export async function createTestApp(
+  authRateLimit = 10_000,
+  apiRateLimit: ApiRateLimitOptions = { ipPerMinute: 1_000_000, userPerMinute: 1_000_000 },
+): Promise<TestApp> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(getOptionsToken())
     .useValue({ throttlers: [{ name: 'auth', ttl: 60_000, limit: authRateLimit }] })
+    .overrideProvider(API_RATE_LIMIT_OPTIONS)
+    .useValue(apiRateLimit)
     .compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   configureApp(app, loadEnv());
