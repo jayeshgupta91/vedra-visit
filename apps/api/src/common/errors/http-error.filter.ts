@@ -9,6 +9,10 @@
  *   - body-parser errors       → their 4xx status (e.g. malformed JSON → 400 BAD_REQUEST);
  *   - anything else           → 500 INTERNAL_ERROR with a generic message. The real error is
  *     logged server-side only, so stack traces and SQL never reach the client.
+ *
+ * The 5xx log line itself carries no personal data (SECURITY_PLAN A10): a Prisma request error
+ * is logged as its code, model and target columns only (its message can quote the duplicate
+ * mobile or email), and every other message and stack goes through {@link redactLogText}.
  */
 import {
   type ArgumentsHost,
@@ -20,6 +24,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { type ApiError, ErrorCode } from '@entrygate/shared';
+import { redactLogText } from '../privacy/pii.js';
 import { AppException } from './app.exception.js';
 
 /** Default code for each HTTP status that has no explicit AppException code. */
@@ -98,6 +103,46 @@ export function toApiError(exception: unknown): { status: number; body: ApiError
   };
 }
 
+/** The fields of a Prisma known-request error that are safe to log (no values). */
+interface PrismaRequestError {
+  name: string;
+  code: string;
+  meta?: { modelName?: unknown; target?: unknown };
+}
+
+function isPrismaRequestError(e: unknown): e is PrismaRequestError {
+  return (
+    e instanceof Error &&
+    e.name === 'PrismaClientKnownRequestError' &&
+    typeof (e as { code?: unknown }).code === 'string'
+  );
+}
+
+/**
+ * The server-side log line of an unexpected error, without personal data (A10).
+ *
+ * @param exception - Whatever was thrown.
+ * @returns The message and (redacted) stack to log.
+ */
+export function errorLogLine(exception: unknown): { message: string; stack?: string } {
+  if (isPrismaRequestError(exception)) {
+    const target = exception.meta?.target;
+    const model = exception.meta?.modelName;
+    // Code + model + constraint columns tell us what failed; the message is not logged at all.
+    return {
+      message:
+        `Prisma ${exception.code}` +
+        (typeof model === 'string' ? ` on ${model}` : '') +
+        (Array.isArray(target) || typeof target === 'string' ? ` (target: ${String(target)})` : ''),
+    };
+  }
+  const err = exception instanceof Error ? exception : new Error(String(exception));
+  return {
+    message: redactLogText(err.message),
+    ...(err.stack ? { stack: redactLogText(err.stack) } : {}),
+  };
+}
+
 /** Global filter that writes every HTTP error in the standard `{ code, message, details? }` shape. */
 @Catch()
 export class HttpErrorFilter implements ExceptionFilter {
@@ -113,8 +158,8 @@ export class HttpErrorFilter implements ExceptionFilter {
     const res = host.switchToHttp().getResponse<Response>();
     const { status, body } = toApiError(exception);
     if (status >= 500) {
-      const err = exception instanceof Error ? exception : new Error(String(exception));
-      this.logger.error(err.message, err.stack);
+      const line = errorLogLine(exception);
+      this.logger.error(line.message, line.stack);
     }
     if (res.headersSent) return;
     res.status(status).json(body);

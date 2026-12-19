@@ -8,7 +8,8 @@
 import { ForbiddenException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { AppException, ValidationFailedException } from './app.exception.js';
-import { toApiError } from './http-error.filter.js';
+import { Prisma } from '../../generated/prisma/client.js';
+import { errorLogLine, toApiError } from './http-error.filter.js';
 
 describe('toApiError', () => {
   it('passes AppException code, message and details through', () => {
@@ -68,5 +69,29 @@ describe('toApiError', () => {
     expect(status).toBe(500);
     expect(body.code).toBe('INTERNAL_ERROR');
     expect(body.message).not.toContain('relation');
+  });
+});
+
+describe('errorLogLine (SECURITY_PLAN A10)', () => {
+  it('logs a Prisma request error as code, model and target only', () => {
+    const err = new Prisma.PrismaClientKnownRequestError(
+      'Unique constraint failed: phone 9876543210 for asha@example.com',
+      {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { modelName: 'User', target: ['tenant_id', 'phone'] },
+      },
+    );
+    const line = errorLogLine(err);
+    expect(line.message).toBe('Prisma P2002 on User (target: tenant_id,phone)');
+    expect(line.stack).toBeUndefined();
+  });
+
+  it('redacts personal data from other errors and their stack', () => {
+    const line = errorLogLine(new Error('lookup failed for 9876543210 / asha@example.com'));
+    expect(line.message).toBe('lookup failed for [number] / [email]');
+    expect(line.stack).toBeDefined();
+    expect(line.stack).not.toContain('9876543210');
+    expect(line.stack).not.toContain('asha@example.com');
   });
 });

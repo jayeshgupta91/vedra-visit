@@ -7,7 +7,8 @@
  *   - {@link maskMobile}: `98xxxxxx21` for lists, badges, host picker and Excel exports;
  *   - {@link maskIdNumber} / {@link hashIdNumber}: ID numbers (Aadhaar, PAN…) are stored only as
  *     the last 4 characters plus an HMAC for watchlist matching (db-engineer decision, D1);
- *   - {@link newQrToken}: the opaque random token printed as the badge QR.
+ *   - {@link newQrToken}: the opaque random token printed as the badge QR;
+ *   - {@link redactLogText}: strips emails and long numbers from error text before logging.
  * The masking and hashing schemes MUST stay identical to prisma/seed-visits.ts.
  */
 import { createHmac, randomBytes } from 'node:crypto';
@@ -66,4 +67,26 @@ export function hashIdNumber(key: string, id: string): string {
  */
 export function newQrToken(): string {
   return randomBytes(18).toString('base64url');
+}
+
+/** Emails, digit runs of 6+ (mobiles, ID numbers; separators allowed) and quoted SQL values. */
+const LOG_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Not inside a word or id (lookarounds), so UUIDs and hex hashes in the message stay readable.
+const LOG_DIGITS = /(?<![\w-])\+?\d[\d\s-]{4,}\d(?![\w-])/g;
+
+/**
+ * Removes likely personal data from free text before it is written to a log line
+ * (SECURITY_PLAN A10, CLAUDE.md rule 5). Error messages from the database driver or Prisma can
+ * quote the offending value, e.g. a duplicate mobile number or email; PM2 keeps logs as plain
+ * files. Emails become `[email]`, runs of 6 or more digits (with spaces or dashes) become
+ * `[number]`. Short numbers (line numbers, ports, status codes) are kept.
+ *
+ * @param text - A message or stack trace.
+ * @returns The text with emails and long numbers replaced.
+ */
+export function redactLogText(text: string): string {
+  return text.replace(LOG_EMAIL, '[email]').replace(LOG_DIGITS, (m) => {
+    const digits = m.replace(/\D/g, '');
+    return digits.length >= 6 ? '[number]' : m;
+  });
 }
