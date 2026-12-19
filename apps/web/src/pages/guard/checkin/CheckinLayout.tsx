@@ -16,7 +16,7 @@ import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { TypeTag } from '@/components/VisitTags';
 import { useLabels } from '@/i18n/labels';
 import type { VisitorType } from '@entrygate/shared';
-import type { CheckInState } from './checkinFlow';
+import { contactMobileText, type CheckInState } from './checkinFlow';
 
 /** Props of {@link VisitorSummary}. */
 export interface VisitorSummaryProps {
@@ -29,7 +29,8 @@ export interface VisitorSummaryProps {
 }
 
 /**
- * Live summary of the visitor being checked in: photo, name, mobile, type, host and purpose.
+ * Live summary of the visitor being checked in: photo, name, mobile (the typed number, or the
+ * server's masked copy, ADR-053), type, host and purpose.
  * Empty values show a dash, so the guard sees the card fill in step by step. Shown by the
  * `FlowRunner` on wide screens only; governed by visit.checkin like the rest of the check-in.
  */
@@ -49,7 +50,7 @@ export function VisitorSummary({ state, type, variant }: VisitorSummaryProps) {
           <Typography.Text strong style={{ fontSize: 18 }}>
             {state.fullName || dash}
           </Typography.Text>
-          <Typography.Text>{state.mobile || dash}</Typography.Text>
+          <Typography.Text>{contactMobileText(state) || dash}</Typography.Text>
           {type && <TypeTag type={type} />}
           {state.host && <Typography.Text>{state.host.name}</Typography.Text>}
         </Flex>
@@ -75,7 +76,9 @@ export function VisitorSummary({ state, type, variant }: VisitorSummaryProps) {
         style={{ marginTop: 12 }}
         styles={{ label: { width: 96 } }}
       >
-        <Descriptions.Item label={t('checkin.mobile')}>{state.mobile || dash}</Descriptions.Item>
+        <Descriptions.Item label={t('checkin.mobile')}>
+          {contactMobileText(state) || dash}
+        </Descriptions.Item>
         <Descriptions.Item label={t('checkin.type')}>
           {type ? <TypeTag type={type} /> : dash}
         </Descriptions.Item>

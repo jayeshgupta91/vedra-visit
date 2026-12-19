@@ -334,7 +334,8 @@ export function InviteCard({ invite, bare = false }: InviteCardProps) {
                   <strong>{p.name}</strong>
                   <br />
                   <Typography.Text type="secondary">
-                    {p.mobile}
+                    {/* Full for visitor.mobile_view holders (hosts by default), else masked by the API (ADR-053). */}
+                    {p.mobile ?? p.mobileMasked}
                     {p.company ? ` · ${p.company}` : ''}
                     {p.badgeNo ? ` · ${t('inv.card.badge', { badge: p.badgeNo })}` : ''}
                   </Typography.Text>

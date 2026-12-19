@@ -249,8 +249,13 @@ export const InviteVisitorSchema = z.object({
   /** The person's visit (status INVITED until they arrive). */
   visitId: Uuid,
   name: z.string(),
-  /** Full number: the host typed it and needs to see it to spot a typo. */
-  mobile: z.string(),
+  /** Always present (`98xxxxxx21`; '' once anonymised). */
+  mobileMasked: z.string(),
+  /**
+   * Full number, only for users with `visitor.mobile_view` (hosts hold it by default: they typed
+   * it and need to see it to spot a typo). Absent otherwise (ADR-053); show `mobile ?? mobileMasked`.
+   */
+  mobile: z.string().optional(),
   company: z.string().nullable(),
   email: z.string().nullable(),
   state: z.enum(INVITE_VISITOR_STATES),
@@ -318,14 +323,21 @@ export type ExpectedVisitQuery = z.infer<typeof ExpectedVisitQuerySchema>;
 /**
  * One expected person on the guard's list: everything the host entered, plus where "now" is in
  * the arrival window. To admit, the guard runs the normal check-in pre-filled from this item
- * (name, mobile, type, host, purpose) and sends `inviteVisitId = visitId` with `POST /visits`.
+ * (name, type, host, purpose; the mobile only masked) and sends `inviteVisitId = visitId` with
+ * `POST /visits` (no `mobile` unless the guard changed the number, ADR-053).
  */
 export const ExpectedVisitSchema = z.object({
   visitId: Uuid,
   inviteId: Uuid,
   name: z.string(),
-  /** Full number (the guard pre-fills the check-in with it). */
-  mobile: z.string(),
+  /** Always present (`98xxxxxx21`; '' once anonymised). The guard's card and check-in show this. */
+  mobileMasked: z.string(),
+  /**
+   * Full number, only for users with `visitor.mobile_view` (not the guard, ADR-049, ADR-053). The
+   * arrival check-in does not need it: `POST /visits` with `inviteVisitId` and no `mobile` uses
+   * the invite's stored number.
+   */
+  mobile: z.string().optional(),
   company: z.string().nullable(),
   email: z.string().nullable(),
   state: z.enum(INVITE_VISITOR_STATES),

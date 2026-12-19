@@ -11,6 +11,8 @@
  * gives the new visit the invited person's id (like the real API, where the INVITED row becomes
  * the visit). Responses are checked with the real schemas where cheap. State lives in localStorage
  * per local day (demo data: two invites today, one tomorrow), nothing else touches personal data.
+ * Like the API (ADR-053), mobiles are masked for callers without `visitor.mobile_view` (the guard)
+ * and an arrival without `mobile` uses the invited person's stored number.
  */
 import {
   arrivalWindow,
@@ -21,6 +23,7 @@ import {
   deriveInviteStatus,
   INVITE_PAST_SKEW_MINUTES,
   inviteVisitorState,
+  maskMobile,
   UpdateInviteSchema,
   type ExpectedVisit,
   type Invite,
@@ -37,6 +40,7 @@ import {
   handleVisitsApi,
   load,
   save,
+  seesFullMobile,
   summary,
   type MockRequest,
 } from './mockVisits';
@@ -176,14 +180,19 @@ const held = (req: MockRequest): readonly Permission[] =>
   DEFAULT_ROLE_PERMISSIONS[req.account.roleCode as RoleCode] ?? [];
 const employeeOf = (req: MockRequest): string | undefined => req.account.employeeId;
 
-/** The person as the contract shows it, merged with the visit that arrival created. */
-function personView(p: MockPerson): InviteVisitor {
+/**
+ * The person as the contract shows it, merged with the visit that arrival created.
+ *
+ * @param fullMobile - The caller holds `visitor.mobile_view`: add the full number (ADR-053).
+ */
+function personView(p: MockPerson, fullMobile = false): InviteVisitor {
   const visit = load().visits.find((v) => v.id === p.visitId);
   const visitStatus = visit ? visit.status : p.status;
   return {
     visitId: p.visitId,
     name: p.name,
-    mobile: p.mobile,
+    mobileMasked: maskMobile(p.mobile) ?? '',
+    ...(fullMobile ? { mobile: p.mobile } : {}),
     company: p.company,
     email: p.email,
     state: inviteVisitorState(visitStatus),
@@ -207,7 +216,8 @@ function inviteView(inv: MockInvite, req: MockRequest): Invite {
   const host = EMPLOYEES.find((e) => e.id === inv.hostId);
   const gate = GATES.find((g) => g.id === inv.gateId);
   const site = MOCK_SITES.find((s) => s.id === inv.siteId) ?? MOCK_SITES[0];
-  const visitors = inv.people.map((p) => withNoShow(inv, personView(p)));
+  const full = seesFullMobile(req);
+  const visitors = inv.people.map((p) => withNoShow(inv, personView(p, full)));
   const status: InviteStatus = deriveInviteStatus(
     inv.cancelled ? 'CANCELLED' : 'ACTIVE',
     visitors.map((v) => v.state),
@@ -317,7 +327,11 @@ export function handleInvitesApi(req: MockRequest): Response | null {
         opensAt: win.opensAt.toISOString(),
         closesAt: win.closesAt.toISOString(),
       });
-    const created = handleVisitsApi(req);
+    // The guard only saw the number masked and sends none: use the invited person's (ADR-053).
+    const sent = body as { mobile?: string };
+    const created = handleVisitsApi(
+      sent.mobile ? req : { ...req, body: { ...sent, mobile: person.mobile } },
+    );
     if (!created || created.status !== 201) return created;
     // The new visit is the first in the list. Like the real API, the invited row becomes the visit,
     // so it keeps the person's id; invited people skip the host's approval (invite.autoApprove).
@@ -372,13 +386,16 @@ export function handleInvitesApi(req: MockRequest): Response | null {
       for (const v of view.visitors) {
         if (v.state !== 'INVITED' && v.state !== 'ARRIVED' && v.state !== 'NO_SHOW') continue;
         if (v.state === 'NO_SHOW') continue;
-        const text = `${v.name} ${v.mobile} ${v.company ?? ''} ${host?.name ?? ''}`.toLowerCase();
+        // Search the stored number (the guard may type it), not the masked view.
+        const stored = inv.people.find((p) => p.visitId === v.visitId)?.mobile ?? '';
+        const text = `${v.name} ${stored} ${v.company ?? ''} ${host?.name ?? ''}`.toLowerCase();
         if (q && !text.includes(q)) continue;
         items.push({
           visitId: v.visitId,
           inviteId: inv.id,
           name: v.name,
-          mobile: v.mobile,
+          mobileMasked: v.mobileMasked,
+          ...(v.mobile ? { mobile: v.mobile } : {}),
           company: v.company,
           email: v.email,
           state: v.state,
@@ -486,7 +503,7 @@ export function handleInvitesApi(req: MockRequest): Response | null {
       .filter(
         (v) =>
           !q ||
-          `${v.host.name} ${v.purpose} ${v.visitors.map((p) => `${p.name} ${p.mobile} ${p.company ?? ''}`).join(' ')}`
+          `${v.host.name} ${v.purpose} ${v.visitors.map((p) => `${p.name} ${p.mobile ?? p.mobileMasked} ${p.company ?? ''}`).join(' ')}`
             .toLowerCase()
             .includes(q),
       )

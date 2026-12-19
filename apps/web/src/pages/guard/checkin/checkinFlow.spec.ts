@@ -3,12 +3,14 @@
  * @module web/pages/guard/checkin
  *
  * The check-in step logic: when the guard may continue, the photo skip rule, the watchlist BLOCK,
- * the repeat-visitor shortcut and the request body (validated with the shared `CreateVisitSchema`).
+ * the repeat-visitor shortcut and the request body (validated with the shared `CreateVisitSchema`);
+ * the masked number the server keeps (ADR-053): no `mobile` sent unless the guard changes it.
  */
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- test fixture */
 import { describe, expect, it } from 'vitest';
 import {
   CreateVisitSchema,
+  type ExpectedVisit,
   type VisitorIdentifierConfig,
   type VisitorLookupResponse,
   type VisitorType,
@@ -17,11 +19,15 @@ import {
   buildCreateVisit,
   canProceed,
   canQuickCheckIn,
+  contactMobileText,
   EMPTY_CHECKIN,
+  hasContactMobile,
   nextStep,
+  prefillFromInvite,
   prefillFromLookup,
   prevStep,
   quickNext,
+  showsContactField,
   type CheckInState,
 } from './checkinFlow';
 
@@ -60,6 +66,8 @@ const known: VisitorLookupResponse = {
   watchlist: 'NONE',
   visitor: {
     id: id(9),
+    mobileMasked: '98xxxxxx10',
+    // A visitor.mobile_view holder's lookup (admin at the gate): the full number too.
     mobile: '9876543210',
     identifier: { type: 'MOBILE', display: '9876543210' },
     fullName: 'Rahul Sharma',
@@ -129,9 +137,15 @@ describe('check-in step logic', () => {
     expect(
       canProceed(at('details', { fullName: 'R', customData: { company: 'ABC' } }), vendor),
     ).toBe(false);
+    // MOBILE identifier: the number typed on the first screen is the contact number.
     expect(
       canProceed(
-        at('details', { fullName: 'Rahul Sharma', customData: { company: 'ABC' } }),
+        at('details', {
+          identifier: '9876543210',
+          mobile: '9876543210',
+          fullName: 'Rahul Sharma',
+          customData: { company: 'ABC' },
+        }),
         vendor,
       ),
     ).toBe(true);
@@ -281,7 +295,7 @@ describe('check-in step logic', () => {
         true,
       );
       // MOBILE: the identifier is the mobile; the details step does not ask again.
-      expect(canProceed(at('details', base), vendor)).toBe(true);
+      expect(canProceed(at('details', { ...base, identifier: '9876543210' }), vendor)).toBe(true);
     });
 
     it('sends the quick path to the details when the contact mobile is missing', () => {
@@ -293,9 +307,15 @@ describe('check-in step logic', () => {
       expect(quickNext({ ...state, mobile: '9876543210' }, guest, custom)).toBe('review');
     });
 
-    it('copies the stored contact mobile from the lookup', () => {
-      const state = prefillFromLookup(at('mobile', { identifier: 'EMP0042' }), known, [vendor]);
+    it('copies the stored contact mobile from the lookup (visitor.mobile_view holder)', () => {
+      const state = prefillFromLookup(
+        at('mobile', { identifier: 'EMP0042' }),
+        known,
+        [vendor],
+        custom,
+      );
       expect(state.mobile).toBe('9876543210');
+      expect(state.knownMobile).toBeNull();
     });
 
     it('sends the identifier only for a non-mobile type, and the body passes the contract', () => {
@@ -308,6 +328,146 @@ describe('check-in step logic', () => {
       expect(body.identifier).toBe('EMP0042');
       expect(CreateVisitSchema.safeParse(body).success).toBe(true);
       expect(buildCreateVisit(state, vendor).identifier).toBeUndefined();
+    });
+  });
+  describe('number on file, masked by the server (ADR-053)', () => {
+    const custom: VisitorIdentifierConfig = {
+      type: 'CUSTOM',
+      label: 'Employee code',
+      pattern: String.raw`^EMP\d{4}$`,
+      uppercase: true,
+    };
+    // What a guard (no visitor.mobile_view) receives: no `mobile`, masked display.
+    const { mobile: _full, ...guardVisitor } = known.visitor!;
+    void _full;
+    const guardKnown: VisitorLookupResponse = { ...known, visitor: guardVisitor };
+    const invited: ExpectedVisit = {
+      visitId: id(20),
+      inviteId: id(21),
+      name: 'Meera Iyer',
+      mobileMasked: '98xxxxxx01',
+      company: 'Acme',
+      email: null,
+      state: 'INVITED',
+      visitStatus: 'INVITED',
+      visitorType: { id: guest.id, code: guest.code, name: guest.name, color: guest.color },
+      host: { id: id(11), name: 'Rahul Mehta', department: null },
+      purpose: 'Project review',
+      purposeItemId: null,
+      note: null,
+      site: { id: id(22), name: 'HQ' },
+      gate: null,
+      expectedFrom: '2026-12-20T09:00:00.000Z',
+      expectedTo: '2026-12-20T11:00:00.000Z',
+      arrival: 'ON_TIME',
+      arrivalOpensAt: '2026-12-20T07:00:00.000Z',
+      arrivalClosesAt: '2026-12-20T15:00:00.000Z',
+      canArrive: true,
+      autoApprove: true,
+      badgeNo: null,
+      checkInAt: null,
+    };
+    const finish = (st: CheckInState): CheckInState => ({
+      ...st,
+      step: 'review',
+      purpose: 'Meeting',
+      consent: true,
+      customData: { company: 'ABC' },
+    });
+
+    it('keeps a stored visitor’s number masked and sends no mobile', () => {
+      const state = prefillFromLookup(
+        at('mobile', { identifier: 'EMP0042' }),
+        guardKnown,
+        [vendor],
+        custom,
+      );
+      expect(state.mobile).toBe('');
+      expect(state.knownMobile).toEqual({ masked: '98xxxxxx10', from: 'VISITOR' });
+      expect(contactMobileText(state)).toBe('98xxxxxx10');
+      expect(hasContactMobile(state, custom)).toBe(true);
+      expect(canProceed({ ...state, step: 'details' }, vendor, custom)).toBe(true);
+      expect(quickNext(state, vendor, custom)).toBe('review');
+      const body = buildCreateVisit(finish(state), vendor, custom);
+      expect(body).not.toHaveProperty('mobile');
+      expect(body.identifier).toBe('EMP0042');
+      expect(CreateVisitSchema.safeParse(body).success).toBe(true);
+    });
+
+    it('"Change number": an empty input that must be valid, then the typed number is sent', () => {
+      const kept = prefillFromLookup(
+        at('details', { identifier: 'EMP0042' }),
+        guardKnown,
+        [vendor],
+        custom,
+      );
+      const changed = { ...kept, knownMobile: null, mobile: '' };
+      expect(canProceed(changed, vendor, custom)).toBe(false);
+      expect(canProceed({ ...changed, mobile: '91234' }, vendor, custom)).toBe(false);
+      const typed = { ...changed, mobile: '9123456789' };
+      expect(canProceed(typed, vendor, custom)).toBe(true);
+      expect(buildCreateVisit(finish(typed), vendor, custom).mobile).toBe('9123456789');
+    });
+
+    it('drops a stored visitor’s number when a later lookup finds nobody', () => {
+      const first = prefillFromLookup(
+        at('mobile', { identifier: 'EMP0042' }),
+        guardKnown,
+        [vendor],
+        custom,
+      );
+      const none = prefillFromLookup(
+        { ...first, identifier: 'EMP0999' },
+        { visitor: null, watchlist: 'NONE' },
+        [vendor],
+        custom,
+      );
+      expect(none.knownMobile).toBeNull();
+      expect(hasContactMobile(none, custom)).toBe(false);
+    });
+
+    it('invite arrival, MOBILE identifier: no identifier, masked number, no mobile sent', () => {
+      const state = prefillFromInvite(invited, [guest]);
+      expect(state).toMatchObject({
+        step: 'photo',
+        identifier: '',
+        mobile: '',
+        knownMobile: { masked: '98xxxxxx01', from: 'INVITE' },
+      });
+      expect(showsContactField(state, { type: 'MOBILE', label: 'Mobile', uppercase: false })).toBe(
+        true,
+      );
+      expect(canProceed({ ...state, step: 'details', customData: {} }, guest)).toBe(true);
+      const body = buildCreateVisit(finish(state), guest);
+      expect(body).not.toHaveProperty('mobile');
+      expect(body).not.toHaveProperty('identifier');
+      expect(CreateVisitSchema.safeParse(body).success).toBe(true);
+    });
+
+    it('invite arrival, other identifier: the invite’s number wins over a stored visitor’s', () => {
+      const start = prefillFromInvite(invited, [guest], custom);
+      expect(start.step).toBe('mobile');
+      const after = prefillFromLookup(
+        { ...start, identifier: 'EMP0042' },
+        guardKnown,
+        [guest],
+        custom,
+      );
+      expect(after.knownMobile).toEqual({ masked: '98xxxxxx01', from: 'INVITE' });
+      expect(after.mobile).toBe('');
+    });
+
+    it('a visitor.mobile_view holder still gets the full number pre-filled', () => {
+      const state = prefillFromInvite({ ...invited, mobile: '9811000201' }, [guest]);
+      expect(state).toMatchObject({
+        identifier: '9811000201',
+        mobile: '9811000201',
+        knownMobile: null,
+      });
+      expect(showsContactField(state, { type: 'MOBILE', label: 'Mobile', uppercase: false })).toBe(
+        false,
+      );
+      expect(buildCreateVisit(finish(state), guest).mobile).toBe('9811000201');
     });
   });
 });

@@ -11,7 +11,9 @@
  *   - a watchlist BLOCK still blocks an invited visitor;
  *   - window and mismatch errors; editing; cancel one person and the whole invite;
  *   - permissions: a host only sees their own invites, a guard cannot invite;
- *   - tenant isolation; the INVITE_EXPIRY job marks NO_SHOW and expires the invite.
+ *   - tenant isolation; the INVITE_EXPIRY job marks NO_SHOW and expires the invite;
+ *   - ADR-053: the guard's expected list carries the invitee's mobile masked only; an arrival
+ *     without `mobile` stores the invite's number, a typed number replaces it.
  */
 import type { ExpectedVisitList, Invite, VisitSummary, VisitorType } from '@entrygate/shared';
 import request from 'supertest';
@@ -67,19 +69,16 @@ async function login(email: string): Promise<string> {
 
 /** A published visitor type through the admin API. */
 async function makeType(code: string, requiresApproval: boolean): Promise<VisitorType> {
-  const created = await request(t.http)
-    .post(api('/admin/visitor-types'))
-    .set(bearer(adminA))
-    .send({
-      code,
-      name: code,
-      color: '#1677FF',
-      photoRequired: false,
-      maxDurationMinutes: 240,
-      isActive: true,
-      sortOrder: 10,
-      requiresApproval,
-    });
+  const created = await request(t.http).post(api('/admin/visitor-types')).set(bearer(adminA)).send({
+    code,
+    name: code,
+    color: '#1677FF',
+    photoRequired: false,
+    maxDurationMinutes: 240,
+    isActive: true,
+    sortOrder: 10,
+    requiresApproval,
+  });
   expect(created.status).toBe(201);
   const published = await request(t.http)
     .put(api(`/admin/visitor-types/${(created.body as VisitorType).id}/form`))
@@ -116,22 +115,27 @@ function createInvite(
 
 function arrive(
   visitId: string,
-  person: { name: string; mobile: string },
+  person: { name: string; mobile?: string },
   type: VisitorType = guest,
   token = guardA,
   gateId = a.gateId,
 ) {
-  return request(t.http).post(api('/visits')).set(bearer(token)).set('x-gate-id', gateId).send({
-    inviteVisitId: visitId,
-    visitorTypeId: type.id,
-    mobile: person.mobile,
-    fullName: person.name,
-    hostEmployeeId: a.host.employeeId,
-    purpose: 'Project review',
-    customData: {},
-    formVersionId: type.form.versionId,
-    consent: true,
-  });
+  return request(t.http)
+    .post(api('/visits'))
+    .set(bearer(token))
+    .set('x-gate-id', gateId)
+    .send({
+      inviteVisitId: visitId,
+      visitorTypeId: type.id,
+      // Left out = the guard kept the masked number; the server uses the invite's (ADR-053).
+      ...(person.mobile ? { mobile: person.mobile } : {}),
+      fullName: person.name,
+      hostEmployeeId: a.host.employeeId,
+      purpose: 'Project review',
+      customData: {},
+      formVersionId: type.form.versionId,
+      consent: true,
+    });
 }
 
 function expected(token: string, query: string, gateId = a.gateId) {
@@ -207,6 +211,11 @@ describe('create and the expected list', () => {
       canEdit: true,
     });
     expect(invite.visitors.map((v) => v.state)).toEqual(['INVITED', 'INVITED', 'INVITED']);
+    // The host holds visitor.mobile_view: full number (to spot a typo) next to the masked one.
+    expect(invite.visitors.find((v) => v.name === 'Meera Iyer')).toMatchObject({
+      mobile: '9811000201',
+      mobileMasked: '98xxxxxx01',
+    });
     const rows = (await auditRows(t.prisma, a.tenantId)).filter((r) => r.entityId === invite.id);
     expect(rows.map((r) => r.action)).toEqual(['INVITE.CREATED']);
     const text = JSON.stringify(rows.map((r) => [r.entityLabel, r.changes, r.meta, r.reason]));
@@ -220,14 +229,22 @@ describe('create and the expected list', () => {
     ).toBe(false);
   });
 
-  it('the guard sees the full details today, searchable by name, mobile, company', async () => {
+  it('the guard sees today’s details (mobile masked), searchable by name, mobile, company', async () => {
     const res = await expected(guardA, `?siteId=${a.siteId}&date=${siteDate()}`);
     expect(res.status).toBe(200);
     const list = res.body as ExpectedVisitList;
     const mine = list.items.filter((i) => i.inviteId === invite.id);
     expect(mine).toHaveLength(3);
+    // ADR-053: masked by the server; the full number is nowhere in the guard's response.
+    expect(mine.every((i) => !('mobile' in i))).toBe(true);
+    for (const n of ['9811000201', '9811000202', '9811000203']) {
+      expect(JSON.stringify(res.body)).not.toContain(n);
+    }
+    const asAdmin = (await expected(adminA, `?siteId=${a.siteId}&date=${siteDate()}`))
+      .body as ExpectedVisitList;
+    expect(asAdmin.items.find((i) => i.name === 'Meera Iyer')?.mobile).toBe('9811000201');
     expect(mine.find((i) => i.name === 'Meera Iyer')).toMatchObject({
-      mobile: '9811000201',
+      mobileMasked: '98xxxxxx01',
       company: 'Acme',
       note: 'Escort to floor 3',
       canArrive: true,
@@ -247,11 +264,37 @@ describe('create and the expected list', () => {
 
   it('arrival with auto-approve → CHECKED_IN; all arrived → invite COMPLETED', async () => {
     const people = invite.visitors;
+    // Two keep the invite's number (no `mobile`); Rohit's is changed by the guard.
+    const typed: Record<string, string> = { 'Rohit Bansal': '9811000299' };
     for (const p of people) {
-      const res = await arrive(p.visitId, { name: p.name, mobile: p.mobile });
+      const res = await arrive(p.visitId, { name: p.name, mobile: typed[p.name] });
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ id: p.visitId, status: 'CHECKED_IN', inviteId: invite.id });
+      expect((res.body as VisitSummary).visitor).not.toHaveProperty('mobile');
+      expect(JSON.stringify(res.body)).not.toMatch(/98110002\d\d/);
     }
+    const stored = await t.prisma.visit.findMany({
+      where: { id: { in: people.map((p) => p.visitId) } },
+      select: { id: true, visitor: { select: { mobile: true } } },
+    });
+    const mobileOf = (name: string) => {
+      const id = people.find((p) => p.name === name)?.visitId;
+      return stored.find((v) => v.id === id)?.visitor.mobile;
+    };
+    expect(mobileOf('Meera Iyer')).toBe('9811000201');
+    expect(mobileOf('Divya Menon')).toBe('9811000203');
+    expect(mobileOf('Rohit Bansal')).toBe('9811000299');
+    const checkedIn = (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) =>
+        r.action === 'VISIT.CHECKED_IN' &&
+        r.meta &&
+        (r.meta as { inviteId?: string }).inviteId === invite.id,
+    );
+    expect(checkedIn.map((r) => (r.meta as { mobileFrom?: string }).mobileFrom).sort()).toEqual([
+      'INPUT',
+      'INVITE',
+      'INVITE',
+    ]);
     const detail = await request(t.http)
       .get(api(`/invites/${invite.id}`))
       .set(bearer(hostA));
@@ -301,7 +344,8 @@ describe('arrival rules', () => {
         action: 'BLOCK',
       },
     });
-    const res = await arrive(vid(inv, 0), { name: 'Blocked Person', mobile: '9811000221' });
+    // No `mobile`: the invite's number is the one matched against the watchlist (ADR-053).
+    const res = await arrive(vid(inv, 0), { name: 'Blocked Person' });
     expect([res.status, res.body.code]).toEqual([409, 'WATCHLIST_BLOCKED']);
     const visit = await t.prisma.visit.findUniqueOrThrow({ where: { id: vid(inv, 0) } });
     expect(visit.status).toBe('BLOCKED');

@@ -9,7 +9,10 @@
  *     check-in finds the visitor (photo reused, contact mobile updated), lookup finds it;
  *   - ID_NUMBER: only the HMAC and the masked value are stored; watchlist matches on the hash;
  *   - switching back to MOBILE still finds the old mobile visitors;
- *   - `GET /visits/mine` for the host and `hostPhone` in the visit detail.
+ *   - `GET /visits/mine` for the host and `hostPhone` in the visit detail;
+ *   - ADR-053: the lookup masks the stored mobile (and a MOBILE identifier display) for the
+ *     guard; a check-in without `mobile` keeps the known visitor's stored number, a typed one
+ *     replaces it, and no number at all → 400 MOBILE_REQUIRED.
  */
 import type {
   VisitDetail,
@@ -61,7 +64,7 @@ function setIdentifier(body: Partial<VisitorIdentifierConfig>) {
     .send(body);
 }
 
-function checkIn(extra: { mobile: string; identifier?: string; photoFileId?: string }) {
+function checkIn(extra: { mobile?: string; identifier?: string; photoFileId?: string }) {
   return request(t.http)
     .post(api('/visits'))
     .set(bearer(guard))
@@ -78,10 +81,10 @@ function checkIn(extra: { mobile: string; identifier?: string; photoFileId?: str
     });
 }
 
-function lookup(query: string) {
+function lookup(query: string, token = guard) {
   return request(t.http)
     .get(api(`/visitors/lookup?${query}`))
-    .set(bearer(guard));
+    .set(bearer(token));
 }
 
 beforeAll(async () => {
@@ -127,12 +130,25 @@ describe('visitor identifier setting', () => {
     const res = await request(t.http).get(api('/settings/visitor-identifier')).set(bearer(guard));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ type: 'MOBILE', label: 'Mobile number' });
+    // MOBILE: the number is the identifier, so it cannot be left out (ADR-053).
+    const none = await checkIn({ photoFileId: photoId });
+    expect(none.status).toBe(400);
+    expect(none.body.code).toBe('MOBILE_REQUIRED');
     const visit = await checkIn({ mobile: '9000000001', photoFileId: photoId });
     expect(visit.status).toBe(201);
+    // The guard (no visitor.mobile_view) gets the number masked only, display included.
     const found = await lookup('identifier=%2B91%2090000%2000001');
-    expect((found.body as VisitorLookupResponse).visitor?.identifier).toEqual({
-      type: 'MOBILE',
-      display: '9000000001',
+    const seen = (found.body as VisitorLookupResponse).visitor;
+    expect(seen?.identifier).toEqual({ type: 'MOBILE', display: '90xxxxxx01' });
+    expect(seen?.mobileMasked).toBe('90xxxxxx01');
+    expect(seen).not.toHaveProperty('mobile');
+    expect(JSON.stringify(found.body)).not.toContain('9000000001');
+    // An admin holds the permission: full number and display.
+    const asAdmin = (await lookup('identifier=9000000001', admin)).body as VisitorLookupResponse;
+    expect(asAdmin.visitor).toMatchObject({
+      mobile: '9000000001',
+      mobileMasked: '90xxxxxx01',
+      identifier: { type: 'MOBILE', display: '9000000001' },
     });
   });
 
@@ -182,16 +198,45 @@ describe('visitor identifier setting', () => {
     expect(visitor).toMatchObject({
       photoFileId: photoId,
       visitCount: 1,
+      mobileMasked: '90xxxxxx02',
       identifier: { type: 'CUSTOM', display: 'EMP0042' },
     });
+    // ADR-053: the stored contact number never reaches the guard in full.
+    expect(visitor).not.toHaveProperty('mobile');
+    expect(JSON.stringify(found.body)).not.toContain('9000000002');
     // No new photo although the type requires one: the stored photo is reused.
     const second = await checkIn({ mobile: '9000000003', identifier: 'EMP0042' });
     expect(second.status).toBe(201);
     expect((second.body as VisitSummary).visitor.photoFileId).toBe(photoId);
     const row = await t.prisma.visitor.findUniqueOrThrow({ where: { id: visitor?.id } });
     expect(row).toMatchObject({ mobile: '9000000003', visitCount: 2 });
+    expect(JSON.stringify(second.body)).not.toContain('9000000003');
     const invalidLookup = await lookup('identifier=XYZ');
     expect(invalidLookup.status).toBe(400);
+
+    // ADR-053: a known visitor without `mobile` in the body keeps the stored number.
+    const third = await checkIn({ identifier: 'EMP0042' });
+    expect(third.status).toBe(201);
+    expect(JSON.stringify(third.body)).not.toContain('9000000003');
+    const kept = await t.prisma.visitor.findUniqueOrThrow({ where: { id: visitor?.id } });
+    expect(kept).toMatchObject({ mobile: '9000000003', visitCount: 3 });
+    const thirdVisit = await t.prisma.visit.findUniqueOrThrow({
+      where: { id: (third.body as VisitSummary).id },
+      select: { visitorId: true },
+    });
+    expect(thirdVisit.visitorId).toBe(visitor?.id);
+    const audit = (await auditRows(t.prisma, a.tenantId)).find(
+      (r) => r.action === 'VISIT.CHECKED_IN' && r.entityId === (third.body as VisitSummary).id,
+    );
+    expect(audit?.meta).toMatchObject({ mobileFrom: 'VISITOR' });
+    expect(JSON.stringify([audit?.meta, audit?.changes])).not.toContain('9000000003');
+    // A new visitor (unknown identifier) without a number: nothing to fall back on.
+    const unknown = await checkIn({ identifier: 'EMP0999', photoFileId: photoId });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.code).toBe('MOBILE_REQUIRED');
+    expect(
+      await t.prisma.visitor.count({ where: { tenantId: a.tenantId, identifierValue: 'EMP0999' } }),
+    ).toBe(0);
   });
 
   it('ID_NUMBER: stores only the HMAC and a masked display; watchlist matches the hash', async () => {
@@ -241,7 +286,7 @@ describe('visitor identifier setting', () => {
     const found = await lookup('mobile=9000000001');
     expect((found.body as VisitorLookupResponse).visitor).toMatchObject({
       fullName: 'Priya Nair',
-      identifier: { type: 'MOBILE', display: '9000000001' },
+      identifier: { type: 'MOBILE', display: '90xxxxxx01' },
     });
   });
 });

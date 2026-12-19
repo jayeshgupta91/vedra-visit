@@ -378,8 +378,11 @@ export class VisitsService implements OnModuleInit {
         )
       : null;
 
-    // The configured identifier (ADR-024): the mobile by default, else `body.identifier`.
-    const identifier = await this.visitors.resolveForCheckIn(body.mobile, body.identifier);
+    // The configured identifier (ADR-024): the mobile by default, else `body.identifier`. The
+    // contact mobile may be left out by a guard who only saw it masked (ADR-053): the invite's
+    // number for an arrival, else the stored number of the visitor the identifier matches.
+    const contact = await this.visitors.resolveCheckInContact(body, invite?.inviteeMobile ?? null);
+    const identifier = contact.identifier;
     const existing = await this.db.client.visitor.findFirst({
       where: { identifierType: identifier.type, identifierValue: identifier.value },
       select: { id: true, photoFileId: true, visitCount: true, lastVisitAt: true },
@@ -409,7 +412,7 @@ export class VisitsService implements OnModuleInit {
 
     // The contact mobile is always checked, plus every ID hash we have (form field, identifier).
     const hit = await this.visitors.watchlistMatch(
-      body.mobile,
+      contact.mobile,
       idNumberHash,
       identifier.idNumberHash,
     );
@@ -443,7 +446,7 @@ export class VisitsService implements OnModuleInit {
     };
     const visitorArgs = {
       identifier,
-      mobile: body.mobile,
+      mobile: contact.mobile,
       fullName: body.fullName,
       photoFileId,
       typeId: type.id,
@@ -454,7 +457,10 @@ export class VisitsService implements OnModuleInit {
     };
 
     const fromStatus = invite ? VisitStatus.INVITED : null;
+    // `mobileFrom` (INPUT / INVITE / VISITOR) records whether the guard typed the number or the
+    // server supplied it; never the number itself.
     const inviteMeta = invite ? { inviteId: invite.inviteId } : {};
+    const visitMeta = { mobileFrom: contact.mobileFrom, ...inviteMeta };
     let inviteRefresh: InviteRefresh | null = null;
     if (hit?.action === 'BLOCK') {
       // An invitation never bypasses the watchlist: the invited visit is refused like a walk-in.
@@ -479,7 +485,7 @@ export class VisitsService implements OnModuleInit {
           entity: 'Visit',
           entityId: base.id,
           entityLabel: visitAuditLabel(null),
-          meta: { visitorType: type.code, watchlistEntryId: hit.id, ...inviteMeta },
+          meta: { visitorType: type.code, watchlistEntryId: hit.id, ...visitMeta },
         });
         if (invite)
           inviteRefresh = await refreshInviteStatus(
@@ -560,7 +566,7 @@ export class VisitsService implements OnModuleInit {
             visitorType: type.code,
             formVersion: form.version,
             badgeNo: admission.badgeNo,
-            ...inviteMeta,
+            ...visitMeta,
           },
         });
         // The host is told "your visitor is here" (also for an auto-approved invited visitor).
@@ -588,7 +594,7 @@ export class VisitsService implements OnModuleInit {
             ...(plan.chain.policy
               ? { policyId: plan.chain.policy.id, policyVersion: plan.chain.policy.version }
               : {}),
-            ...inviteMeta,
+            ...visitMeta,
           },
         });
         const chainVisit = { id: base.id, siteId: site.id, hostEmployeeId: host.id, badgeNo: null };

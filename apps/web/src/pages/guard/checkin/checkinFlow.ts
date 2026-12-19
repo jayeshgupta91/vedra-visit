@@ -12,6 +12,12 @@
  * Default steps: mobile → type → photo → details → host → review. The consent text and checkbox
  * are on the review screen (one screen less to tap through) unless the flow asks for the consent
  * on a screen of its own.
+ *
+ * Contact mobile (ADR-049, ADR-053): a guard without `visitor.mobile_view` never receives a full
+ * visitor number; the API masks it. When the server already knows the number (the invite of an
+ * arrival, or the stored visitor of a non-MOBILE identifier) the state keeps only the masked
+ * form in `knownMobile`, `mobile` stays empty and the request leaves `mobile` out: the API uses
+ * the number it has. "Change number" drops `knownMobile` and the guard types a new number.
  */
 import {
   DEFAULT_VISITOR_IDENTIFIER,
@@ -46,6 +52,14 @@ export const STEP_ORDER: readonly StepId[] = [
 /** The chosen host: the picker gives the full summary, a repeat visitor's last host only id + name. */
 export type HostChoice = Pick<EmployeeSummary, 'id' | 'name'> & Partial<EmployeeSummary>;
 
+/** A contact number the server holds, shown to the guard only masked (ADR-053). */
+export interface KnownMobile {
+  /** `98xxxxxx21`. */
+  masked: string;
+  /** Where the server takes it from; mirrors the API's order (invite before stored visitor). */
+  from: 'INVITE' | 'VISITOR';
+}
+
 /** Everything the guard has entered so far. */
 export interface CheckInState {
   step: StepId;
@@ -54,8 +68,18 @@ export interface CheckInState {
    * equals `mobile`.
    */
   identifier: string;
-  /** The visitor's mobile number: the identifier itself (MOBILE) or a details-step field (other types). */
+  /**
+   * The visitor's mobile number as typed (or, for `visitor.mobile_view` holders, pre-filled): the
+   * identifier itself (MOBILE) or a details-step field (other types). Empty while `knownMobile`
+   * stands in for it.
+   */
   mobile: string;
+  /**
+   * A number the server already has, masked (ADR-053): from the invite (`INVITE`) or the stored
+   * visitor the lookup found (`VISITOR`). While set and `mobile` is empty, the check-in sends no
+   * `mobile` and the API uses its own copy. Null when the guard must (or chose to) type one.
+   */
+  knownMobile: KnownMobile | null;
   lookup: VisitorLookupResponse | null;
   fullName: string;
   typeId: string | null;
@@ -75,6 +99,7 @@ export const EMPTY_CHECKIN: CheckInState = {
   step: 'mobile',
   identifier: '',
   mobile: '',
+  knownMobile: null,
   lookup: null,
   fullName: '',
   typeId: null,
@@ -90,6 +115,32 @@ export const EMPTY_CHECKIN: CheckInState = {
 /** Is the mobile number complete and valid? */
 export function isValidMobile(mobile: string): boolean {
   return MobileSchema.safeParse(mobile).success;
+}
+
+/**
+ * Does the check-in have a contact number: a valid typed one, or one the server keeps
+ * (`knownMobile`, nothing typed over it)? For the MOBILE identifier the first screen's number
+ * counts (it was validated there).
+ */
+export function hasContactMobile(state: CheckInState, cfg: VisitorIdentifierConfig): boolean {
+  if (state.knownMobile && state.mobile === '') return true;
+  if (cfg.type === 'MOBILE' && state.identifier !== '') return true;
+  return isValidMobile(state.mobile);
+}
+
+/**
+ * Does the details screen ask for the contact number? Always unless the identifier is the
+ * mobile and the guard typed it on the first screen. A MOBILE-identifier invite arrival of a guard
+ * without `visitor.mobile_view` has no typed identifier, so the masked number shows here with
+ * "Change number".
+ */
+export function showsContactField(state: CheckInState, cfg: VisitorIdentifierConfig): boolean {
+  return cfg.type !== 'MOBILE' || state.identifier === '';
+}
+
+/** The number to show the guard: what was typed, else the server's masked copy. */
+export function contactMobileText(state: CheckInState): string {
+  return state.mobile || state.knownMobile?.masked || '';
 }
 
 /** Keyboard hints for the identifier input per type (EMAIL gets the @ keyboard, ID/CUSTOM caps). */
@@ -152,8 +203,9 @@ export function canProceed(
     case 'details':
       return (
         state.fullName.trim().length >= 2 &&
-        // With a non-mobile identifier the details step also collects the mobile number.
-        (cfg.type === 'MOBILE' || isValidMobile(state.mobile)) &&
+        // With a non-mobile identifier the details step also collects the mobile number (or
+        // shows the server's masked copy, ADR-053).
+        hasContactMobile(state, cfg) &&
         !!type &&
         validateCustomData(type.form.definition, state.customData, rules.context).ok
       );
@@ -195,28 +247,55 @@ export function prevStep(step: StepId, order: readonly StepId[] = STEP_ORDER): S
 }
 
 /**
+ * The contact-number fields after a lookup (ADR-053). A `visitor.mobile_view` holder gets the full
+ * stored number pre-filled as before. Otherwise the MOBILE identifier already is the number, an
+ * invite's number stays (the API prefers it too), and a stored visitor's number is kept as the
+ * masked `knownMobile`. A lookup with no visitor drops a stored visitor's number of an earlier
+ * lookup (the server would not find it under the new identifier).
+ */
+function contactAfterLookup(
+  state: CheckInState,
+  lookup: VisitorLookupResponse,
+  cfg: VisitorIdentifierConfig,
+): Pick<CheckInState, 'mobile' | 'knownMobile'> {
+  const v = lookup.visitor;
+  const keep = { mobile: state.mobile, knownMobile: state.knownMobile };
+  if (cfg.type === 'MOBILE' || state.knownMobile?.from === 'INVITE') return keep;
+  if (!v) return state.knownMobile?.from === 'VISITOR' ? { ...keep, knownMobile: null } : keep;
+  if (v.mobile !== undefined) return { mobile: v.mobile, knownMobile: null };
+  return {
+    mobile: '',
+    knownMobile: v.mobileMasked ? { masked: v.mobileMasked, from: 'VISITOR' } : null,
+  };
+}
+
+/**
  * Pre-fills a repeat visitor from the lookup: name, photo, last type, last host and the last
  * answers for that type (only keys the current form still has).
  *
  * @param state - Current entries (mobile already set).
  * @param lookup - Lookup result with a known visitor.
  * @param types - Active visitor types.
+ * @param cfg - The visitor identifier setting (decides where the contact number comes from).
  * @returns The state with fields filled; `step` is unchanged.
  */
 export function prefillFromLookup(
   state: CheckInState,
   lookup: VisitorLookupResponse,
   types: readonly VisitorType[],
+  cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
 ): CheckInState {
   const v = lookup.visitor;
-  if (!v) return { ...state, lookup };
+  const contact = contactAfterLookup(state, lookup, cfg);
+  if (!v) return { ...state, ...contact, lookup };
   const type = types.find((t) => t.id === v.lastVisitorTypeId);
   const prev = type ? v.lastCustomData[type.code] : undefined;
   return {
     ...state,
     lookup,
-    // Contact mobile of the stored visitor (the identifier may be an email or an employee code).
-    mobile: v.mobile,
+    // Contact mobile of the stored visitor (the identifier may be an email or an employee code):
+    // full for holders, else only masked and kept on the server.
+    ...contact,
     fullName: v.fullName,
     photoFileId: v.photoFileId,
     typeId: type?.id ?? null,
@@ -262,7 +341,7 @@ export function quickNext(
       case 'details':
         if (
           state.fullName.trim().length < 2 ||
-          (cfg.type !== 'MOBILE' && !isValidMobile(state.mobile)) ||
+          !hasContactMobile(state, cfg) ||
           !validateCustomData(type.form.definition, state.customData, rules.context).ok
         ) {
           return 'details';
@@ -292,7 +371,8 @@ export function buildCreateVisit(
   const result = validateCustomData(type.form.definition, state.customData, context);
   return {
     visitorTypeId: type.id,
-    mobile: state.mobile,
+    // Left out when the guard kept the server's (masked) number: the API uses its own (ADR-053).
+    ...(state.mobile ? { mobile: state.mobile } : {}),
     // The API requires `identifier` unless the tenant identifies visitors by mobile number.
     ...(cfg.type === 'MOBILE' ? {} : { identifier: state.identifier.trim() }),
     fullName: state.fullName.trim(),
@@ -315,6 +395,11 @@ export function buildCreateVisit(
  * cannot be known from the invite, so the guard still starts at the identifier screen (name and
  * mobile stay pre-filled) and the type screen is shown too.
  *
+ * The guard (no `visitor.mobile_view`) gets the invite's number only masked (ADR-053): it becomes
+ * `knownMobile` and the arrival is sent without `mobile`. With the MOBILE identifier the identifier
+ * then stays empty (the API derives it from the invite's number) and the details screen shows the
+ * masked number with "Change number".
+ *
  * @param invite - The expected person from `GET /visits/expected`.
  * @param types - Active visitor types (the invited type must be among them).
  * @param cfg - The visitor identifier setting.
@@ -326,9 +411,12 @@ export function prefillFromInvite(
   cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
 ): CheckInState {
   const type = types.find((t) => t.id === invite.visitorType.id);
+  const full = invite.mobile ?? '';
   const base: CheckInState = {
     ...EMPTY_CHECKIN,
-    mobile: invite.mobile,
+    mobile: full,
+    knownMobile:
+      !full && invite.mobileMasked ? { masked: invite.mobileMasked, from: 'INVITE' } : null,
     fullName: invite.name,
     typeId: type?.id ?? null,
     customData: type ? initialCustomData(type.form.definition, undefined) : {},
@@ -337,5 +425,5 @@ export function prefillFromInvite(
     purposeItemId: invite.purposeItemId,
   };
   if (cfg.type !== 'MOBILE' || !type) return base;
-  return { ...base, identifier: invite.mobile, step: 'photo' };
+  return { ...base, identifier: full, step: 'photo' };
 }

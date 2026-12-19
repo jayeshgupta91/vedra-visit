@@ -86,13 +86,24 @@ export type EmployeeSummary = z.infer<typeof EmployeeSummarySchema>;
 /**
  * `GET /visitors/lookup?mobile=` (visit.checkin): repeat-visitor auto-fill.
  * Returns `{ visitor: null }` for a first-time visitor.
+ *
+ * The stored contact mobile is masked by the server for callers without `visitor.mobile_view`
+ * (the guard by default, ADR-049, ADR-053): `mobileMasked` always, `mobile` only for holders. A
+ * guard who keeps the stored number sends no `mobile` with `POST /visits`; the server takes it
+ * from the visitor found by the identifier.
  */
 export const VisitorLookupResponseSchema = z.object({
   visitor: z
     .object({
       id: Uuid,
-      mobile: z.string(),
-      /** The configured identifier this visitor was matched on (ADR-024). */
+      /** Always present (`98xxxxxx21`; '' for an anonymised visitor). */
+      mobileMasked: z.string(),
+      /** The full stored number, only for users with `visitor.mobile_view`. */
+      mobile: z.string().optional(),
+      /**
+       * The configured identifier this visitor was matched on (ADR-024). For the MOBILE type the
+       * display is masked too for users without `visitor.mobile_view`.
+       */
       identifier: VisitorIdentifierInfoSchema,
       fullName: z.string(),
       /** Last photo; the guard can reuse it ("Use this photo") or retake. */
@@ -124,8 +135,15 @@ export const FileUploadResponseSchema = z.object({ id: Uuid });
 /** `POST /visits` (visit.checkin): check-in. Header `x-gate-id` identifies the gate. */
 export const CreateVisitSchema = z.object({
   visitorTypeId: Uuid,
-  /** Contact number, always captured (the host / emergency list needs it). */
-  mobile: MobileSchema,
+  /**
+   * Contact number (the host / emergency list needs one). Optional since ADR-053: leave it out to
+   * keep the number the server already has, which a guard without `visitor.mobile_view` only sees
+   * masked: the invite's number for an arrival (`inviteVisitId`), else the stored number of the
+   * visitor found by `identifier` (tenants whose identifier is not MOBILE). Send it when the
+   * guard typed a number (a new visitor, or "Change number"). With neither a body number nor a
+   * stored one: 400 MOBILE_REQUIRED. With the MOBILE identifier it is also the identifier.
+   */
+  mobile: MobileSchema.optional(),
   /**
    * The configured visitor identifier as typed (ADR-024). Required unless the tenant's identifier
    * type is MOBILE, where `mobile` is the identifier. The API normalises it.

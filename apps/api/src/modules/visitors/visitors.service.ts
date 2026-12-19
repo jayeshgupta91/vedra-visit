@@ -15,6 +15,12 @@
  *
  * The lookup returns the visitor's name and last answers so the guard needn't retype them;
  * `profile` never holds sensitive (ID number) fields.
+ *
+ * Contact mobile (ADR-049, ADR-053): masking is done HERE, not in the client. A caller without
+ * `visitor.mobile_view` (the guard by default) gets only `mobileMasked` (and a masked MOBILE
+ * identifier display). At check-in such a guard sends no `mobile` for a known visitor:
+ * {@link VisitorsService.resolveCheckInContact} takes the number from the invite or from the
+ * visitor the identifier matches, so the number never has to reach the gate device.
  */
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
@@ -25,10 +31,19 @@ import {
   normalizeVisitorIdentifier,
 } from '@entrygate/shared';
 import { APP_ENV, type AppEnv } from '../../common/config/env.js';
+import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
-import { hashIdNumber } from '../../common/privacy/pii.js';
+import { hashIdNumber, maskMobile } from '../../common/privacy/pii.js';
 import { SettingsService } from '../settings/settings.service.js';
+
+function mobileRequired(): AppException {
+  return new AppException(
+    HttpStatus.BAD_REQUEST,
+    'MOBILE_REQUIRED',
+    "Enter the visitor's mobile number.",
+  );
+}
 
 /** The strongest active watchlist entry matching a visitor. */
 export interface WatchlistHit {
@@ -49,6 +64,17 @@ export interface ResolvedIdentifier {
   mobile: string | null;
   /** For ID_NUMBER: the HMAC, also used for watchlist matching. */
   idNumberHash: string | null;
+}
+
+/** Where the contact mobile of a check-in came from (audit meta `mobileFrom`, never the number). */
+export type CheckInMobileSource = 'INPUT' | 'INVITE' | 'VISITOR';
+
+/** The identifier and contact mobile of a check-in, resolved on the server (ADR-053). */
+export interface CheckInContact {
+  identifier: ResolvedIdentifier;
+  /** The contact mobile to store and to match against the watchlist. */
+  mobile: string;
+  mobileFrom: CheckInMobileSource;
 }
 
 /** Visitor lookups and identifier handling. */
@@ -96,6 +122,49 @@ export class VisitorsService {
       );
     }
     return this.resolveWith(config, identifier);
+  }
+
+  /**
+   * The identifier and contact mobile of a check-in (`POST /visits`). The body's `mobile` is
+   * optional (ADR-053) so a guard who only ever saw a masked number need not send it: the order
+   * is (1) the number the guard typed, (2) the invite's number for an arrival, (3) for tenants
+   * whose identifier is not MOBILE, the stored number of the visitor the identifier matches
+   * (tenant-scoped: visitors are tenant-wide). With the MOBILE identifier the resolved number is
+   * also the identifier, so a known visitor is always the one the number names.
+   *
+   * @param body         - `mobile` and `identifier` of the request (both optional).
+   * @param inviteMobile - The invite's stored number for an arrival (null otherwise / anonymised).
+   * @returns The identifier, the number and where it came from.
+   * @throws AppException 400 MOBILE_REQUIRED (no number in the body and none stored),
+   *         IDENTIFIER_REQUIRED / IDENTIFIER_INVALID.
+   */
+  async resolveCheckInContact(
+    body: { mobile?: string; identifier?: string },
+    inviteMobile: string | null,
+  ): Promise<CheckInContact> {
+    const config = await this.settings.visitorIdentifier();
+    const given: { mobile: string; from: CheckInMobileSource } | null = body.mobile
+      ? { mobile: body.mobile, from: 'INPUT' }
+      : inviteMobile
+        ? { mobile: inviteMobile, from: 'INVITE' }
+        : null;
+    if (config.type === 'MOBILE') {
+      if (!given) throw mobileRequired();
+      return {
+        identifier: this.resolveWith(config, given.mobile),
+        mobile: given.mobile,
+        mobileFrom: given.from,
+      };
+    }
+    const identifier = await this.resolveForCheckIn(given?.mobile ?? '', body.identifier);
+    if (given) return { identifier, mobile: given.mobile, mobileFrom: given.from };
+    const stored = await this.db.client.visitor.findFirst({
+      where: { identifierType: identifier.type, identifierValue: identifier.value },
+      select: { mobile: true },
+    });
+    // An anonymised visitor keeps the row but its mobile is '' (retention): nothing to reuse.
+    if (!stored?.mobile) throw mobileRequired();
+    return { identifier, mobile: stored.mobile, mobileFrom: 'VISITOR' };
   }
 
   private resolveWith(config: VisitorIdentifierConfig, raw: string): ResolvedIdentifier {
@@ -159,6 +228,8 @@ export class VisitorsService {
    */
   async lookup(raw: string): Promise<VisitorLookupResponse> {
     const id = await this.resolveIdentifier(raw);
+    // Masking is the server's job (ADR-053): without the permission the number never leaves.
+    const fullMobile = requirePrincipal().permissions.has('visitor.mobile_view');
     const visitor = await this.db.client.visitor.findFirst({
       where: { identifierType: id.type, identifierValue: id.value },
       include: { lastHost: { select: { id: true, name: true } } },
@@ -170,7 +241,8 @@ export class VisitorsService {
       visitor: visitor
         ? {
             id: visitor.id,
-            mobile: visitor.mobile,
+            mobileMasked: maskMobile(visitor.mobile) ?? '',
+            ...(fullMobile && visitor.mobile ? { mobile: visitor.mobile } : {}),
             fullName: visitor.fullName,
             photoFileId: visitor.photoFileId,
             visitCount: visitor.visitCount,
@@ -180,7 +252,11 @@ export class VisitorsService {
             lastHost: visitor.lastHost,
             identifier: {
               type: visitor.identifierType as VisitorIdentifierType,
-              display: visitor.identifierDisplay,
+              // A MOBILE identifier's display IS the number: masked like the contact field.
+              display:
+                visitor.identifierType === 'MOBILE' && !fullMobile
+                  ? (maskMobile(visitor.identifierDisplay) ?? '')
+                  : visitor.identifierDisplay,
             },
           }
         : null,

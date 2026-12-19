@@ -55,6 +55,7 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'FORM_UNCHANGED':
     case 'IDENTIFIER_INVALID':
     case 'IDENTIFIER_REQUIRED':
+    case 'MOBILE_REQUIRED':
     case 'SETTING_UNCHANGED':
     case 'EMAIL_TAKEN':
     case 'PHONE_TAKEN':

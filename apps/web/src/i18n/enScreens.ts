@@ -42,6 +42,7 @@ export const enScreens = {
   'error.IDENTIFIER_INVALID':
     'That value is not in the expected format. Please check and try again.',
   'error.IDENTIFIER_REQUIRED': 'Please enter the visitor identifier.',
+  'error.MOBILE_REQUIRED': "Enter the visitor's mobile number.",
   'error.SETTING_UNCHANGED': 'Nothing was changed, so there was nothing to save.',
   'error.VISITOR_TYPE_CODE_TAKEN':
     'Another visitor type already uses this code. Choose a different code.',
@@ -357,6 +358,10 @@ export const enScreens = {
   'checkin.lookup.checking': 'Looking up...',
   'checkin.mobile.contact': 'Visitor mobile number',
   'checkin.mobile.contact.error': 'Enter a valid 10-digit mobile number.',
+  // The number the server already has, shown masked (ADR-053)
+  'checkin.mobile.change': 'Change number',
+  'checkin.mobile.keep': 'Keep the number on file',
+  'checkin.mobile.onFile': 'Number on file. Change it only if the visitor gives a new one.',
   'identifier.title': 'Visitor identifier',
   'identifier.intro':
     'Choose the one value the guard types to recognise a returning visitor. Their name, photo and last answers are then filled in automatically.',

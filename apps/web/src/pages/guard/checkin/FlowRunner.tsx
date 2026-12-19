@@ -295,6 +295,11 @@ export function FlowRunner({ types, cfg, invite }: FlowRunnerProps) {
         } else if (error.code === 'IDENTIFIER_INVALID' || error.code === 'IDENTIFIER_REQUIRED') {
           // The server re-normalises the identifier; show its message on the first screen.
           go('mobile');
+        } else if (error.code === 'MOBILE_REQUIRED') {
+          // The server had no number on file after all (e.g. removed by retention): ask for one.
+          patch({ knownMobile: null, mobile: '' });
+          go('details');
+          setShowErrors(true);
         } else if (error.code === 'PHOTO_REQUIRED') {
           // The flow let the guard skip a photo the site requires: back to the photo screen.
           go('photo');

@@ -12,6 +12,8 @@
  * host list beside the purpose, review as details | purpose + consent.
  * Governing permission: visit.checkin. Config: visitor types and their forms (`/visitor-types`),
  * the PURPOSE lookup list and the visit flags of the config snapshot.
+ * Contact mobile (ADR-053): a number the server already has arrives masked;
+ * {@link ContactMobileField} shows it read-only with "Change number" (an empty input for a new one).
  */
 import { useEffect, useState, type CSSProperties } from 'react';
 import {
@@ -55,11 +57,14 @@ import { validateCustomData } from '@/lib/customData';
 import { formatDate } from '@/lib/format';
 import {
   canQuickCheckIn,
+  contactMobileText,
+  hasContactMobile,
   identifierInputProps,
-  isValidMobile,
   prefillFromLookup,
+  showsContactField,
   type CheckInState,
   type HostChoice,
+  type KnownMobile,
 } from './checkinFlow';
 import { useCheckinLayout } from './useCheckinLayout';
 
@@ -236,13 +241,13 @@ export function MobileStep({
       return;
     }
     if (data && state.lookup !== data) {
-      patch(prefillFromLookup(state, data, types));
+      patch(prefillFromLookup(state, data, types, cfg));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `patch`/`state` change every render; the lookup result is the trigger.
   }, [data, complete]);
 
   const visitor = data?.visitor ?? null;
-  const quickReady = !!data && canQuickCheckIn(prefillFromLookup(state, data, types), types);
+  const quickReady = !!data && canQuickCheckIn(prefillFromLookup(state, data, types, cfg), types);
   // Desktop / landscape tablet: the number on the left, who it matched on the right, so the result
   // never pushes the input down the screen. Below 992 px they stack as on a phone.
   const { landscape } = useCheckinLayout();
@@ -297,7 +302,7 @@ export function MobileStep({
           <RepeatVisitorCard
             visitor={visitor}
             quickReady={quickReady}
-            onQuick={() => onQuick(prefillFromLookup(state, data, types))}
+            onQuick={() => onQuick(prefillFromLookup(state, data, types, cfg))}
             onContinue={onContinue}
           />
         )}
@@ -382,6 +387,95 @@ const TWO_COLUMNS: CSSProperties = {
   columnGap: 20,
 };
 
+/**
+ * The visitor's contact number on the details screen. When the server already has it
+ * (`knownMobile`: the invite's or the stored visitor's) the guard sees it only masked, read-only,
+ * with "Change number"; nothing is sent and the API keeps its copy (ADR-053). "Change number"
+ * opens an empty input (the guard types what the visitor tells them); "Keep the number on file"
+ * goes back to the stored one.
+ */
+export function ContactMobileField({
+  state,
+  patch,
+  invalid,
+}: {
+  state: CheckInState;
+  patch: (changes: Partial<CheckInState>) => void;
+  invalid: boolean;
+}) {
+  const t = useLabels();
+  // The number on file the guard set aside with "Change number", so it can be restored.
+  const [setAside, setSetAside] = useState<KnownMobile | null>(null);
+  const known = state.knownMobile && state.mobile === '' ? state.knownMobile : null;
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <label
+        htmlFor="visitor-mobile"
+        style={{ display: 'block', fontWeight: 600, fontSize: 16, marginBottom: 6 }}
+      >
+        {t('checkin.mobile.contact')}
+        <span aria-hidden="true" style={{ color: '#cf1322' }}>
+          {' *'}
+        </span>
+      </label>
+      {known ? (
+        <Flex align="center" gap={12} wrap>
+          <Input
+            id="visitor-mobile"
+            size="large"
+            readOnly
+            value={known.masked}
+            aria-describedby="visitor-mobile-on-file"
+            style={{ flex: '1 1 160px' }}
+          />
+          <Button
+            size="large"
+            onClick={() => {
+              setSetAside(known);
+              patch({ knownMobile: null, mobile: '' });
+            }}
+          >
+            {t('checkin.mobile.change')}
+          </Button>
+          <Typography.Text id="visitor-mobile-on-file" type="secondary" style={{ width: '100%' }}>
+            {t('checkin.mobile.onFile')}
+          </Typography.Text>
+        </Flex>
+      ) : (
+        <>
+          <Input
+            id="visitor-mobile"
+            size="large"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={10}
+            value={state.mobile}
+            status={invalid ? 'error' : undefined}
+            onChange={(e) => patch({ mobile: e.target.value.replace(/\D/g, '') })}
+          />
+          {invalid && (
+            <Typography.Text type="danger" role="alert">
+              {t('checkin.mobile.contact.error')}
+            </Typography.Text>
+          )}
+          {setAside && (
+            <Button
+              type="link"
+              style={{ paddingInline: 0, display: 'block' }}
+              onClick={() => {
+                patch({ knownMobile: setAside, mobile: '' });
+                setSetAside(null);
+              }}
+            >
+              {t('checkin.mobile.keep')}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Step 4: visitor's name + the dynamic form of the chosen type. Errors show after a failed Next. */
 export function DetailsStep({
   state,
@@ -396,14 +490,15 @@ export function DetailsStep({
   if (!type) return null;
   const result = validateCustomData(type.form.definition, state.customData, context);
   const nameBad = showErrors && state.fullName.trim().length < 2;
-  const mobileBad = showErrors && cfg.type !== 'MOBILE' && !isValidMobile(state.mobile);
+  const contactField = showsContactField(state, cfg);
+  const mobileBad = showErrors && contactField && !hasContactMobile(state, cfg);
   return (
     <Flex vertical style={{ maxWidth: wide ? undefined : 640, margin: '0 auto', width: '100%' }}>
       <Typography.Title level={3} style={{ marginTop: 0 }}>
         {t('checkin.details.title')} <TypeTag type={type} />
       </Typography.Title>
       {/* Name and contact number are short: side by side from 768 px (name alone stays full width). */}
-      <div style={wide && cfg.type !== 'MOBILE' ? TWO_COLUMNS : undefined}>
+      <div style={wide && contactField ? TWO_COLUMNS : undefined}>
         <div style={{ marginBottom: 20 }}>
           <label
             htmlFor="visitor-name"
@@ -429,34 +524,7 @@ export function DetailsStep({
             </Typography.Text>
           )}
         </div>
-        {cfg.type !== 'MOBILE' && (
-          <div style={{ marginBottom: 20 }}>
-            <label
-              htmlFor="visitor-mobile"
-              style={{ display: 'block', fontWeight: 600, fontSize: 16, marginBottom: 6 }}
-            >
-              {t('checkin.mobile.contact')}
-              <span aria-hidden="true" style={{ color: '#cf1322' }}>
-                {' *'}
-              </span>
-            </label>
-            <Input
-              id="visitor-mobile"
-              size="large"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={10}
-              value={state.mobile}
-              status={mobileBad ? 'error' : undefined}
-              onChange={(e) => patch({ mobile: e.target.value.replace(/\D/g, '') })}
-            />
-            {mobileBad && (
-              <Typography.Text type="danger" role="alert">
-                {t('checkin.mobile.contact.error')}
-              </Typography.Text>
-            )}
-          </div>
-        )}
+        {contactField && <ContactMobileField state={state} patch={patch} invalid={mobileBad} />}
       </div>
       <DynamicForm
         columns={wide ? 2 : 1}
@@ -782,7 +850,9 @@ export function ReviewStep({
                   {reviewIdentifier(cfg, state)}
                 </Descriptions.Item>
               )}
-              <Descriptions.Item label={t('checkin.mobile')}>{state.mobile}</Descriptions.Item>
+              <Descriptions.Item label={t('checkin.mobile')}>
+                {contactMobileText(state)}
+              </Descriptions.Item>
               <Descriptions.Item label={t('checkin.type')}>
                 <TypeTag type={type} />
               </Descriptions.Item>

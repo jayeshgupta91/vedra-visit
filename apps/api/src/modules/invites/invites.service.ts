@@ -22,6 +22,9 @@
  *   - Every write is audited in its transaction; `changes`/`meta` hold ids, times and counts
  *     only: names, mobiles, e-mails, purpose and note are personal/free text ("[changed]").
  *   - After commit an SSE `invite.updated { inviteId, siteId }` is sent (ids only).
+ *   - Mobiles in responses (invites and the guard's expected list) are masked unless the caller
+ *     holds `visitor.mobile_view` (ADR-053); the arrival check-in reads the stored number itself
+ *     ({@link InviteArrival.inviteeMobile}).
  *   - Visitor rows: each person is linked to a visitor at creation (the visit row needs one). The
  *     visitor is found by mobile, else created with a MOBILE identifier and visit_count 0; the
  *     arrival re-resolves the visitor with the tenant's identifier setting, exactly like a walk-in.
@@ -52,6 +55,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
 import { requirePrincipal, siteWhere, visibleSiteIds } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
+import { maskMobile } from '../../common/privacy/pii.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { DEFAULT_TIMEZONE, addDays, localDate, startOfLocalDay } from '../../common/time/zoned.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -126,10 +130,33 @@ export interface InviteArrival {
   inviteId: string;
   /** `invite.autoApprove` at the site: skip the host's approval. */
   autoApprove: boolean;
+  /**
+   * The number the host entered (null once anonymised). The check-in uses it when the guard sends
+   * no `mobile`: the guard only ever sees it masked (ADR-053).
+   */
+  inviteeMobile: string | null;
+}
+
+/**
+ * The mobile fields of an invited person: `mobileMasked` always, the full `mobile` only for
+ * `visitor.mobile_view` holders (ADR-049, ADR-053). '' / absent once anonymised.
+ */
+function inviteeMobile(
+  stored: string | null,
+  full: boolean,
+): { mobileMasked: string; mobile?: string } {
+  return {
+    mobileMasked: maskMobile(stored) ?? '',
+    ...(full && stored ? { mobile: stored } : {}),
+  };
 }
 
 function notFound(): AppException {
-  return new AppException(HttpStatus.NOT_FOUND, InviteErrorCode.INVITE_NOT_FOUND, 'Invite not found.');
+  return new AppException(
+    HttpStatus.NOT_FOUND,
+    InviteErrorCode.INVITE_NOT_FOUND,
+    'Invite not found.',
+  );
 }
 
 function notActive(message = 'This invite is no longer open.'): AppException {
@@ -220,13 +247,17 @@ export class InvitesService implements OnModuleInit {
     return row;
   }
 
-  /** Maps a row to the contract. */
+  /**
+   * Maps a row to the contract. The person's mobile is masked unless the caller holds
+   * `visitor.mobile_view` (ADR-053: the server masks, never the client).
+   */
   private toInvite(row: InviteRow, editable: boolean): Invite {
+    const fullMobile = requirePrincipal().permissions.has('visitor.mobile_view');
     const visitors = row.visits.map((v) => ({
       visitId: v.id,
       // An anonymised visit has no invitee data left (retention); show it as removed.
       name: v.inviteeName ?? '',
-      mobile: v.inviteeMobile ?? '',
+      ...inviteeMobile(v.inviteeMobile, fullMobile),
       company: v.inviteeCompany,
       email: v.inviteeEmail,
       state: inviteVisitorState(v.status),
@@ -321,7 +352,12 @@ export class InvitesService implements OnModuleInit {
     const maxDaysAhead = await this.config.resolve('invite.maxDaysAhead', { siteId });
     const problem = checkInviteTiming(window, now, maxDaysAhead, startChanged);
     if (problem) {
-      throw new AppException(HttpStatus.BAD_REQUEST, problem.code, problem.message, problem.details);
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        problem.code,
+        problem.message,
+        problem.details,
+      );
     }
   }
 
@@ -457,7 +493,10 @@ export class InvitesService implements OnModuleInit {
     const hostId = await this.resolveHost(body.hostEmployeeId);
     const purposeItemId = await this.checkPurposeItem(body.purposeItemId);
     const now = new Date();
-    const window = { expectedFrom: new Date(body.expectedFrom), expectedTo: new Date(body.expectedTo) };
+    const window = {
+      expectedFrom: new Date(body.expectedFrom),
+      expectedTo: new Date(body.expectedTo),
+    };
     await this.checkTiming(site.id, window, now, true);
     const max = Math.min(
       INVITE_MAX_VISITORS,
@@ -521,7 +560,10 @@ export class InvitesService implements OnModuleInit {
         action: 'INVITE.CREATED',
         entity: 'Invite',
         entityId: id,
-        entityLabel: inviteAuditLabel(localDate(window.expectedFrom, site.timezone), body.visitors.length),
+        entityLabel: inviteAuditLabel(
+          localDate(window.expectedFrom, site.timezone),
+          body.visitors.length,
+        ),
         meta: {
           siteId: site.id,
           gateId,
@@ -571,7 +613,10 @@ export class InvitesService implements OnModuleInit {
     );
     await this.db.client.$transaction(async (tx) => {
       await lockInvite(tx, id);
-      const { count } = await tx.invite.updateMany({ where: { id, status: 'ACTIVE' }, data: after });
+      const { count } = await tx.invite.updateMany({
+        where: { id, status: 'ACTIVE' },
+        data: after,
+      });
       if (count !== 1) throw notActive();
       // The guard's list and the arrival read the purpose from the visit rows.
       await tx.visit.updateMany({
@@ -582,7 +627,10 @@ export class InvitesService implements OnModuleInit {
         action: 'INVITE.UPDATED',
         entity: 'Invite',
         entityId: id,
-        entityLabel: inviteAuditLabel(localDate(after.expectedFrom, row.site.timezone), row.visitorCount),
+        entityLabel: inviteAuditLabel(
+          localDate(after.expectedFrom, row.site.timezone),
+          row.visitorCount,
+        ),
         changes,
       });
     });
@@ -617,7 +665,8 @@ export class InvitesService implements OnModuleInit {
           where: { id: v.id, status: VisitStatus.INVITED },
           data: { status: VisitStatus.CANCELLED },
         });
-        if (count !== 1) throw notActive('Someone on this invite just arrived. Refresh and try again.');
+        if (count !== 1)
+          throw notActive('Someone on this invite just arrived. Refresh and try again.');
         await this.audit.record(tx, {
           action: 'INVITE.VISITOR_CANCELLED',
           entity: 'Visit',
@@ -628,14 +677,22 @@ export class InvitesService implements OnModuleInit {
       }
       const { count } = await tx.invite.updateMany({
         where: { id, status: 'ACTIVE' },
-        data: { status: 'CANCELLED', cancelledAt: now, cancelledBy: principal.userId, cancelReason: reason },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: now,
+          cancelledBy: principal.userId,
+          cancelReason: reason,
+        },
       });
       if (count !== 1) throw notActive();
       await this.audit.record(tx, {
         action: 'INVITE.CANCELLED',
         entity: 'Invite',
         entityId: id,
-        entityLabel: inviteAuditLabel(localDate(row.expectedFrom, row.site.timezone), row.visitorCount),
+        entityLabel: inviteAuditLabel(
+          localDate(row.expectedFrom, row.site.timezone),
+          row.visitorCount,
+        ),
         changes: [{ field: 'status', from: row.status, to: 'CANCELLED' }],
         meta: { visitorsCancelled: pending.length, hasReason: reason !== null },
       });
@@ -745,7 +802,10 @@ export class InvitesService implements OnModuleInit {
     const manage = this.canManage();
     const mine = manage ? null : await this.myIds();
     return rows.map((r) =>
-      this.toInvite(r, manage || (!!mine && (r.createdBy === mine.userId || r.hostEmployeeId === mine.employeeId))),
+      this.toInvite(
+        r,
+        manage || (!!mine && (r.createdBy === mine.userId || r.hostEmployeeId === mine.employeeId)),
+      ),
     );
   }
 
@@ -830,6 +890,9 @@ export class InvitesService implements OnModuleInit {
       orderBy: [{ invite: { expectedFrom: 'asc' } }, { inviteeName: 'asc' }],
       take: EXPECTED_LIMIT,
     });
+    // The guard (no visitor.mobile_view) gets the number masked only; the arrival check-in takes
+    // the full one from the invite on the server (ADR-053).
+    const fullMobile = requirePrincipal().permissions.has('visitor.mobile_view');
     const items: ExpectedVisit[] = [];
     for (const v of rows) {
       const inv = v.invite;
@@ -844,7 +907,7 @@ export class InvitesService implements OnModuleInit {
         visitId: v.id,
         inviteId: inv.id,
         name: v.inviteeName ?? '',
-        mobile: v.inviteeMobile ?? '',
+        ...inviteeMobile(v.inviteeMobile, fullMobile),
         company: v.inviteeCompany,
         email: v.inviteeEmail,
         state,
@@ -894,6 +957,7 @@ export class InvitesService implements OnModuleInit {
         siteId: true,
         visitorTypeId: true,
         hostEmployeeId: true,
+        inviteeMobile: true,
         invite: { select: { id: true, status: true, expectedFrom: true, expectedTo: true } },
       },
     });
@@ -910,7 +974,12 @@ export class InvitesService implements OnModuleInit {
       this.config.resolve('invite.autoApprove', { siteId: visit.siteId }),
     ]);
     const win = arrivalWindow(
-      { expectedFrom: visit.invite.expectedFrom, expectedTo: visit.invite.expectedTo, earlyMinutes, lateMinutes },
+      {
+        expectedFrom: visit.invite.expectedFrom,
+        expectedTo: visit.invite.expectedTo,
+        earlyMinutes,
+        lateMinutes,
+      },
       now,
     );
     if (!canArriveIn(win.state)) {
@@ -920,7 +989,11 @@ export class InvitesService implements OnModuleInit {
         win.state === 'TOO_EARLY'
           ? 'This invitation is not valid yet. Check the visitor in as a walk-in, or wait.'
           : 'This invitation has expired. Check the visitor in as a walk-in.',
-        { state: win.state, opensAt: win.opensAt.toISOString(), closesAt: win.closesAt.toISOString() },
+        {
+          state: win.state,
+          opensAt: win.opensAt.toISOString(),
+          closesAt: win.closesAt.toISOString(),
+        },
       );
     }
     // The invite approved THIS host and type; a different one is a different visit.
@@ -930,7 +1003,12 @@ export class InvitesService implements OnModuleInit {
     if (args.hostEmployeeId !== visit.hostEmployeeId) {
       throw mismatch('hostEmployeeId', 'The host differs from the invitation.');
     }
-    return { visitId: visit.id, inviteId: visit.invite.id, autoApprove };
+    return {
+      visitId: visit.id,
+      inviteId: visit.invite.id,
+      autoApprove,
+      inviteeMobile: visit.inviteeMobile,
+    };
   }
 
   /* -------------------------------------------------------------------------------- job -- */

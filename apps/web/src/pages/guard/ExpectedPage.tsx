@@ -12,8 +12,9 @@
  * shows when the invite skips approval. The list refreshes by itself (SSE `invite.updated` and
  * polling). Tablet first; cards wrap to the width and are capped at 1240 px like check-in.
  * Config: `invite.*` (server decides per person: `arrival`, `canArrive`, `autoApprove`).
- * The card shows the mobile masked unless the user holds `visitor.mobile_view` (ADR-049: guards
- * don't); the API still sends the full number because the check-in is pre-filled with it.
+ * The card shows `mobile ?? mobileMasked`: the API masks the number itself for users without
+ * `visitor.mobile_view` (ADR-049, ADR-053: guards never receive it); the invite check-in sends no
+ * number and the server uses the invite's.
  * Governing permission: visit.checkin (route).
  */
 import { useEffect, useState } from 'react';
@@ -27,10 +28,10 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { Link, useNavigate } from 'react-router';
-import { maskMobile, type ExpectedVisit } from '@entrygate/shared';
+import type { ExpectedVisit } from '@entrygate/shared';
 import { useExpectedVisits } from '@/api/invites';
 import { useGates, useStoredGateId } from '@/api/gate';
-import { useAuth, useCan } from '@/auth/authContext';
+import { useAuth } from '@/auth/authContext';
 import { ChoiceFilter } from '@/components/ChoiceFilter';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
@@ -54,7 +55,6 @@ function ExpectedCard({ item, onCheckIn }: { item: ExpectedVisit; onCheckIn: () 
   const { token } = theme.useToken();
   const tag = ARRIVAL_TAG[item.arrival];
   const arrived = item.state === 'ARRIVED';
-  const fullMobile = useCan('visitor.mobile_view');
   return (
     <Card styles={{ body: { padding: 20 } }} data-testid="expected-card" style={{ height: '100%' }}>
       <Flex vertical gap={8}>
@@ -64,7 +64,7 @@ function ExpectedCard({ item, onCheckIn }: { item: ExpectedVisit; onCheckIn: () 
               {item.name}
             </Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 16 }}>
-              {fullMobile ? item.mobile : maskMobile(item.mobile)}
+              {item.mobile ?? item.mobileMasked}
               {item.company ? ` · ${item.company}` : ''}
             </Typography.Text>
           </Flex>

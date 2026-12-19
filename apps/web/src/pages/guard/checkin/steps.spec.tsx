@@ -4,14 +4,16 @@
  *
  * The configurable first check-in screen (ADR-024): the text input for non-mobile identifiers
  * (configured label and help text, keyboard hints, the shared normaliser's error message) and the
- * repeat-visitor card (photo, name, identifier, visit count, last host, the two actions).
+ * repeat-visitor card (photo, name, identifier, visit count, last host, the two actions), and the
+ * contact number on file (ADR-053): masked read-only, "Change number" → empty input, "Keep".
  */
+import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { VisitorIdentifierConfig, VisitorLookupResponse } from '@entrygate/shared';
-import { identifierInputProps } from './checkinFlow';
-import { IdentifierInput, RepeatVisitorCard } from './steps';
+import { EMPTY_CHECKIN, identifierInputProps, type CheckInState } from './checkinFlow';
+import { ContactMobileField, IdentifierInput, RepeatVisitorCard } from './steps';
 
 // The avatar fetches the photo blob through the API; the card test only needs to know it is shown.
 vi.mock('@/components/VisitorAvatar', () => ({
@@ -81,6 +83,7 @@ describe('IdentifierInput', () => {
 
 const visitor: NonNullable<VisitorLookupResponse['visitor']> = {
   id: '00000000-0000-4000-8000-000000000009',
+  mobileMasked: '98xxxxxx10',
   mobile: '9876543210',
   identifier: { type: 'MOBILE', display: '9876543210' },
   fullName: 'Rahul Sharma',
@@ -134,5 +137,58 @@ describe('RepeatVisitorCard', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: /Same as last time/ })).toBeNull();
+  });
+});
+
+describe('ContactMobileField (number on file, ADR-053)', () => {
+  /** Holds the check-in state like FlowRunner does and exposes the latest value to the test. */
+  function Harness({ start, seen }: { start: CheckInState; seen: (s: CheckInState) => void }) {
+    const [state, setState] = useState(start);
+    seen(state);
+    return (
+      <ContactMobileField
+        state={state}
+        patch={(changes) => setState((s) => ({ ...s, ...changes }))}
+        invalid={false}
+      />
+    );
+  }
+  const onFile: CheckInState = {
+    ...EMPTY_CHECKIN,
+    knownMobile: { masked: '98xxxxxx10', from: 'VISITOR' },
+  };
+
+  it('shows the masked number read-only, then an empty input after "Change number"', async () => {
+    let latest = onFile;
+    render(<Harness start={onFile} seen={(s) => (latest = s)} />);
+    const field = screen.getByLabelText(/Visitor mobile number/);
+    expect(field).toHaveValue('98xxxxxx10');
+    expect(field).toHaveAttribute('readonly');
+    await userEvent.click(screen.getByRole('button', { name: 'Change number' }));
+    const input = screen.getByLabelText(/Visitor mobile number/);
+    expect(input).toHaveValue('');
+    expect(input).not.toHaveAttribute('readonly');
+    expect(latest.knownMobile).toBeNull();
+    await userEvent.type(input, '91234-56789');
+    expect(latest.mobile).toBe('9123456789');
+  });
+
+  it('"Keep the number on file" restores the masked number and clears the typed one', async () => {
+    let latest = onFile;
+    render(<Harness start={onFile} seen={(s) => (latest = s)} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Change number' }));
+    await userEvent.type(screen.getByLabelText(/Visitor mobile number/), '91');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep the number on file' }));
+    expect(latest).toMatchObject({
+      mobile: '',
+      knownMobile: { masked: '98xxxxxx10', from: 'VISITOR' },
+    });
+    expect(screen.getByLabelText(/Visitor mobile number/)).toHaveValue('98xxxxxx10');
+  });
+
+  it('is a plain input when no number is on file', () => {
+    render(<Harness start={EMPTY_CHECKIN} seen={() => undefined} />);
+    expect(screen.getByLabelText(/Visitor mobile number/)).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'Change number' })).toBeNull();
   });
 });

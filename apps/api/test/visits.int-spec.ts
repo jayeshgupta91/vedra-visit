@@ -14,7 +14,8 @@
  *   - photo upload/download, tenant isolation (another tenant's guard sees 404);
  *   - report summary counts, xlsx export + audit row, audit viewer;
  *   - full visitor mobiles only with `visitor.mobile_view` (ADR-049): the guard gets none, admin
- *     and host do; the export is full or masked by the exporter's permission;
+ *     and host do; the export is full or masked by the exporter's permission; ADR-053: no guard
+ *     route (check-in/out, inside, pending, log, detail, lookup) or SSE payload carries one;
  *   - "Met host" (ADR-050): only the visit's own host marks it, only while CHECKED_IN, once
  *     (idempotent), audited VISIT.HOST_MET + SSE; the guard sees `hostMetAt`; the setting off
  *     hides the field and refuses the call; the register export has the "Met host" column.
@@ -529,6 +530,43 @@ describe('dashboard, reports and audit viewer', () => {
     expect(asGuard.status).toBe(200);
     expect(asGuard.body.visitor).not.toHaveProperty('mobile');
     expect(asGuard.body.visitor.mobileMasked).toBe('91xxxxxx80');
+  });
+
+  it('never gives the guard a full visitor mobile: routes and live events (ADR-053)', async () => {
+    const full = '9123456791';
+    const hub = t.app.get(EventsHub);
+    // `publish` is the hub's single exit for every SSE event (private: spied through a cast).
+    const spy = vi.spyOn(hub as unknown as { publish: (...a: unknown[]) => void }, 'publish');
+    try {
+      const created = await checkIn(visitBody(guest, full, {}));
+      expect(created.status).toBe(201);
+      const visit = created.body as VisitSummary;
+      const reads = await Promise.all(
+        [
+          '/visits/inside',
+          '/visits/pending',
+          `/visits?q=${full}`,
+          `/visits/${visit.id}`,
+          `/visitors/lookup?identifier=${full}`,
+        ].map((path) => request(t.http).get(api(path)).set(bearer(guardA))),
+      );
+      const out = await request(t.http)
+        .post(api('/visits/checkout'))
+        .set(bearer(guardA))
+        .set('x-gate-id', a.gateId)
+        .send({ visitId: visit.id });
+      expect(out.status).toBe(200);
+      expect(reads.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+      for (const res of [created, ...reads, out]) {
+        expect(JSON.stringify(res.body)).not.toContain(full);
+      }
+      // The search by the full number still finds the visit (the guard typed it).
+      expect((reads[2]?.body.items as VisitSummary[]).map((v) => v.id)).toContain(visit.id);
+      expect(spy).toHaveBeenCalled();
+      expect(JSON.stringify(spy.mock.calls.map((c) => c.slice(0, 3)))).not.toContain(full);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('exports full mobiles with visitor.mobile_view and masked ones without (ADR-049)', async () => {

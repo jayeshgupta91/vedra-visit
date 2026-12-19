@@ -312,7 +312,7 @@ export function save(s: MockState): void {
  * Does the mock caller see full visitor mobiles? Mirrors the API (ADR-049): every default role
  * except GUARD holds `visitor.mobile_view`.
  */
-function seesFullMobile(req: MockRequest): boolean {
+export function seesFullMobile(req: MockRequest): boolean {
   return (DEFAULT_ROLE_PERMISSIONS[req.account.roleCode as RoleCode] ?? []).includes(
     'visitor.mobile_view',
   );
@@ -570,11 +570,20 @@ export function handleVisitsApi(req: MockRequest): Response | null {
     if (isRahul && type) {
       lastCustomData[type.code] = { company: 'ABC Traders', idNumber: 'XXXXXXXX4321' };
     }
+    // Masked by the "server" for callers without visitor.mobile_view, like the API (ADR-053).
+    const full = seesFullMobile(req);
     return json(200, {
       visitor: {
         id: last.visitorId,
-        mobile: last.mobile,
-        identifier: { type: cfg.type, display: maskVisitorIdentifier(cfg.type, key) },
+        mobileMasked: maskMobile(last.mobile) ?? '',
+        ...(full ? { mobile: last.mobile } : {}),
+        identifier: {
+          type: cfg.type,
+          display:
+            cfg.type === 'MOBILE' && !full
+              ? (maskMobile(key) ?? '')
+              : maskVisitorIdentifier(cfg.type, key),
+        },
         fullName: last.fullName,
         // Rahul has a stored photo in the demo data (the mock serves a placeholder image).
         photoFileId: last.photoFileId ?? (isRahul ? uuid(951) : null),
@@ -594,7 +603,8 @@ export function handleVisitsApi(req: MockRequest): Response | null {
   if (method === 'POST' && path === '/visits') {
     const b = body as {
       visitorTypeId: string;
-      mobile: string;
+      /** Optional (ADR-053): left out when the guard kept the stored number. */
+      mobile?: string;
       identifier?: string;
       fullName: string;
       photoFileId?: string;
@@ -608,14 +618,18 @@ export function handleVisitsApi(req: MockRequest): Response | null {
     if (type.form.versionId !== b.formVersionId)
       return err(409, 'FORM_OUTDATED', 'The form changed');
     const cfg = s.identifierCfg ?? DEFAULT_VISITOR_IDENTIFIER;
-    let identifier = b.mobile;
+    let mobile = b.mobile ?? '';
+    let identifier = mobile;
     if (cfg.type !== 'MOBILE') {
       if (!b.identifier) return err(400, 'IDENTIFIER_REQUIRED', 'Identifier required');
       const n = normalizeVisitorIdentifier(cfg, b.identifier);
       if (!n.ok) return err(400, 'IDENTIFIER_INVALID', n.message);
       identifier = n.value;
+      // No number sent: the known visitor's stored one, like the API (ADR-053).
+      if (!mobile) mobile = s.visits.find((x) => x.identifier === identifier)?.mobile ?? '';
     }
-    if (matchWatchlist(b.mobile) === 'BLOCK')
+    if (!mobile) return err(400, 'MOBILE_REQUIRED', "Enter the visitor's mobile number.");
+    if (matchWatchlist(mobile) === 'BLOCK')
       return err(403, 'WATCHLIST_BLOCKED', 'This visitor cannot be admitted');
     const now = iso(new Date());
     const pending = type.requiresApproval;
@@ -626,7 +640,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       qrToken: pending ? null : token(),
       visitorId: uuid(800 + s.visits.length),
       fullName: b.fullName,
-      mobile: b.mobile,
+      mobile,
       identifier,
       photoFileId: b.photoFileId ?? null,
       typeId: type.id,

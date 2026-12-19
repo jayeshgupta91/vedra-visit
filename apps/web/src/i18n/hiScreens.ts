@@ -42,6 +42,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'error.INVALID_RANGE': 'कृपया सही तारीख़ सीमा चुनें (ज़्यादा से ज़्यादा एक साल)।',
   'error.IDENTIFIER_INVALID': 'यह मान सही रूप में नहीं है। कृपया जाँचकर फिर कोशिश करें।',
   'error.IDENTIFIER_REQUIRED': 'कृपया विज़िटर की पहचान दर्ज करें।',
+  'error.MOBILE_REQUIRED': 'विज़िटर का मोबाइल नंबर दर्ज करें।',
   'error.SETTING_UNCHANGED': 'कुछ बदला नहीं गया, इसलिए सेव करने के लिए कुछ नहीं था।',
   'error.VISITOR_TYPE_CODE_TAKEN': 'यह कोड किसी दूसरे विज़िटर प्रकार में पहले से है। कोई और कोड चुनें।',
   'error.FORM_UNCHANGED': 'पिछली प्रकाशित वर्ज़न के बाद कुछ नहीं बदला है।',
@@ -353,6 +354,9 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'checkin.lookup.checking': 'खोज रहे हैं...',
   'checkin.mobile.contact': 'विज़िटर का मोबाइल नंबर',
   'checkin.mobile.contact.error': 'सही 10 अंकों का मोबाइल नंबर दर्ज करें।',
+  'checkin.mobile.change': 'नंबर बदलें',
+  'checkin.mobile.keep': 'दर्ज नंबर ही रखें',
+  'checkin.mobile.onFile': 'नंबर पहले से दर्ज है। विज़िटर नया नंबर दे तभी बदलें।',
   'identifier.title': 'विज़िटर की पहचान',
   'identifier.intro':
     'वह एक मान चुनें जिसे गार्ड दोबारा आने वाले विज़िटर को पहचानने के लिए डालता है। फिर उसका नाम, फ़ोटो और पिछले जवाब अपने-आप भर जाते हैं।',
