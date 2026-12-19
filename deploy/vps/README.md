@@ -30,7 +30,11 @@ Restarting Postgres or Nginx affects both products. Entry Gate is capped at ~300
 | `deploy.sh` | laptop (Git Bash) | Build → upload → install → backup → migrate (tunnel) → [seed] → switch → health → rollback |
 | `set-demo-passwords.mjs` | laptop (via deploy.sh) | Replaces the public demo credentials after seeding |
 | `ecosystem.config.cjs` | server (PM2) | Process definition |
-| `nginx-entrygate.conf` | server | Site template (`__DOMAIN__`) |
+| `nginx-entrygate.conf` | server | Site template (`__DOMAIN__`): http→https redirect, edge rate/connection limits, timeouts, body limits |
+| `nginx-entrygate-limits.conf` | server | `/etc/nginx/conf.d/entrygate-limits.conf`: the `eg_*` rate and connection zones (http level, used only by the entrygate site) |
+| `nginx-entrygate-headers.conf` | server | `/etc/nginx/snippets/entrygate-headers.conf`: CSP, X-Frame-Options, COOP, HSTS, Referrer/Permissions-Policy for the web app |
+| `nginx-entrygate-proxy.conf` | server | `/etc/nginx/snippets/entrygate-proxy.conf`: proxy settings shared by every `/api/` location |
+| `harden-server.sh` | server, root, **opt-in** | Firewall, sshd, fail2ban, security updates. **Dry run by default**; changes the shared server only with `--apply` |
 | `backup.sh` | server (cron + deploy) | `/usr/local/bin/entrygate-backup` |
 
 ## One-time setup
@@ -88,10 +92,55 @@ tar -xzf /var/backups/entrygate/uploads-<stamp>.tar.gz -C /var/lib/entrygate/upl
 runuser -l entrygate -c 'pm2 start entrygate-api'
 ```
 
+## Security hardening (SECURITY_PLAN.md, ADR-045)
+
+**Nginx (B2, B3, B4, B7, B8)** is part of the site files above. To roll it out on an existing server, upload `deploy/vps` and re-run `setup-server.sh` (idempotent; it backs up the old site, installs the three extra files, runs `nginx -t` and removes everything again if the test fails). It changes only the entrygate site; the `eg_*` zones are unused by cozyinvites.
+
+| What | Value | Where to change |
+|---|---|---|
+| API rate per address | 20 r/s, burst 100 (`eg_api`) | `nginx-entrygate-limits.conf` + `limit_req` lines |
+| Login rate per address | 10 /min, burst 10 (`eg_login`) | same |
+| Connections per address | 100 (`eg_conn`) | `limit_conn` lines |
+| Body size | 1 MB; photo upload 6 MB; user import 4 MB | `client_max_body_size` |
+| Timeouts | header 10 s, body 15 s, send 30 s, keep-alive 15 s; SSE read 1 h | server block / `= /api/v1/events` |
+| HSTS | `max-age=86400`, no `includeSubDomains` | headers + proxy snippets (raise both to 31536000 after a week of working HTTPS) |
+| HTTP | 301 to https when the provider edge reports `X-Forwarded-Proto: http` (loopback exempt for the deploy health check). If the provider sends no such header there is no redirect (safe, but then only HSTS protects returning visitors) | server block |
+
+Check after rolling out (from the laptop):
+
+```bash
+curl -sI http://visit.vedratech.com/ | head -3                       # 301 to https (if the provider forwards plain http)
+curl -sI https://visit.vedratech.com/ | head -3                      # 200: never a redirect loop
+for p in / /guard/check-in /sw.js /assets/; do curl -sI https://visit.vedratech.com$p | grep -iE 'content-security|x-frame|strict-transport|referrer|permissions'; done
+```
+Then a browser smoke test with the console open: login, camera photo, QR scan, badge print, push subscribe, live update. A "Refused to …" console message is a CSP violation: fix the policy in `nginx-entrygate-headers.conf`.
+
+**Trusted proxy check (B1).** Every per-IP limit (nginx and API) and the IP in the audit trail rely on the real visitor address, which nginx takes from `X-Forwarded-For` only for connections from the addresses in `set_real_ip_from` in cozy's `/etc/nginx/conf.d/cozy-common.conf`. On the server:
+
+```bash
+grep -nE 'set_real_ip_from|real_ip_header|real_ip_recursive' /etc/nginx/conf.d/cozy-common.conf
+```
+- Only the provider's proxy ranges may be listed. `0.0.0.0/0` or `::/0` means anyone can choose their IP with one header: ask the provider for its ranges (do not guess them) and agree the change with the cozyinvites owner.
+- No `set_real_ip_from` at all means every visitor appears as the provider's proxy, so everybody shares one rate-limit bucket.
+- Live check from outside: 25 logins each with a different `X-Forwarded-For` must still end in 429, and the audit row must show your real IP (`harden-server.sh` prints the exact command). `setup-server.sh` and `harden-server.sh` both warn about `0.0.0.0/0`.
+
+**Host hardening (B5, B6, B11): `harden-server.sh`, opt-in.** The machine is shared with cozyinvites, so this runs only on the owner's go, together with whoever runs cozyinvites.
+
+```bash
+tar -c deploy/vps | ssh cozy-staging "rm -rf /root/entrygate-setup && mkdir -p /root/entrygate-setup && tar --no-same-owner -x -C /root/entrygate-setup"
+ssh cozy-staging "bash /root/entrygate-setup/deploy/vps/harden-server.sh"            # dry run: read-only checks + plan
+ssh -t cozy-staging "bash /root/entrygate-setup/deploy/vps/harden-server.sh --apply"   # asks for 'yes'
+```
+- ufw: deny incoming; allow the SSH port (rate-limited), 80 and 3000 (`PROVIDER_CIDRS="…"` restricts 80/3000 to the provider's ranges, if it publishes them). Checks that 5432 and 4100 listen on loopback only. Docker-published ports bypass ufw: the script warns if Docker is installed.
+- sshd: `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin prohibit-password` (deploy.sh keeps working with its key), `MaxAuthTries 3`, `LoginGraceTime 20`, in `/etc/ssh/sshd_config.d/10-entrygate-hardening.conf`; refused if root has no authorized key; `sshd -t` before the reload. **Keep the current session open and test a new one.** Undo: delete that file and `systemctl reload ssh`.
+- fail2ban `sshd` jail (5 failures in 10 min → 1 h ban); unattended-upgrades for security updates, never an automatic reboot.
+- `--skip-ufw`, `--skip-ssh`, `--skip-fail2ban`, `--skip-upgrades` leave a part out.
+
 ## Open items
 
 - **Not yet deployed or tested on the server.** First run: watch the setup output (Node ≥ 22 check, Postgres version, `cozy-common.conf` present).
 - **Off-server backup copy:** not configured (same gap as cozyinvites). Losing the box loses data and backups together.
 - **Disk:** 20 GB shared with cozyinvites. Photos are ~50 KB each; watch `df -h /`.
-- **Firewall:** the API listens on `127.0.0.1:4100` only (`API_HOST`, default loopback since review nit n7 / ADR-030), so it is reachable through nginx only. Keep it that way: don't set `API_HOST=0.0.0.0` in api.env.
+- **Firewall:** the API listens on `127.0.0.1:4100` only (`API_HOST`, default loopback since review nit n7 / ADR-030), so it is reachable through nginx only; in production the API now refuses to start with a public `API_HOST` unless `API_HOST_PUBLIC_OK=true` (A9). A host firewall is prepared in `harden-server.sh` but **not applied** until the owner agrees (shared server).
+- **Not yet rolled out:** the nginx security changes and `harden-server.sh` (above). The nginx files were reviewed but not syntax-tested with a real nginx (`nginx -t` runs on the server during `setup-server.sh`, which rolls back on failure).
 - **Web Push:** VAPID keys are empty (the demo track uses an in-app ring). Generate them with `npx web-push generate-vapid-keys` and fill in api.env for Step 5.
