@@ -1,16 +1,20 @@
-# Nginx site for Entry Gate -> /etc/nginx/sites-available/entrygate (symlinked into sites-enabled).
-# Installed by setup-server.sh, which replaces __DOMAIN__ with the real domain and also installs
-# the three files this one depends on (SECURITY_PLAN B2-B4, B7, B8):
-#   /etc/nginx/conf.d/entrygate-limits.conf     <- nginx-entrygate-limits.conf  (eg_* zones, http level)
-#   /etc/nginx/snippets/entrygate-headers.conf  <- nginx-entrygate-headers.conf (CSP, HSTS, ...)
-#   /etc/nginx/snippets/entrygate-proxy.conf    <- nginx-entrygate-proxy.conf   (proxy settings)
+# Nginx site for Entry Gate. TEMPLATE: provision.sh renders it from server.env into
+# /etc/nginx/sites-available/entrygate (symlinked into sites-enabled), together with the files it
+# depends on (SECURITY_PLAN B2-B4, B7, B8, B10):
+#   /etc/nginx/conf.d/entrygate-limits.conf     <- entrygate-limits.conf.tmpl  (eg_* zones, map, log format)
+#   /etc/nginx/snippets/entrygate-headers.conf  <- entrygate-headers.conf.tmpl (CSP, HSTS, ...)
+#   /etc/nginx/snippets/entrygate-proxy.conf    <- entrygate-proxy.conf.tmpl   (proxy settings)
+#   /etc/nginx/snippets/entrygate-deny.conf     addresses banned by fail2ban (B10), may be empty
 #
-# Shares Nginx with cozyinvites. Nginx picks this block by the Host header (cozy staging is the
-# default_server, so an unknown Host never lands here). Real visitor IP + $cozy_proto come from
-# cozyinvites' /etc/nginx/conf.d/cozy-common.conf (http level, loaded once for the whole box).
+# The listen, TLS, real-IP and https-redirect blocks (filled in by provision.sh) depend on EG_MODE:
+#   dedicated    nginx terminates TLS (Let's Encrypt): 443 here, plus a port-80 server that only
+#                answers ACME challenges and redirects, plus a catch-all for unknown hosts.
+#   shared-edge  TLS ends at the provider's edge, which forwards plain HTTP to EG_EDGE_PORTS; the
+#                redirect keys on the edge's X-Forwarded-Proto. Other apps share this nginx: nginx
+#                picks this server by the Host header only.
 #
 #   /            static PWA build (releases/<ts>/web), SPA fallback to index.html
-#   /api/        NestJS API on 127.0.0.1:4100 (user entrygate)
+#   /api/        NestJS API on 127.0.0.1:@@EG_API_PORT@@ (user entrygate)
 # Visitor photos are NOT served by Nginx: they are private and streamed by the API after an auth
 # check, with every view audited (SYSTEM_DESIGN §10).
 #
@@ -19,33 +23,28 @@
 # web location includes entrygate-headers.conf and every API location entrygate-proxy.conf.
 
 upstream entrygate_api {
-    server 127.0.0.1:4100;
+    server 127.0.0.1:@@EG_API_PORT@@;
     keepalive 8;
     keepalive_timeout 4s;   # below Node's 5 s keep-alive, so Nginx never reuses a closing socket
 }
-
+@@EG_EXTRA_SERVERS@@
 server {
-    listen 80;
-    listen [::]:80;
-    # The provider maps custom domains to a VPS port; cozy uses 80 and 3000, so accept both.
-    listen 3000;
-    listen [::]:3000;
-    server_name __DOMAIN__;
+@@EG_LISTEN@@
+    server_name @@EG_DOMAIN@@;
 
     server_tokens off;
     root /srv/entrygate/current/web;
     index index.html;
 
-    # --- B4: plain HTTP from the internet is redirected to HTTPS ---------------------------------
-    # Only when the provider's edge EXPLICITLY reports http in X-Forwarded-Proto. Not on
-    # $cozy_proto alone: it is defined in cozy-common.conf (not in this repo), and if it falls back
-    # to $scheme when the header is missing, every HTTPS visitor would be redirected in a loop.
-    # A client sending the header itself only redirects itself. Requests from this machine
-    # (deploy.sh's health check: curl http://127.0.0.1 -H Host:...) are exempt.
-    set $eg_to_https "";
-    if ($http_x_forwarded_proto = http) { set $eg_to_https "1"; }
-    if ($remote_addr = 127.0.0.1) { set $eg_to_https ""; }
-    if ($eg_to_https) { return 301 https://$host$request_uri; }
+    # Own log files: fail2ban (B10) reads the error log, and the access log omits query strings.
+    access_log /var/log/nginx/entrygate.access.log eg_noquery;
+    error_log  /var/log/nginx/entrygate.error.log warn;
+@@EG_TLS@@
+@@EG_REAL_IP@@
+@@EG_HTTPS_REDIRECT@@
+    # --- B10: addresses banned by fail2ban's entrygate-nginx-limit-req jail (when it bans in nginx
+    # instead of the firewall: behind an edge proxy every packet comes from the proxy's address).
+    include /etc/nginx/snippets/entrygate-deny.conf;
 
     # --- B7: slow-client protection (slowloris) ----------------------------------------------------
     client_header_timeout 10s;
@@ -64,10 +63,10 @@ server {
     # --- API ---
     location /api/ {
         include /etc/nginx/snippets/entrygate-proxy.conf;
-        limit_req zone=eg_api burst=100 nodelay;
-        # 100 concurrent connections per address: an office NAT with ~15 devices that each keep a
-        # few browser connections and one live-update stream stays well below it.
-        limit_conn eg_conn 100;
+        limit_req zone=eg_api burst=@@EG_NGINX_API_BURST@@ nodelay;
+        # Concurrent connections per address: an office NAT with ~15 devices that each keep a few
+        # browser connections and one live-update stream stays well below the default 100.
+        limit_conn eg_conn @@EG_NGINX_CONN_LIMIT@@;
         proxy_read_timeout 60s;
         proxy_buffering off;
     }
@@ -75,9 +74,9 @@ server {
     # --- Login: a much lower edge rate per address (B2). The API also limits per IP and account.
     location = /api/v1/auth/login {
         include /etc/nginx/snippets/entrygate-proxy.conf;
-        limit_req zone=eg_login burst=10 nodelay;
-        limit_req zone=eg_api burst=100 nodelay;
-        limit_conn eg_conn 100;
+        limit_req zone=eg_login burst=@@EG_NGINX_LOGIN_BURST@@ nodelay;
+        limit_req zone=eg_api burst=@@EG_NGINX_API_BURST@@ nodelay;
+        limit_conn eg_conn @@EG_NGINX_CONN_LIMIT@@;
         proxy_read_timeout 60s;
         proxy_buffering off;
     }
@@ -86,8 +85,8 @@ server {
     # 25 s, so an hour of read timeout never cuts a healthy stream; unbuffered so events arrive now.
     location = /api/v1/events {
         include /etc/nginx/snippets/entrygate-proxy.conf;
-        limit_req zone=eg_api burst=100 nodelay;
-        limit_conn eg_conn 100;
+        limit_req zone=eg_api burst=@@EG_NGINX_API_BURST@@ nodelay;
+        limit_conn eg_conn @@EG_NGINX_CONN_LIMIT@@;
         proxy_read_timeout 1h;
         proxy_buffering off;
     }
@@ -97,8 +96,8 @@ server {
         include /etc/nginx/snippets/entrygate-proxy.conf;
         client_max_body_size 6m;
         client_body_timeout 30s;   # a 5 MB photo over a weak gate connection
-        limit_req zone=eg_api burst=100 nodelay;
-        limit_conn eg_conn 100;
+        limit_req zone=eg_api burst=@@EG_NGINX_API_BURST@@ nodelay;
+        limit_conn eg_conn @@EG_NGINX_CONN_LIMIT@@;
         proxy_read_timeout 60s;
         proxy_buffering off;
     }
@@ -108,8 +107,8 @@ server {
     location = /api/v1/admin/employees/import {
         include /etc/nginx/snippets/entrygate-proxy.conf;
         client_max_body_size 4m;
-        limit_req zone=eg_api burst=100 nodelay;
-        limit_conn eg_conn 100;
+        limit_req zone=eg_api burst=@@EG_NGINX_API_BURST@@ nodelay;
+        limit_conn eg_conn @@EG_NGINX_CONN_LIMIT@@;
         proxy_read_timeout 180s;
         proxy_buffering off;
     }

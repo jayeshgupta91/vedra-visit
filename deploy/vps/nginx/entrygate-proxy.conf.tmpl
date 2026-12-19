@@ -1,0 +1,22 @@
+# Entry Gate: proxy settings shared by every /api/ location (one place instead of five copies).
+# TEMPLATE: provision.sh renders it into /etc/nginx/snippets/entrygate-proxy.conf.
+
+proxy_pass http://entrygate_api;
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+proxy_set_header Host $host;
+# $remote_addr is already the real visitor (real_ip settings, see the site file). Pass exactly that
+# one address: the API trusts only its loopback proxy, so a client-sent X-Forwarded-For can't spoof
+# the rate-limit bucket or the IP in the audit trail (step-1 review #5).
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Real-IP $remote_addr;
+# dedicated: $scheme (nginx terminates TLS); shared-edge: $eg_forwarded_proto (from the edge).
+proxy_set_header X-Forwarded-Proto @@EG_PROTO_VAR@@;
+# Never let a client choose the host the API sees through X-Forwarded-Host (the API trusts its
+# loopback proxy for forwarded headers).
+proxy_set_header X-Forwarded-Host "";
+# helmet sends HSTS for one year; replace it with the edge value so the API and the web app agree
+# (both come from EG_HSTS_MAX_AGE / EG_HSTS_INCLUDE_SUBDOMAINS). Other API headers stay as helmet
+# sets them.
+proxy_hide_header Strict-Transport-Security;
+add_header Strict-Transport-Security "@@EG_HSTS_VALUE@@" always;

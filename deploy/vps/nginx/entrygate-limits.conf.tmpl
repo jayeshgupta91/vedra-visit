@@ -1,0 +1,35 @@
+# Entry Gate: http-level nginx settings (SECURITY_PLAN B2, B10). TEMPLATE: provision.sh renders it
+# from server.env (EG_* placeholders) into /etc/nginx/conf.d/entrygate-limits.conf.
+# Zones can't be declared inside a server block, so they live here. Declaring a zone, map or log
+# format does nothing by itself: only the entrygate site uses them, so on a shared server the other
+# apps are not affected. Every name starts with `eg_` so it can't clash with theirs.
+#
+# Keyed on $binary_remote_addr, i.e. the REAL client address. Behind an edge proxy that is only
+# true if nginx trusts nothing but the proxy's addresses (EG_TRUSTED_PROXY_CIDRS, or the shared
+# edge include); see docs/SERVER_SECURITY.md "Real client IP" (SECURITY_PLAN B1).
+#
+# Memory: 10 MB per zone holds ~160 000 addresses; 3 zones = 30 MB of shared memory.
+#
+# Rates (server.env; defaults are generous for an office where many devices share one NAT address):
+#   eg_api    EG_NGINX_API_RATE per address (burst EG_NGINX_API_BURST in the site)
+#   eg_login  EG_NGINX_LOGIN_RATE per address (burst EG_NGINX_LOGIN_BURST); the API also limits
+#             logins per IP and per account (SECURITY_PLAN A5)
+#   eg_conn   concurrent connections per address (EG_NGINX_CONN_LIMIT in the site)
+
+limit_req_zone  $binary_remote_addr zone=eg_api:10m   rate=@@EG_NGINX_API_RATE@@;
+limit_req_zone  $binary_remote_addr zone=eg_login:10m rate=@@EG_NGINX_LOGIN_RATE@@;
+limit_conn_zone $binary_remote_addr zone=eg_conn:10m;
+
+# Protocol the visitor used, for X-Forwarded-Proto to the API. Behind a TLS-terminating edge the
+# edge reports it; directly connected clients use nginx's own $scheme. (Replaces the old
+# dependency on cozyinvites' $cozy_proto, so the site no longer needs another app's file.)
+map $http_x_forwarded_proto $eg_forwarded_proto {
+    default $scheme;
+    https   https;
+    http    http;
+}
+
+# Access log WITHOUT the query string ($uri, not $request): API searches carry visitor names and
+# mobile numbers in the query (?q=...), which must not land in plain-text logs (CLAUDE.md rule 5).
+log_format eg_noquery '$remote_addr [$time_local] "$request_method $uri $server_protocol" '
+                      '$status $body_bytes_sent $request_time "$http_user_agent"';

@@ -12,6 +12,10 @@ dev-dist/
 .env.*
 !.env.example
 
+# Per-server config for deploy/vps/provision.sh (copy of server.env.example; R2 keys never go here)
+deploy/vps/server.env
+backup.secrets
+
 # Runtime data (uploads, logs, backups)
 var/
 *.log

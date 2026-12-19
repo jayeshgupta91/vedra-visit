@@ -1,12 +1,12 @@
 # Entry Gate: security headers of the web app (SECURITY_PLAN B3, B4).
-# Installed by setup-server.sh as /etc/nginx/snippets/entrygate-headers.conf.
+# TEMPLATE: provision.sh renders it into /etc/nginx/snippets/entrygate-headers.conf.
 #
 # WHY A SNIPPET: nginx `add_header` in a location REPLACES every add_header inherited from the
 # server block. The old config set Referrer-Policy and Permissions-Policy at server level and
 # Cache-Control in `location = /index.html`, so the HTML page (every SPA route) lost them. Now no
 # add_header is set at server level, and every location that serves the web app includes this
 # file next to its own add_header lines. The /api/ locations don't include it: the API sets its own
-# headers with helmet (only its HSTS is replaced, see nginx-entrygate-proxy.conf).
+# headers with helmet (only its HSTS is replaced, see entrygate-proxy.conf.tmpl).
 #
 # Content-Security-Policy:
 #   script-src 'self'            the build has no inline scripts (index.html loads one module,
@@ -30,9 +30,10 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 # Camera is needed for visitor photos and QR scanning; nothing else.
 add_header Permissions-Policy "camera=(self), microphone=(), geolocation=()" always;
 
-# HSTS (B4). Browsers only honour it over HTTPS (TLS ends at the provider, which forwards to us).
-# Starts at ONE DAY on purpose: if HTTPS breaks, browsers stop insisting on it within a day.
-# After a week of working HTTPS, raise to "max-age=31536000" (one year) here AND in
-# nginx-entrygate-proxy.conf. `includeSubDomains` is deliberately absent: add it only once every
-# subdomain of this host is HTTPS-only (it would cover *.visit.vedratech.com, not *.vedratech.com).
-add_header Strict-Transport-Security "max-age=86400" always;
+# HSTS (B4). Browsers only honour it over HTTPS. Value from server.env (EG_HSTS_MAX_AGE,
+# EG_HSTS_INCLUDE_SUBDOMAINS); the same value replaces helmet's in entrygate-proxy.conf.
+# Start at ONE DAY (86400) on a new server or domain: if HTTPS breaks, browsers stop insisting on
+# it within a day. After a week of working HTTPS raise it to 31536000 (one year). Add
+# includeSubDomains only once every subdomain of EG_DOMAIN is HTTPS-only (it covers
+# *.visit.example.com, not the parent domain). docs/SERVER_SECURITY.md "Open decisions".
+add_header Strict-Transport-Security "@@EG_HSTS_VALUE@@" always;

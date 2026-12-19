@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Deploys Entry Gate from the LAPTOP to the shared VPS. The server has 1 vCPU and no swap, so all
+# Deploys Entry Gate from the LAPTOP to the server. Small servers (1-2 vCPU, no swap) can't build, so all
 # compilation happens here; the server only installs production packages and runs the result.
 #
-#   build (laptop) -> package -> upload -> npm ci --omit=dev (server) -> backup -> migrate (laptop,
-#   through an SSH tunnel) -> [demo seed] -> switch -> health check -> rollback on failure
+#   build (laptop) -> package -> upload -> npm ci --omit=dev (server) -> lock the release (B14) ->
+#   backup -> migrate (laptop, through an SSH tunnel) -> [demo seed] -> switch -> health check ->
+#   rollback on failure
+#
+# Works with servers built by provision.sh in either mode (docs/SERVER_SECURITY.md): shared-edge
+# (plain HTTP behind the provider's edge) and dedicated (nginx with TLS; the health check then
+# goes to https://DOMAIN on 127.0.0.1).
 #
 # Run from the repo root in Git Bash:
 #   DOMAIN=gate.example.com bash deploy/vps/deploy.sh
@@ -43,7 +48,7 @@ fi
 
 echo "==> Preflight"
 ssh -o BatchMode=yes "$HOST" "test -f $BASE/shared/api.env && test -f $BASE/shared/migrate.env" \
-  || { echo "Server not set up: run setup-server.sh first (README.md)"; exit 1; }
+  || { echo "Server not set up: run provision.sh --apply first (README.md)"; exit 1; }
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
   echo "!!> Deploying UNCOMMITTED working-tree changes (git status is not clean)."
 fi
@@ -89,8 +94,26 @@ if ! ssh "$HOST" "runuser -l entrygate -c 'set -e; cd $REL && npm ci --omit=dev 
   exit 1
 fi
 
+echo "==> Lock the release (B14: root-owned, read-only for the API user; nginx reads only web/)"
+# Same rules as eg_lock_release in lib/common.sh. npm ci ran as entrygate (install scripts never
+# run as root); from here on a compromised API process cannot change its own code.
+ssh "$HOST" "REL=$REL bash -s" <<'LOCK'
+set -euo pipefail
+chown -R root:entrygate "$REL"
+chmod -R u=rwX,g=rX,o= "$REL"
+chmod 0751 "$REL"
+chown -R root:root "$REL/web"
+chmod -R u=rwX,go=rX "$REL/web"
+LOCK
+
 echo "==> Backup (restore point before migrating)"
-ssh "$HOST" "[ -L $BASE/current ] && /usr/local/bin/entrygate-backup || echo 'first deploy: nothing to back up'"
+# --local-only: restore points don't use up the off-server daily slots (older installs ignore it).
+if ssh "$HOST" "test -L $BASE/current"; then
+  ssh "$HOST" "/usr/local/bin/entrygate-backup --local-only" \
+    || { echo "!!> Backup failed: not migrating. The new release stays unused in $REL"; ssh "$HOST" "rm -rf $REL"; exit 1; }
+else
+  echo "    first deploy: nothing to back up"
+fi
 
 echo "==> Migrate through an SSH tunnel (Prisma CLI runs here, not on the server)"
 MIG_URL=$(ssh "$HOST" "grep -m1 '^MIGRATION_DATABASE_URL=' $BASE/shared/migrate.env | cut -d= -f2-")
@@ -136,18 +159,28 @@ as_app() { runuser -l entrygate -c "$1"; }
 PREV=""; [ -L "$BASE/current" ] && PREV=$(readlink -f "$BASE/current")
 echo "$PREV" > $BASE/previous-release
 ln -sfn "$REL" $BASE/current.tmp && mv -T $BASE/current.tmp $BASE/current
-chown -h entrygate:entrygate $BASE/current
+chown -h root:root $BASE/current   # B14: the API user can't repoint it
 as_app "cd $BASE/current/deploy/vps && pm2 startOrReload ecosystem.config.cjs --update-env && pm2 save >/dev/null"
 
-# Up to ~30 s for Nest to boot. The health check goes through Nginx (Host header) and needs db "ok".
+# Up to ~30 s for Nest to boot. The health check goes through Nginx and needs db "ok".
+# shared-edge: plain HTTP with the Host header. dedicated: port 80 redirects, so use https on
+# 127.0.0.1 (--resolve keeps the certificate check for DOMAIN).
+hc() { # path [curl args...]
+  local p=$1; shift
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" http://127.0.0.1/ || true)" = 301 ]; then
+    curl -s --resolve "$DOMAIN:443:127.0.0.1" "$@" "https://$DOMAIN$p"
+  else
+    curl -s -H "Host: $DOMAIN" "$@" "http://127.0.0.1$p"
+  fi
+}
 CODE=000
 for _ in $(seq 1 15); do
-  BODY=$(curl -s -H "Host: $DOMAIN" http://127.0.0.1/api/v1/health || true)
-  CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: $DOMAIN" http://127.0.0.1/api/v1/health || true)
+  BODY=$(hc /api/v1/health || true)
+  CODE=$(hc /api/v1/health -o /dev/null -w "%{http_code}" || true)
   [ "$CODE" = 200 ] && echo "$BODY" | grep -q '"db":"ok"' && break
   sleep 2
 done
-WEB=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: $DOMAIN" http://127.0.0.1/ || true)
+WEB=$(hc / -o /dev/null -w "%{http_code}" || true)
 if [ "$CODE" != 200 ] || [ "$WEB" != 200 ]; then
   echo "!!> Health check failed (api HTTP $CODE, web HTTP $WEB)"
   as_app "pm2 logs entrygate-api --lines 40 --nostream" || true
