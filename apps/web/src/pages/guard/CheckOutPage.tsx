@@ -7,6 +7,9 @@
  * imported lazily so the library only downloads here) or with a USB/Bluetooth scanner (it types
  * the token into the focused box and presses Enter), or find the visitor by name / mobile / badge
  * number and tap "Check out". Success plays a tone, vibrates and shows the visitor card.
+ * Before anything is typed, the list shows everyone inside (photo, type, host, badge), from the same
+ * live query as the Inside tab (`useInside`), with skeleton rows while it loads; typing 2+
+ * characters switches to the server search.
  * Governing permission: visit.checkout (route). Uses `POST /visits/checkout`.
  *
  * "Met host" (ADR-050): each search result shows "Met host · 11:42" or "Not met yet", and the
@@ -24,13 +27,13 @@
  * copy by name or badge number, so a visitor can still be chosen and queued.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Empty, Flex, Input, Typography, theme } from 'antd';
+import { Alert, Button, Card, Empty, Flex, Input, Skeleton, Typography, theme } from 'antd';
 import { CameraOutlined, CheckCircleFilled, ScanOutlined, SearchOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { PageHeader } from '@/components/PageHeader';
 import { ApiRequestError, isConnectionError } from '@/api/client';
-import { useCheckout, useVisit, useVisitList } from '@/api/visits';
+import { useCheckout, useInside, useVisit, useVisitList } from '@/api/visits';
 import { useConfig } from '@/config/appConfig';
 import { HostMetTag } from '@/features/visit/HostMet';
 import { needsMetWarning } from '@/features/visit/hostMetModel';
@@ -83,22 +86,29 @@ export default function CheckOutPage() {
     const id = setTimeout(() => setQ(search.trim()), 300);
     return () => clearTimeout(id);
   }, [search]);
-  const results = useVisitList({ status: 'CHECKED_IN', q }, q.length >= 2);
-  // Search cannot reach the server: look in the saved "Inside now" copy instead (names + badge only).
+  const searching = q.length >= 2;
+  const results = useVisitList({ status: 'CHECKED_IN', q }, searching);
+  // Nothing typed: everyone inside, from the Inside tab's live query (shared cache, polled).
+  const inside = useInside();
+  const list = searching ? results : inside;
+  // The server cannot be reached: use the saved "Inside now" copy instead (names + badge only).
   const savedCopy = useInsideCopy();
   const queue = useCheckoutQueue();
-  const searchOffline = q.length >= 2 && results.isError && isConnectionError(results.error);
+  const searchOffline = list.isError && isConnectionError(list.error);
   const offlineMatches = useMemo(() => {
     if (!searchOffline || !savedCopy) return [];
-    const needle = q.toLowerCase();
+    const needle = searching ? q.toLowerCase() : '';
     // Someone already queued for check-out is no longer "inside" from the guard's point of view.
     const queued = new Set(queue.items.filter((i) => i.kind === 'visit').map((i) => i.ref));
     return savedCopy.rows.filter(
       (r) =>
         !queued.has(r.id) &&
-        (r.fullName.toLowerCase().includes(needle) || (r.badgeNo ?? '').toLowerCase() === needle),
+        (needle === '' ||
+          r.fullName.toLowerCase().includes(needle) ||
+          (r.badgeNo ?? '').toLowerCase() === needle),
     );
-  }, [searchOffline, savedCopy, q, queue.items]);
+  }, [searchOffline, savedCopy, searching, q, queue.items]);
+  const rows = searchOffline ? [] : (list.data ?? []);
 
   const run = useCallback(
     (body: { qrToken: string } | { visitId: string }, badgeNo?: string | null) => {
@@ -400,10 +410,31 @@ export default function CheckOutPage() {
                     </Button>
                   </Flex>
                 ))}
-              {!searchOffline && q.length >= 2 && results.data?.length === 0 && (
-                <Empty description={t('checkout.noMatch')} />
+              {!searchOffline && list.isLoading && (
+                <Flex vertical gap={8} aria-busy="true" aria-label={t('common.loading')}>
+                  {[0, 1, 2].map((i) => (
+                    <Flex key={i} gap={12} align="center" style={rowStyle}>
+                      <Skeleton.Avatar active size={48} />
+                      <Skeleton
+                        active
+                        title={{ width: '50%' }}
+                        paragraph={{ rows: 1, width: '80%' }}
+                      />
+                    </Flex>
+                  ))}
+                </Flex>
               )}
-              {(q.length >= 2 && !searchOffline ? (results.data ?? []) : []).map((v) => (
+              {!searchOffline && !list.isLoading && list.data && (
+                <Typography.Text type="secondary">
+                  {searching
+                    ? t('checkout.matches', { count: rows.length })
+                    : t('checkout.insideCount', { count: rows.length })}
+                </Typography.Text>
+              )}
+              {!searchOffline && list.data?.length === 0 && (
+                <Empty description={t(searching ? 'checkout.noMatch' : 'checkout.nobodyInside')} />
+              )}
+              {rows.map((v) => (
                 <Flex key={v.id} gap={12} align="center" style={rowStyle}>
                   <VisitorAvatar
                     fileId={v.visitor.photoFileId}
