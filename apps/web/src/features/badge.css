@@ -3,7 +3,7 @@
  * On screen the badge is a 380 px card: big centred photo, name, host, a facts grid and the QR.
  * When printing, everything except the badge is hidden and the badge fills the page width up to
  * A6 width (97 mm), which suits A6 (105x148 mm) and 80 mm roll printers, and stays A6-sized and
- * centred on A4. Print sizes are in mm / % (never fixed px) so
+ * centred on A4, where it is scaled up to fill the top half of the sheet. Print sizes are in mm / % (never fixed px) so
  * the pass scales with the page width, and the hero turns into a photo-left row so the whole
  * pass (about 115 mm tall on A6) stays on ONE page.
  */
@@ -116,5 +116,17 @@
 
   body {
     background: #fff !important;
+  }
+}
+
+/*
+ * Wide paper (A4 / Letter: printable width > 150 mm). The A6-sized pass looked small in a corner,
+ * so it is scaled up 1.2x to about 116 x 138 mm: it fills the TOP HALF of the sheet (A4 half =
+ * 148 mm high) and can be cut or folded off. `zoom` scales every mm size inside the pass at once.
+ * A6 pages and 80 mm rolls are narrower than 150 mm and are not affected.
+ */
+@media print and (min-width: 150mm) {
+  .eg-badge-print {
+    zoom: 1.2;
   }
 }
