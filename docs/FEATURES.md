@@ -2,7 +2,7 @@
 
 > **What this file is:** the single place to learn **what the product does today and where each feature lives** (screens, API, config keys, permissions, audit actions, files, status).
 > **Keep it current:** when you add, change or remove a feature, update this file **in the same task** (plus SYSTEM_DESIGN, PROGRESS and an ADR as needed; see §10).
-> **Verified against code on 2026-12-20 (commit 3a5bfb6).** Method: every row was checked against the committed code (`git show HEAD:<path>`; uncommitted work was not verified): web routes against `apps/web/src/app/routes.tsx` and the page files; API endpoints and their permission decorators against every controller under `apps/api/src/modules`; §7 regenerated from `CONFIG_REGISTRY` (41 keys, identical); §8 compared with `permissions.ts` at HEAD; audit action names against `enums.ts` and grepped in `apps/api/src` to confirm they are written; file paths checked to exist; numeric limits (rate limits, SSE caps, retention, import caps) spot-checked in the code. Each row ends with `Verified: ✔ code` (all claims found) or `⚠ partial` (what was corrected or not found is stated). Rows for work that is uncommitted or not yet built (H5, §4, §5) are intentionally not verified.
+> **Verified against code on 2026-12-20 (commit 3a5bfb6).** Method: every row was checked against the committed code (`git show HEAD:<path>`; uncommitted work was not verified): web routes against `apps/web/src/app/routes.tsx` and the page files; API endpoints and their permission decorators against every controller under `apps/api/src/modules`; §7 regenerated from `CONFIG_REGISTRY` (41 keys, identical); §8 compared with `permissions.ts` at HEAD; audit action names against `enums.ts` and grepped in `apps/api/src` to confirm they are written; file paths checked to exist; numeric limits (rate limits, SSE caps, retention, import caps) spot-checked in the code. Each row ends with `Verified: ✔ code` (all claims found) or `⚠ partial` (what was corrected or not found is stated). Rows for work that is uncommitted or not yet built (H5, §5) are intentionally not verified. **Update 2026-12-20:** G15, H6, R5, §4 and the §7 row `visit.hostConfirmsMeeting` were written from the "Met host" code as built (ADR-050) and checked against it before commit.
 > Last generated from code and docs: 2026-12-20. Config-key and permission tables (§7, §8) come from `packages/shared/src/config/registry.ts` and `permissions.ts`; if they disagree with this file, the code wins: fix this file.
 
 | Need | Read |
@@ -74,7 +74,7 @@ Conventions in the tables: **Web** = route / main file under `apps/web/src`; **A
 | G12 | **Pending approval screen + "Call host"** | Guard waits on the visit; after N seconds a "Call host" button (host phone) appears; shows watchlist ALERT. | Guard | `features/gate/CallHostPrompt.tsx`, `VisitStatusPage.tsx` | `GET /visits/pending`, `GET /visits/:id` | `approval.callHostAfterSeconds` (default 60) | `visit.view` | none | Done | ✔ code |
 | G13 | **Override (admit without approval)** | Let a visitor in when approval is pending or timed out; reason required. `visit.override` is not granted to guards by default, but the route also lets `visit.checkin` through so a guard can admit after a `GUARD_OVERRIDE` final timeout; the service refuses (403) a gate user in every other case. | Security admin, admin; guard only after a policy `GUARD_OVERRIDE` timeout | VisitStatusPage action | `POST /visits/:id/override` | `approval.defaultTimeoutMinutes` | `visit.override` (or `visit.checkin` for the timeout case) | `VISIT.OVERRIDDEN` | Done | ⚠ partial: permission corrected (guard can admit after GUARD_OVERRIDE timeout) |
 | G14 | **Offline handling** | Offline check-out queue (IndexedDB, retried on reconnect, keeps the real time within `visit.offlineCheckoutMaxHours`); offline "evacuation" list of people inside; clear messages for offline/timeouts. | Guard | `features/OfflineEvacuation.tsx`, `EmergencyList.tsx`, `api/client.ts`, `sw.ts` | `POST /visits/checkout` | `visit.offlineCheckoutMaxHours` (24) | `visit.checkout` | `VISIT.CHECKED_OUT` | Partial. Offline check-out and the evacuation list only; check-in needs the server (approval, badge numbers; ADR-028, ADR-031). Not verified in a real browser in this review | ⚠ partial: code present, behaviour not run in a browser |
-| G15 | **Host confirms meeting ("Met host")** | See §4 (planned). | Host, guard | – | – | – | – | – | **Planned** | not verified (planned) |
+| G15 | **Host confirms meeting ("Met host"), gate side** | Guard sees **"Met host · 11:42"** or **"Not met yet"** on every Inside now row, on check-out search results and in the visit drawer ("Met host" row); live via SSE `visit.updated` (poll fallback). Check-out of a visitor not marked met shows a **warning** ("Host has not confirmed the meeting" in the two-tap confirm state on Inside now; "Host had not confirmed the meeting." on the check-out done card, which is also where a QR-scanned visitor's warning shows). Never blocks; the offline queue is unchanged. Details §4. | Guard | `pages/guard/InsideNowPage.tsx`, `pages/guard/CheckOutPage.tsx`, `features/visit/VisitDetailDrawer.tsx`, `features/visit/HostMet.tsx` (`HostMetTag`), `features/visit/hostMetModel.ts` | `VisitSummary.hostMetAt` on `GET /visits/inside`, `GET /visits`, `GET /visits/:id`, `POST /visits/checkout` (visits) | `visit.hostConfirmsMeeting` (default **true**, TENANT/SITE; off = field absent, nothing shown) | `visit.view` | (reads only) | Done (ADR-050) | ✔ code (built 2026-12-20; `visits.int-spec.ts` "met host", `InsideNowPage.spec.tsx`, `CheckOutPage.spec.tsx`) |
 
 ### 3.2 Host
 
@@ -85,7 +85,7 @@ Conventions in the tables: **Web** = route / main file under `apps/web/src`; **A
 | H3 | **Invites (pre-registration)** | Host pre-registers visitors (one or several people, date/time) so the gate expects them; edit, cancel an invite or one person; auto-approve on arrival (optional). No public self-fill link (ADR-038). | `/host/invites`, `/host/invites/new`; `pages/host/MyInvitesPage.tsx`, `NewInvitePage.tsx`, `features/invites/*` | `POST /invites`, `GET /invites/mine`, `GET /invites/:id`, `PUT /invites/:id`, `POST /invites/:id/cancel`, `POST /invites/:id/visitors/:visitId/cancel` (invites) | `invite.enabled`, `invite.autoApprove`, `invite.maxDaysAhead`, `invite.maxVisitorsPerInvite`, `invite.arrivalEarlyMinutes`, `invite.arrivalLateMinutes` | `invite.create` | `INVITE.CREATED/UPDATED/CANCELLED/VISITOR_CANCELLED/COMPLETED/EXPIRED` | Done | ✔ code |
 | H4 | **Push notifications + inbox** | Web Push (VAPID) subscription per device (max 10), in-app notification inbox, test push, readiness check for admins. | `pages/host/HostSettingsPage.tsx`, `features/push/*`, `features/notifications/*`, `sw.ts` | `GET /push/public-key`, `GET/POST/DELETE /push/subscriptions`, `POST /push/test`, `GET /notifications`, `POST /notifications/read-all`, `POST /notifications/:id/read`, `GET /admin/push/readiness` (notifications; needs `user.manage` or `config.manage`) | `notify.retentionDays`; env `VAPID_*` | any signed-in user (readiness: `user.manage` or `config.manage`) | `NOTIFY.DEVICE_SUBSCRIBED/UNSUBSCRIBED/TEST_REQUESTED/MARKED_READ/SENT/FAILED` | Done. Limit: iPhone needs the app installed to the Home Screen; push only works over HTTPS | ✔ code (readiness permission added) |
 | H5 | **Host sees full visitor mobile** | Hosts, admins, security, auditors see complete visitor mobile numbers; guards do not. | host/admin screens, reports | `apps/api/src/common/privacy/pii.ts` (`visits.service.ts`, `reports.service.ts`) | none | `visitor.mobile_view` | none | **In progress** (ADR-049; code uncommitted in the working tree, ADR-049 text not yet in DECISIONS.md at the time of writing) | not verified (in progress, uncommitted) |
-| H6 | **Host confirms meeting** | See §4. | `/host` My visitors | – | – | – | – | **Planned** | not verified (planned) |
+| H6 | **Host confirms meeting ("Mark as met")** | On **My visitors**, each of the host's visitors who is inside gets a big one-tap **"Mark as met"** (no note); afterwards "Met at 11:42". Only the visit's own host may mark it (admins and other hosts: 403 `NOT_YOUR_VISIT`), only while CHECKED_IN (409), once (a repeat is a 200 no-op). The time and the host's user are stored. No push-notification action (the worker holds no token, so it could only open the app; the arrival push already does). Details §4. | `/host`; `pages/host/MyVisitorsPage.tsx`, `features/ring/PendingCard.tsx`, `features/visit/HostMet.tsx` (`MarkMetButton`), `api/hostMet.ts` | `POST /visits/:id/met` (visits) | `visit.hostConfirmsMeeting` (403 `HOST_MEET_DISABLED` when off) | `approval.decide` + own visit | `VISIT.HOST_MET` (`meta.minutesAfterCheckIn`) | Done (ADR-050) | ✔ code (built 2026-12-20; `visits.int-spec.ts` "met host", `HostMet.spec.tsx`) |
 
 ### 3.3 Admin and Config Studio (`/admin`)
 
@@ -119,7 +119,7 @@ Config Studio is one page, `/admin/config` (`pages/admin/ConfigStudioPage.tsx`, 
 | R2 | **Reports** | Summary for a date range (max 366 days): total visits, unique visitors, average duration, by type, by day, by hour, top hosts; visitor register table. | `/admin/reports`; `pages/admin/ReportsPage.tsx` | `GET /reports/summary` (reports) | – | `report.view` | none | Done | ✔ code |
 | R3 | **Excel/CSV export** | Streamed visitor-register export (batches, one heavy job per tenant). Full mobile numbers only with `visitor.mobile_view` (not yet in committed code, see H5). | Reports page Export | `GET /reports/export` | – | `report.export` | `DATA_ACCESS.REPORT_EXPORTED` | Done | ✔ code |
 | R4 | **Saved reports** | Save and reuse report filters. | `features/admin7/SavedReportsBar.tsx` | `GET/POST /reports/saved`, `PUT/DELETE /reports/saved/:id` | – | `report.view` | `ADMIN.SAVED_REPORT_*` | Done | ✔ code |
-| R5 | **Met-host column in reports** | See §4. | – | – | – | – | – | Planned | not verified (planned) |
+| R5 | **Met-host column in reports** | The visitor-register export has a last column **"Met host"**: the time the host confirmed (site time, `HH:mm`), blank = not confirmed. The column is always present (blank when the setting is off). Not in the on-screen summary or dashboard. | Reports page Export | `GET /reports/export` (reports) | – | `report.export` | (part of `DATA_ACCESS.REPORT_EXPORTED`) | Done (ADR-050) | ✔ code (built 2026-12-20; `visits.int-spec.ts` "puts the met time in the register export") |
 
 ### 3.5 Audit
 
@@ -209,21 +209,22 @@ Open owner decisions: shared-server approval for ufw/sshd/fail2ban, provider pro
 
 ---
 
-## 4. Planned: "Host confirms meeting" (Met host)
+## 4. Built: "Host confirms meeting" (Met host), ADR-050
 
-**Verified: n/a (planned).** Checked that no code exists yet: no `visit.hostMeetingConfirm` key in the registry and no `VISIT.HOST_MET` action in `enums.ts`.
+**Verified: ✔ code** (built 2026-12-20; see G15, H6, R5 for files and tests).
 
-Client requirement: the visitor meets the host; the host marks it in the app; the guard can see it. **Status: Planned (owner decisions recorded, no code yet).**
+Client requirement: the visitor meets the host; the host marks it in the app; the guard can see it.
 
-| Decision | Answer |
+| Decision | As built |
 |---|---|
-| Who marks | The **host only** (the visit's host), from **My visitors**, one tap, **no note**. The time (and who) is recorded. |
-| Where the guard sees it | **Met / Not met**, live, on **Inside now**, the **visit details** drawer and the **check-out** screen. |
-| Check-out when not met | A **warning** is shown; check-out is **not blocked**. |
-| Setting | Config key (to add via `add-config-key`), **on by default**, per tenant / site (name proposal: `visit.hostMeetingConfirm`). When off the button and the indicators are hidden. |
-| Audit | A new audited action on the visit timeline (name proposal `VISIT.HOST_MET`), same transaction. |
-| Reports | Show met / not met (and time) in the visitor register and exports. |
-| Open design points | New nullable columns on `visits` (e.g. `host_met_at`, `host_met_by`) → `db-change` skill; permission reuse (`approval.decide` or a new one); live update through SSE; Hindi labels. |
+| Who marks | Only the **visit's own host** (the employee linked to the caller's user), from **My visitors**, one tap, **no note**. Admins and other hosts get 403 `NOT_YOUR_VISIT`; guards have no `approval.decide` (403). `visits.host_met_at` + `visits.host_met_by` (user) are recorded. |
+| When | Only while the visit is **CHECKED_IN** (409 `INVALID_STATE` before check-in or after check-out). Set once; a repeat answers 200 with the unchanged visit and writes nothing. No undo. |
+| Where the guard sees it | **Met / Not met yet**, live, on **Inside now**, the **visit details** drawer, and **check-out** (search results and the done card). |
+| Check-out when not met | A **warning**; check-out is **not blocked** (two-tap confirm on Inside now shows it; the check-out page shows it on the done card). Offline queued check-out unaffected. |
+| Setting | `visit.hostConfirmsMeeting` (boolean, **default true**, TENANT / SITE). Off: the API leaves `hostMetAt` out of every visit summary (so no button, status or warning) and refuses `POST /visits/:id/met` with 403 `HOST_MEET_DISABLED`. |
+| Audit | `VISIT.HOST_MET` on the visit timeline, same transaction, `meta.minutesAfterCheckIn` only (no personal data). SSE `visit.updated` after commit. |
+| Reports | "Met host" column (time) in the visitor-register export; time also in the visit drawer. Dashboard: not added. |
+| Not done | Push-notification "Mark as met" action (the service worker holds no token, so the button could only open the app); undo; a note. |
 
 ---
 
@@ -261,7 +262,7 @@ Client requirement: the visitor meets the host; the host marks it in the app; th
 
 ---
 
-## 7. Config keys index (41 registry keys) — Verified: ✔ code (regenerated from `CONFIG_REGISTRY`, identical)
+## 7. Config keys index (42 registry keys) — Verified: ✔ code (regenerated from `CONFIG_REGISTRY`, identical; `visit.hostConfirmsMeeting` added 2026-12-20)
 
 Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resolution order GATE → SITE → VISITOR_TYPE → ROLE → TENANT → default. `null` default = "not set / use the lower-level value". Never rename a key that may have overrides.
 
@@ -270,6 +271,7 @@ Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resol
 | `visit.requiresApproval` | Visits | `null` | TENANT, SITE, GATE | Force host approval on or off at this level. "Use visitor type setting" keeps each type’s own choice. |
 | `visit.photoRequired` | Visits | `null` | TENANT, SITE, GATE | Force the photo step to be required or optional at this level. "Use visitor type setting" keeps each type’s own choice. |
 | `visit.consentCheckbox` | Visits | `false` | TENANT, SITE, GATE | On: the guard must tick "The visitor agrees" below the privacy notice. Off: the notice is shown without a tick box and continuing counts as accepting it. Either way the visit records which notice was shown and when. |
+| `visit.hostConfirmsMeeting` | Visits | `true` | TENANT, SITE | On: hosts get a "Mark as met" button for visitors who are inside, and guards see "Met host" or "Not met yet" on Inside now, the visit details and check-out (check-out still works, with a warning). Off: no button and no status. |
 | `visit.maxDurationMinutes` | Visits | `null` | TENANT, SITE, GATE | After this the visit is flagged as overstay. Empty = use the visitor type’s own maximum. |
 | `visit.overstayGraceMinutes` | Visits | `0` | TENANT, SITE | Extra minutes after the expected check-out time before a visitor is shown as overstaying. |
 | `visit.checkoutUndoSeconds` | Visits | `120` | TENANT, SITE, GATE | How long after a check-out the guard can take it back (a reason is required and recorded). 0 = no undo. |
