@@ -14,7 +14,10 @@
 #     which deploys delete), /var/backups/entrygate
 #   - /srv/entrygate/shared/api.env (runtime secrets, 600 entrygate)
 #   - /srv/entrygate/shared/migrate.env (owner password, 600 ROOT: the API user can't read it)
-#   - backup cron (04:00, root) and the Nginx site
+#   - backup cron (04:00, root) and the Nginx site with its security files (SECURITY_PLAN B2-B4,
+#     B7, B8): /etc/nginx/conf.d/entrygate-limits.conf (eg_* rate/connection zones) and
+#     /etc/nginx/snippets/entrygate-{headers,proxy}.conf
+# Host hardening (firewall, sshd, fail2ban, updates) is NOT done here: harden-server.sh, opt-in.
 # It does NOT install the app: that is deploy.sh (run on the laptop).
 set -euo pipefail
 
@@ -39,6 +42,13 @@ NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0
 [ "$NODE_MAJOR" -ge 22 ] || { echo "Node $(node -v 2>/dev/null || echo missing) found; Entry Gate needs Node >= 22"; exit 1; }
 command -v pm2 >/dev/null || { echo "pm2 not found (cozyinvites installs it globally)"; exit 1; }
 [ -f /etc/nginx/conf.d/cozy-common.conf ] || echo "!!> /etc/nginx/conf.d/cozy-common.conf missing: \$cozy_proto and real-IP handling come from it"
+# SECURITY_PLAN B1: every per-IP limit and the audit IP trust cozy-common.conf's real_ip settings.
+# Trusting every address would let any client pick its own IP with one header. Only warn: the
+# file belongs to cozyinvites and the provider's proxy ranges must come from the provider.
+if grep -qE '^\s*set_real_ip_from\s+(0\.0\.0\.0/0|::/0|all)\s*;' /etc/nginx/conf.d/cozy-common.conf 2>/dev/null; then
+  echo "!!> cozy-common.conf trusts EVERY address for the real client IP (set_real_ip_from 0.0.0.0/0 or ::/0)."
+  echo "    Clients can spoof their IP and bypass the per-IP rate limits. See README.md 'Trusted proxy check'."
+fi
 
 echo "==> User and folders"
 id "$APP_USER" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$APP_USER"
@@ -125,14 +135,25 @@ echo "0 4 * * * root /usr/local/bin/entrygate-backup >/dev/null" > /etc/cron.d/e
 echo "==> Nginx site"
 BK=/root/nginx-backup-entrygate-$(date +%Y%m%d-%H%M%S); mkdir -p "$BK"
 cp -a /etc/nginx/sites-available /etc/nginx/sites-enabled "$BK/"
+for f in /etc/nginx/conf.d/entrygate-limits.conf /etc/nginx/snippets/entrygate-headers.conf /etc/nginx/snippets/entrygate-proxy.conf; do
+  if [ -f "$f" ]; then cp -a "$f" "$BK/"; fi
+done
+# Security files (SECURITY_PLAN B2-B4): the eg_* limit zones at http level, and the header and
+# proxy snippets every entrygate location includes. They affect only the entrygate site.
+install -d -m 755 /etc/nginx/snippets
+install -m 644 "$HERE/nginx-entrygate-limits.conf" /etc/nginx/conf.d/entrygate-limits.conf
+install -m 644 "$HERE/nginx-entrygate-headers.conf" /etc/nginx/snippets/entrygate-headers.conf
+install -m 644 "$HERE/nginx-entrygate-proxy.conf" /etc/nginx/snippets/entrygate-proxy.conf
 sed "s/__DOMAIN__/$DOMAIN/g" "$HERE/nginx-entrygate.conf" > /etc/nginx/sites-available/entrygate
 ln -sfn /etc/nginx/sites-available/entrygate /etc/nginx/sites-enabled/entrygate
 if nginx -t 2>/dev/null; then
   systemctl reload nginx
 else
   nginx -t || true
-  echo "Nginx test failed: removing the entrygate site (backup in $BK)"
-  rm -f /etc/nginx/sites-enabled/entrygate /etc/nginx/sites-available/entrygate
+  echo "Nginx test failed: removing the entrygate site and its security files (backup in $BK)"
+  rm -f /etc/nginx/sites-enabled/entrygate /etc/nginx/sites-available/entrygate \
+    /etc/nginx/conf.d/entrygate-limits.conf /etc/nginx/snippets/entrygate-headers.conf \
+    /etc/nginx/snippets/entrygate-proxy.conf
   systemctl reload nginx; exit 1
 fi
 
