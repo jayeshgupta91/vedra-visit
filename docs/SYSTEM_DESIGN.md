@@ -321,12 +321,13 @@ Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_en
 | `badge.numberFormat` | pattern: `{SITE}`, date tokens, one `{SEQ:4..6}` | `{SITE}-{YYMMDD}-{SEQ:4}` | TENANT, SITE |
 | `badge.signatureLines` | boolean: print blank visitor + employee signature lines on the pass (signed by hand) | `true` | TENANT, SITE |
 | `live.sseEnabled` · `live.pollSeconds` | boolean · 3–120 | true · 5 | TENANT |
-| `auth.lockout.maxAttempts` · `auth.lockout.minutes` | 3–20 · 1–1440 | 5 · 15 | TENANT |
+| `auth.lockout.maxAttempts` · `auth.lockout.maxDelayMinutes` | 3–20 (attempt number from which each try waits longer) · 1–60 (cap of the growing delay; replaced `auth.lockout.minutes`, ADR-047) | 5 · 5 | TENANT |
 | `auth.sessionDays` | 1–90 (refresh-token lifetime; resolved for the user's role at login and on every refresh rotation, ADR-038 addendum) | 7 | TENANT, ROLE |
+| `auth.sessionMaxDays` | 1–365 (absolute session lifetime since the password was entered, however often it is refreshed; ADR-047) | 30 (GUARD role: 90, a ROLE override created by the seed and the `session_max_age` migration) | TENANT, ROLE |
 | `auth.password.minLength` | 10–64 (raises the schema floor) | 10 | TENANT |
 | `retention.imageDays` · `retention.visitAnonymiseDays` | 1–3650 · 30–3650 | 90 · 365 | TENANT, VISITOR_TYPE |
 | `audit.retentionDays` | 365–3650 | 1095 | TENANT |
-| `branding.appName` · `branding.logoUrl` · `branding.primaryColor` | text · https or /path · #RRGGBB | Vedra Visit · `/brand/vedra-mark.svg` · `#1d4ed8` | TENANT (colour also SITE) |
+| `branding.appName` · `branding.logoUrl` · `branding.primaryColor` | text · same-site image path only (`/brand/x.svg`; no external URLs, ADR-047) · #RRGGBB | Vedra Visit · `/brand/vedra-mark.svg` · `#1d4ed8` | TENANT (colour also SITE) |
 | `i18n.defaultLocale` · `i18n.enabledLocales` | en / hi | en · [en, hi] | TENANT, SITE (+GATE for default) |
 | `pwa.guardAutoUpdateIdleMinutes` | 0–60 | 2 | TENANT |
 | `integrations.webhookSigningSecret` | secret (encrypted, never returned) | null | TENANT |
@@ -453,9 +454,11 @@ users                id, name, phone? (10 digits, normalised), email? (lowercase
 employees            id, code, name, phone?, email?, department? (free text, still what the API uses),
                      department_item_id? (→ lookup_items DEPARTMENT; built, not yet populated),
                      manager_id?, site_id, is_active   UNIQUE(tenant_id, code)  ← hosts
-refresh_tokens       id, user_id, token_hash UNIQUE (HMAC-SHA256 keyed with JWT_REFRESH_SECRET), family_id, expires_at, revoked_at?,
+refresh_tokens       id, user_id, token_hash UNIQUE (HMAC-SHA256 keyed with JWT_REFRESH_SECRET), family_id,
+                     session_started_at (login time, copied on rotation; ADR-047), expires_at, revoked_at?,
                      replaced_by_id?, created_ip?, user_agent?, device_id?, created_at   (no updated_at)
-                     ← rotation; reuse of a rotated token revokes the whole family (30 s grace, ADR-019)
+                     ← rotation; reuse of a rotated token revokes the whole family (30 s grace, ADR-019);
+                       refresh refused after `auth.sessionMaxDays` since session_started_at
 push_subscriptions   id, user_id (CASCADE), endpoint UNIQUE (https), p256dh, auth, user_agent?, device_id?,
                      last_seen_at, last_ok_at?, failed_count   INDEX(tenant_id, user_id)   (built, Step 5)
 
@@ -662,7 +665,7 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 
 | Method | Path | Auth | Request | Success | Errors |
 |---|---|---|---|---|---|
-| POST | /auth/login | public, rate-limited | `{ login, password, tenantSlug? }`: `login` is an email (has "@", lower-cased) or a mobile number (normalised to 10 digits: +91 / 91 / 0, spaces, dashes). The old field `email` is still accepted (ADR-041) | 200 `{ accessToken, expiresIn: 900, user }` + `eg_refresh` cookie | 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED (the email or mobile exists in several tenants and the password matched one: retry with `tenantSlug`; tenants are never listed; ADR-015, ADR-041), 423 ACCOUNT_LOCKED (`details.retryAfterSeconds`), 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`) |
+| POST | /auth/login | public, rate-limited | `{ login, password, tenantSlug? }`: `login` is an email (has "@", lower-cased) or a mobile number (normalised to 10 digits: +91 / 91 / 0, spaces, dashes). The old field `email` is still accepted (ADR-041) | 200 `{ accessToken, expiresIn: 900, user }` + `eg_refresh` cookie | 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED (the email or mobile exists in several tenants and the password matched one: retry with `tenantSlug`; tenants are never listed; ADR-015, ADR-041), 429 LOGIN_DELAYED (too many wrong passwords in a row: `details.retryAfterSeconds`, `Retry-After`; replaced 423 ACCOUNT_LOCKED, ADR-047), 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`) |
 | POST | /auth/refresh | public (cookie), rate-limited | cookie `eg_refresh` | as login; the cookie is rotated | 401 UNAUTHENTICATED (missing/unknown/expired/revoked/reused token; the cookie is cleared; a 5xx keeps it), 403 FORBIDDEN_ORIGIN (cross-site, ADR-045), 429. A rotated token replayed within 30 s while its successor is unused gets that same successor (ADR-019) |
 | POST | /auth/logout | public (cookie), rate-limited | cookie `eg_refresh` | 204, cookie cleared; idempotent | 403 FORBIDDEN_ORIGIN, 429 |
 | GET | /me | bearer | | 200 `user` | 401 UNAUTHENTICATED |
@@ -672,9 +675,9 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 - `user` and the schemas: `packages/shared/src/contracts/auth.ts`, `contracts/audit.ts`; error codes: `contracts/errors.ts`.
 - Access token: HS256 JWT, 15 min, claims `sub, tid, rol, sid` (ADR-017). Every non-`@Public()` route needs `Authorization: Bearer`; permissions are re-read from the DB per request, and a revoked session (logout, reuse) invalidates its access tokens immediately.
 - Cookie `eg_refresh`: httpOnly, SameSite=Strict, `Path=/api/v1/auth`, Secure except plain-http development, 7 days sliding. Reusing a rotated refresh token revokes the whole session (`SECURITY.REFRESH_TOKEN_REUSED`, recorded when it revoked something; later replays of the dead session are not recorded again).
-- Lockout: 5 consecutive failures lock the account for 15 minutes (423 even with the right secret). Each attempt is counted atomically before the secret is verified, so a parallel burst gets at most 5 verifications that can lead to a session; attempts above the limit fail and lock whatever the secret (ADR-030). Rate limits (ADR-045): login 10/min per IP and 10/min per login identifier, refresh 120/min and logout 30/min per IP (constants in `auth.constants.ts`, `AUTH_LIMITS`), plus the general per-IP/per-user limit on every route. The lockout values are config keys (`auth.lockout.*`).
+- Wrong passwords (ADR-047, replaces the lock of ADR-030): the account is never locked. Each attempt is counted atomically before the secret is verified; from the 5th in a row (`auth.lockout.maxAttempts`) the same statement sets a wait for the next try of 1 s, 2 s, 4 s … up to `auth.lockout.maxDelayMinutes` (default 5). During the wait attempts are refused unverified with 429 `LOGIN_DELAYED` (`retryAfterSeconds`), except one verified try from a client (IP) that has not tried this sign-in without success (bounded in-memory registry, HMAC keys), so the real guard still gets in while an attacker waits. A success or an admin unlock resets it. Audit: `AUTH.LOGIN_FAILED` per verified failure, `AUTH.LOGIN_DELAYED` once per episode, refused attempts once per account per 10 min. Sessions end `auth.sessionMaxDays` (30; guards 90) after the password was entered, however often they are refreshed (`AUTH.SESSION_REVOKED`, reason `SESSION_MAX_AGE`). Rate limits (ADR-045): login 10/min per IP and 10/min per login identifier, refresh 120/min and logout 30/min per IP (constants in `auth.constants.ts`, `AUTH_LIMITS`), plus the general per-IP/per-user limit on every route. The lockout values are config keys (`auth.lockout.*`).
 - Optional request headers on every route: `x-request-id` (echoed; correlates audit rows), `x-device-id` (installed PWA id), `x-gate-id` (gate of a guard device; must belong to the user's tenant and sites, else 403 GATE_NOT_ALLOWED, audited).
-- Audit events: `AUTH.LOGGED_IN`, `AUTH.LOGIN_FAILED` (FAILED; DENIED when locked or ambiguous), `AUTH.ACCOUNT_LOCKED`, `AUTH.LOGGED_OUT`, `AUTH.SESSION_REVOKED`, `SECURITY.PERMISSION_DENIED`, `SECURITY.RATE_LIMITED`, `SECURITY.REFRESH_TOKEN_REUSED`, `SYSTEM.APP_STARTED`, `SYSTEM.AUDIT_CHAIN_VERIFIED`. Login method goes in `meta.method`; secrets and emails are never recorded.
+- Audit events: `AUTH.LOGGED_IN`, `AUTH.LOGIN_FAILED` (FAILED; DENIED when refused during a wait, deduplicated, or ambiguous), `AUTH.LOGIN_DELAYED` (once per episode; `AUTH.ACCOUNT_LOCKED` only in rows before ADR-047), `AUTH.LOGGED_OUT`, `AUTH.SESSION_REVOKED` (also reason `SESSION_MAX_AGE`), `SECURITY.PERMISSION_DENIED`, `SECURITY.RATE_LIMITED`, `SECURITY.REFRESH_TOKEN_REUSED`, `SYSTEM.APP_STARTED`, `SYSTEM.AUDIT_CHAIN_VERIFIED`. Login method goes in `meta.method`; secrets and emails are never recorded.
 
 ### 8.2 Visit journey endpoints (implemented, demo track D2)
 
@@ -940,22 +943,23 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 
 | Concern | Control |
 |---|---|
-| Authentication | argon2id for passwords; lockout after repeated failures (`auth.lockout.*`); JWT 15 min + rotating refresh cookie (httpOnly, Secure, SameSite=Strict); auth rate limits: login 10/min per IP and 10/min per account (HMAC of the identifier), refresh 120/min, logout 30/min per IP (ADR-045) |
+| Authentication | argon2id for passwords; growing delay after repeated wrong passwords, never a lock, with one try for a client that has not failed (`auth.lockout.*`, 429 `LOGIN_DELAYED`, ADR-047); JWT 15 min + rotating refresh cookie (httpOnly, Secure, SameSite=Strict) with an absolute session lifetime (`auth.sessionMaxDays`, 30 days, guards 90); auth rate limits: login 10/min per IP and 10/min per account (HMAC of the identifier; only clients that already failed count), refresh 120/min, logout 30/min per IP (ADR-045) |
 | Rate limiting | Every route: 1200/min per client IP (before authentication) and 600/min per user (`RATE_LIMIT_*` env; `GET /health` exempt); 429 `RATE_LIMITED` + `Retry-After`, audited `SECURITY.RATE_LIMITED` once per key per window. All stores in memory and bounded (20 000 keys). nginx adds 20 r/s per address (burst 100), login 10/min, 100 connections (ADR-045, ADR-046) |
 | CSRF | Refresh/logout accept only `Sec-Fetch-Site: same-origin` or `Origin` = WEB_ORIGIN (or no browser headers at all); otherwise 403 `FORBIDDEN_ORIGIN`, audited (ADR-045) |
 | Capacity | Photo decoding: 24 MP max (checked from the header before decoding), at most 2 at once, else 503 `SERVICE_BUSY`; report and audit exports stream in batches; exports, integrity verify and user import: one per tenant per kind, two per process, else 429 `BUSY_TRY_LATER` (ADR-045) |
 | Authorisation | Permission guard per route + site scoping + tenant scoping in the data layer; field visibility per role applied server-side |
 | ID numbers | Never stored in full: masked + HMAC-SHA256 for watchlist matching |
-| Photos | Outside the web root; authenticated streaming; EXIF stripped; retention purge; decompression bombs refused and audited `SECURITY.UPLOAD_BLOCKED` |
+| Photos | JPEG, PNG and WebP only, recognised by magic bytes (400 `UNSUPPORTED_IMAGE_FORMAT` for HEIC, GIF, TIFF…; ADR-047); outside the web root; authenticated streaming; EXIF stripped; retention purge; decompression bombs refused; refusals audited `SECURITY.UPLOAD_BLOCKED` |
 | Push payloads | Encrypted end-to-end by the Web Push protocol; minimal data (name, type, gate, visit id); the photo is loaded from the authenticated API, not sent in the payload |
 | Channel secrets | Encrypted at rest (AES-256-GCM, key in `.env`); never returned by the API |
 | Config | Zod-validated; rules evaluated by json-logic (no code execution); every change versioned and audited |
 | Consent (DPDP) | Configurable text; a hash of the exact text + timestamp stored per visit |
 | QR / approval | Random 128-bit QR token, invalid after check-out; approvals only by an authenticated approver |
-| Transport | HTTPS (also needed for camera + push); HSTS (`max-age=86400` at first, ADR-046); http→https redirect when the edge reports http; strict CORS; CSP with `frame-ancestors 'none'`, X-Frame-Options DENY, COOP on the web app (nginx headers snippet) |
+| Transport | HTTPS (also needed for camera + push); HSTS (`max-age=86400` at first, ADR-046); http→https redirect when the edge reports http; strict CORS; CSP with `frame-ancestors 'none'` and images from this site only (`img-src 'self' data: blob:`; the logo is a same-site path, ADR-047), X-Frame-Options DENY, COOP on the web app (nginx headers snippet); Node drops slow requests (headers 20 s, request 60 s) |
 | Logs | No personal data in 5xx logs: Prisma errors as code/model/target, other messages redacted (emails, long numbers) (ADR-045) |
 | Environment | Production refuses reused secrets, http origins and a public `API_HOST` (unless `API_HOST_PUBLIC_OK=true`) |
-| Server | nginx limits/headers/timeouts are files in `deploy/vps`; firewall, sshd, fail2ban and updates are in the opt-in `harden-server.sh` (dry run by default; shared server) (ADR-046) |
+| Server | nginx limits/headers/timeouts are files in `deploy/vps`; firewall, sshd, fail2ban and updates are in the opt-in `harden-server.sh` (dry run by default; shared server) (ADR-046); the runtime DB role has a 120 s statement and idle-in-transaction timeout (ADR-047) |
+| Push devices | At most 10 per user; the least recently seen is removed and audited (ADR-047) |
 | Backups | Nightly `pg_dump` + uploads rsync; 14 days |
 | Audit | Complete, tamper-evident audit trail: see section 11 |
 

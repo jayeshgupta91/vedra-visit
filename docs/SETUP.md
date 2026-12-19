@@ -64,6 +64,7 @@ What `db:setup` guarantees (verified 2026-12-17):
 - `entrygate_owner` owns the `public` schema of both DBs and has CREATEDB, which Prisma's shadow DB needs in dev.
 - `entrygate_app` can read and write any table the owner creates (default privileges) but can't create or alter tables.
 - `PUBLIC` can't connect to the entrygate DBs.
+- `entrygate_app` has `statement_timeout` and `idle_in_transaction_session_timeout` of 120 s in both DBs (`ALTER ROLE … IN DATABASE`, ADR-047, SECURITY_PLAN B9); the owner role (migrations) and other roles/DBs are not affected. Applies to connections opened after `db:setup`; on an existing machine re-run `npm run db:setup` once and restart the API. Check: `SHOW statement_timeout` as `entrygate_app` → `2min`.
 - Both DBs default every session to UTC (`ALTER DATABASE … SET timezone TO 'UTC'`, ADR-018), so psql, Prisma Studio and scripts see UTC too, not the server's `Asia/Calcutta`. Applies to sessions opened after `db:setup`; on an existing machine re-run `npm run db:setup` once. Check: `SHOW timezone` in either DB as either role → `UTC`. The server-wide default and other projects' DBs are not changed.
 - Nothing outside `entrygate*` is touched. **This Postgres also hosts other projects' DBs.**
 
@@ -74,7 +75,7 @@ Status verified 2026-12-17 (step 1, wave 1). Run from the repo root.
 | Command | Status | What it does |
 |---|---|---|
 | `npm install` | ✅ | Installs all workspaces; the api `postinstall` runs `prisma generate`. Install scripts are allowed only for the packages in root `allowScripts` (ADR-013) |
-| `npm run db:setup` | ✅ | Create/repair DBs and roles (superuser, idempotent); sets both DBs' default time zone to UTC |
+| `npm run db:setup` | ✅ | Create/repair DBs and roles (superuser, idempotent); sets both DBs' default time zone to UTC and the app role's 120 s statement / idle-in-transaction timeouts |
 | `npm run db:migrate` | ✅ | `prisma migrate dev` + `prisma generate` as `entrygate_owner` (`MIGRATION_DATABASE_URL`, shadow DB via CREATEDB). Applies pending migrations and regenerates the client (Prisma 7's `migrate dev` no longer generates). The root script does **not** forward arguments: to create a new migration run `npx prisma migrate dev --name <name> --create-only` inside `apps/api`, edit the SQL, then `npm run db:migrate` |
 | `npm run db:migrate:deploy` | ✅ | `prisma migrate deploy`: applies pending migrations, never creates new ones (CI/production) |
 | `npm run db:seed` | ✅ | `prisma db seed` → `tsx --conditions=@entrygate/source prisma/seed.ts` as owner. Idempotent: demo tenant, site, gates, roles, users (see Demo accounts below). Writes no audit rows |
@@ -136,5 +137,8 @@ Camera access, push notifications and PWA install need **HTTPS**:
 | Seed fails with `Cannot read properties of undefined (reading 'upsert')` | The Prisma client is stale: `npm run generate -w @entrygate/api` (or use `npm run db:migrate`, which regenerates) |
 | `Entry Gate: table "audit_logs" is append-only` | By design (SYSTEM_DESIGN §11.3). Audit rows can't be changed or deleted, not even by the owner. On the dev DB, `npm run db:reset` is the only way to start over |
 | 429 `RATE_LIMITED` while developing or testing | A rate limit tripped (ADR-045): login 10/min per IP or per account, refresh 120/min, or the general 1200/min per IP / 600/min per user. Wait for `Retry-After` seconds, or raise `RATE_LIMIT_IP_PER_MIN` / `RATE_LIMIT_USER_PER_MIN` in `.env` (the auth limits are constants in `auth.constants.ts`). The Vite proxy appends the real client to `X-Forwarded-For`, so a test can choose its bucket by sending its own |
+| 429 `LOGIN_DELAYED` on login | Too many wrong passwords in a row on that sign-in (ADR-047): the wait doubles from 1 s up to `auth.lockout.maxDelayMinutes` (5 min). Wait `retryAfterSeconds`, use another device/IP (a client that has not failed gets one try), or unlock the user in Users & hosts. In SQL (dev only): `UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE …` |
+| 400 `UNSUPPORTED_IMAGE_FORMAT` on photo upload | Only JPEG, PNG and WebP are accepted (ADR-047); HEIC from an iPhone gallery is refused. Use the in-app camera (JPEG) |
+| Refresh 401 after weeks of daily use | The absolute session lifetime `auth.sessionMaxDays` (30 days; guards 90) has passed since the password was entered (ADR-047): sign in again |
 | 503 `SERVICE_BUSY` on photo upload / 429 `BUSY_TRY_LATER` on export or import | Capacity limits (ADR-045): at most 2 photos decoded at once, one export/import/verify per tenant per kind and 2 heavy jobs per process. Retry after a few seconds |
 | Port 4100/5173 busy | `Get-NetTCPConnection -LocalPort 4100 -State Listen` → check the owning process |

@@ -129,7 +129,8 @@ Repeat visitor: **9876543210, Rahul Sharma, ABC Traders (Vendor)**.
 | Camera blocked | Click the camera icon in the address bar → Allow; or use the file-picker fallback on the photo step |
 | Logged out in one window | The guard and host share a browser profile: use incognito/another browser for the host |
 | "Too many attempts" at login | Wait 1 minute (rate limit), or log in as security@demo.local |
-| Account locked | Admin → Users & hosts → Unlock |
+| "Too many wrong passwords. Please wait …" | Wait the time shown (it starts at 1 second and grows up to 5 minutes; the account is never locked, ADR-047), sign in from another device, or Admin → Users & hosts → Unlock |
+| "Only JPEG, PNG or WebP photos" | A HEIC photo from an iPhone gallery was picked: take the photo with the app camera instead |
 | Numbers look odd (dashboard) | Data from rehearsals: reset with section 1 step 1 |
 | Typing `EMP0042` (or another code) shows a repeat visitor | It already exists from testing: use a new value, or reset the data |
 | Something else breaks | Move on: "Let me show you the reports meanwhile", and come back |

@@ -104,6 +104,8 @@ runuser -l entrygate -c 'pm2 start entrygate-api'
 | Body size | 1 MB; photo upload 6 MB; user import 4 MB | `client_max_body_size` |
 | Timeouts | header 10 s, body 15 s, send 30 s, keep-alive 15 s; SSE read 1 h | server block / `= /api/v1/events` |
 | HSTS | `max-age=86400`, no `includeSubDomains` | headers + proxy snippets (raise both to 31536000 after a week of working HTTPS) |
+| Images (CSP) | `img-src 'self' data: blob:` only: the tenant logo must be a same-site path such as `/brand/logo.svg` (ADR-047) | headers snippet |
+| DB session limits (B9, ADR-047) | `entrygate_app` in `$DB`: `statement_timeout` and `idle_in_transaction_session_timeout` 120 s. New installs get them from `setup-server.sh`; on the existing server run once: `sudo -u postgres psql -c "alter role entrygate_app in database vedravisit set statement_timeout = '120s'" -c "alter role entrygate_app in database vedravisit set idle_in_transaction_session_timeout = '120s'"`, then `pm2 restart` the API | `setup-server.sh` |
 | HTTP | 301 to https when the provider edge reports `X-Forwarded-Proto: http` (loopback exempt for the deploy health check). If the provider sends no such header there is no redirect (safe, but then only HSTS protects returning visitors) | server block |
 
 Check after rolling out (from the laptop):
