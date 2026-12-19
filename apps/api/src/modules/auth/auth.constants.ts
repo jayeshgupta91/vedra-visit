@@ -5,8 +5,8 @@
  * Fixed parameters of authentication (SYSTEM_DESIGN §10). The per-tenant ones moved to the
  * Config Core registry (ADR-032): `auth.lockout.maxAttempts`, `auth.lockout.minutes`,
  * `auth.sessionDays` (resolved by AuthService). The constants below are their defaults (the
- * registry mirrors them) or deliberately not configurable: AUTH_RATE_LIMIT runs before the
- * tenant is known (per client IP), so it cannot be a tenant setting.
+ * registry mirrors them) or deliberately not configurable: AUTH_LIMITS run before the
+ * tenant is known (per client IP or login identifier), so they cannot be tenant settings.
  */
 import argon2 from 'argon2';
 
@@ -42,12 +42,28 @@ export interface LockoutPolicy {
   lockMinutes: number;
 }
 
+/** Names of the auth route throttlers (auth-throttlers.ts). */
+export type AuthThrottlerName = 'login' | 'loginAccount' | 'refresh' | 'logout';
+
 /**
- * Rate limit of the auth routes, per client IP and per route. Above the lockout threshold on
- * purpose: lockout protects one account, this protects the server and slows password spraying
- * across many accounts. Generous enough for a gate's devices behind one NAT at shift change.
+ * Rate limits of the auth routes, requests per minute (SECURITY_PLAN A5, ADR-045):
+ *   - `login` per client IP: slows password spraying across accounts from one address, and stays
+ *     above a gate's devices signing in together at shift change;
+ *   - `loginAccount` per login identifier (any IP): slows a spray against one account spread
+ *     over many addresses. Above the lockout threshold (5 failures) on purpose: the lockout
+ *     protects the account, this protects the server; 10 also leaves room for a shared device
+ *     whose users sign in one after another;
+ *   - `refresh` per client IP: every open app refreshes every 15 minutes, and a whole office can
+ *     share one NAT address;
+ *   - `logout` per client IP.
+ * Fixed in code (not tenant config): they run before the tenant is known.
  */
-export const AUTH_RATE_LIMIT = { name: 'auth', ttlMs: 60_000, limit: 20 } as const;
+export const AUTH_LIMITS: Readonly<Record<AuthThrottlerName, number>> = {
+  login: 10,
+  loginAccount: 10,
+  refresh: 120,
+  logout: 30,
+};
 
 /** JWT `iss` claim. */
 export const JWT_ISSUER = 'entrygate';

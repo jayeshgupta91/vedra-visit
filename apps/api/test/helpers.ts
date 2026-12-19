@@ -19,6 +19,7 @@ import type { Server } from 'node:http';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { getOptionsToken } from '@nestjs/throttler';
+import { authThrottlerOptions } from '../src/modules/auth/auth-throttlers.js';
 import { DEFAULT_ROLE_PERMISSIONS, REFRESH_COOKIE_NAME, RoleCode } from '@entrygate/shared';
 import argon2 from 'argon2';
 import type { Response } from 'supertest';
@@ -32,7 +33,7 @@ import {
   API_RATE_LIMIT_OPTIONS,
   type ApiRateLimitOptions,
 } from '../src/modules/auth/api-rate-limit.guard.js';
-import { ARGON2_OPTIONS } from '../src/modules/auth/auth.constants.js';
+import { ARGON2_OPTIONS, type AuthThrottlerName } from '../src/modules/auth/auth.constants.js';
 
 /** A running test application. */
 export interface TestApp {
@@ -46,17 +47,30 @@ export interface TestApp {
 /**
  * Builds and initialises the API against the test database.
  *
- * @param authRateLimit - Requests per minute per IP and auth route (default: effectively off).
+ * @param authRateLimit - Requests per minute of every auth throttler (login per IP and per
+ *                        account, refresh, logout), or one limit per throttler (default:
+ *                        effectively off).
  * @param apiRateLimit  - General per-IP / per-user limits (default: effectively off).
  * @returns The app and handles to its services. Call `app.close()` in afterAll.
  */
 export async function createTestApp(
-  authRateLimit = 10_000,
+  authRateLimit: number | Record<AuthThrottlerName, number> = 10_000,
   apiRateLimit: ApiRateLimitOptions = { ipPerMinute: 1_000_000, userPerMinute: 1_000_000 },
 ): Promise<TestApp> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(getOptionsToken())
-    .useValue({ throttlers: [{ name: 'auth', ttl: 60_000, limit: authRateLimit }] })
+    .useValue(
+      authThrottlerOptions(
+        typeof authRateLimit === 'number'
+          ? {
+              login: authRateLimit,
+              loginAccount: authRateLimit,
+              refresh: authRateLimit,
+              logout: authRateLimit,
+            }
+          : authRateLimit,
+      ),
+    )
     .overrideProvider(API_RATE_LIMIT_OPTIONS)
     .useValue(apiRateLimit)
     .compile();

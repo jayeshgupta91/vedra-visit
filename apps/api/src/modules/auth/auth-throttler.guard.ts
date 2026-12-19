@@ -2,8 +2,9 @@
  * @file auth-throttler.guard.ts
  * @module auth
  *
- * Login rate limit (SYSTEM_DESIGN §10) on the auth routes: @nestjs/throttler's guard, per client
- * IP and per route (AUTH_RATE_LIMIT), with two changes:
+ * Rate limits of the auth routes (SYSTEM_DESIGN §10): @nestjs/throttler's guard with the named
+ * throttlers of auth-throttlers.ts (login per IP and per account, refresh, logout; A5), with two
+ * changes:
  *   - a refusal is answered as `429 RATE_LIMITED` in the standard error shape, with
  *     `details.retryAfterSeconds` (the Retry-After header is set too);
  *   - it is audited as `SECURITY.RATE_LIMITED` in the tenant the request was aimed at, if that
@@ -126,7 +127,13 @@ export class AuthThrottlerGuard extends ThrottlerGuard {
       tenantId,
       action: 'SECURITY.RATE_LIMITED',
       outcome: Outcome.DENIED,
-      meta: { handler, limit: detail.limit, windowSeconds: Math.round(detail.ttl / 1000) },
+      meta: {
+        handler,
+        // ACCOUNT: the per-identifier login limit (the identifier itself is never recorded).
+        scope: detail.tracker.startsWith('acct:') ? 'ACCOUNT' : 'IP',
+        limit: detail.limit,
+        windowSeconds: Math.round(detail.ttl / 1000),
+      },
     });
   }
 

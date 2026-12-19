@@ -2,8 +2,9 @@
  * @file auth.controller.ts
  * @module auth
  *
- * Session endpoints (ROADMAP §3.1, ADR-041), all public (no access token) and rate-limited per
- * IP (AuthThrottlerGuard → 429 RATE_LIMITED). PIN login (`/auth/pin-login`) was removed:
+ * Session endpoints (ROADMAP §3.1, ADR-041), all public (no access token) and rate-limited
+ * (AuthThrottlerGuard → 429 RATE_LIMITED: login per IP and per account, refresh and logout per
+ * IP, auth-throttlers.ts). PIN login (`/auth/pin-login`) was removed:
  *   POST /api/v1/auth/login       { login, password, tenantSlug? } → 200 AuthTokenResponse
  *                                 (login = email or mobile number)
  *   POST /api/v1/auth/refresh     (cookie eg_refresh)               → 200 AuthTokenResponse

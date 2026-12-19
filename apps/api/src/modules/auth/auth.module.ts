@@ -27,12 +27,8 @@ import {
   apiRateLimitOptionsProvider,
 } from './api-rate-limit.guard.js';
 import { AuthThrottlerGuard } from './auth-throttler.guard.js';
-import {
-  ACCESS_TOKEN_TTL_SECONDS,
-  AUTH_RATE_LIMIT,
-  JWT_AUDIENCE,
-  JWT_ISSUER,
-} from './auth.constants.js';
+import { authThrottlerOptions } from './auth-throttlers.js';
+import { ACCESS_TOKEN_TTL_SECONDS, JWT_AUDIENCE, JWT_ISSUER } from './auth.constants.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { PasswordHasher, RefreshTokenCrypto } from './credentials.js';
@@ -56,12 +52,9 @@ import { PermissionGuard } from './permission.guard.js';
         verifyOptions: { algorithms: ['HS256'], issuer: JWT_ISSUER, audience: JWT_AUDIENCE },
       }),
     }),
-    // In-memory storage: one API process (PM2 fork mode, §12). A cluster would need shared storage.
-    ThrottlerModule.forRoot({
-      throttlers: [
-        { name: AUTH_RATE_LIMIT.name, ttl: AUTH_RATE_LIMIT.ttlMs, limit: AUTH_RATE_LIMIT.limit },
-      ],
-    }),
+    // Login (per IP and per account), refresh and logout limits (A5), in a bounded in-memory
+    // storage: one API process (PM2 fork mode, §12). A cluster would need shared storage.
+    ThrottlerModule.forRoot(authThrottlerOptions()),
   ],
   controllers: [AuthController],
   providers: [
