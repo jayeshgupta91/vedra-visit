@@ -8,20 +8,25 @@
  *     most PHOTO_JOBS_MAX_ACTIVE at a time and the rest wait instead of failing.
  *   - A4: a second heavy job of the same kind for the same tenant is refused with
  *     429 BUSY_TRY_LATER + Retry-After while the first runs; the slot is freed afterwards.
+ *   - A7: refresh/logout from another site (a sibling subdomain) are refused with 403
+ *     FORBIDDEN_ORIGIN, audited once; our own origin and non-browser clients still work.
  */
 import sharp from 'sharp';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HeavyJobGate } from '../src/common/concurrency/heavy-job.gate.js';
 import { RequestContext } from '../src/common/context/request-context.js';
+import { loadEnv } from '../src/common/config/env.js';
 import { PHOTO_JOBS, PHOTO_JOBS_MAX_ACTIVE } from '../src/modules/files/files.service.js';
 import {
   FIXTURE_PASSWORD,
   type TenantFixture,
   type TestApp,
   auditRows,
+  cookieHeader,
   createTenantFixture,
   createTestApp,
+  refreshCookie,
   retireFixtures,
 } from './helpers.js';
 
@@ -141,5 +146,50 @@ describe('A4: heavy jobs run one per tenant and kind', () => {
     expect(gate.activeCount).toBe(0);
     const ok = await request(t.http).get(api('/reports/export')).set(bearer(admin));
     expect(ok.status).toBe(200);
+  });
+});
+
+describe('A7: refresh and logout only from our own web app', () => {
+  it('refuses a cross-site refresh/logout, audits it once, and keeps the session', async () => {
+    const res = await request(t.http)
+      .post(api('/auth/login'))
+      .send({ login: a.host.email, password: FIXTURE_PASSWORD });
+    let cookie = refreshCookie(res)?.value ?? '';
+    const evil = 'https://evil.vedratech.com';
+    const refresh = (headers: Record<string, string>) =>
+      request(t.http).post(api('/auth/refresh')).set('Cookie', cookieHeader(cookie)).set(headers);
+
+    const refused = await refresh({ Origin: evil, 'Sec-Fetch-Site': 'same-site' });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('FORBIDDEN_ORIGIN');
+    const logout = await request(t.http)
+      .post(api('/auth/logout'))
+      .set('Cookie', cookieHeader(cookie))
+      .set('Origin', evil);
+    expect(logout.status).toBe(403);
+
+    // The session survived both: our own app can still refresh (each rotation gives a new cookie).
+    const ours: Array<Record<string, string>> = [
+      { Origin: loadEnv().WEB_ORIGIN },
+      { 'Sec-Fetch-Site': 'same-origin' },
+      {},
+    ];
+    for (const headers of ours) {
+      const ok = await refresh(headers);
+      expect(ok.status).toBe(200);
+      cookie = refreshCookie(ok)?.value ?? '';
+    }
+
+    const rows = (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) =>
+        r.action === 'SECURITY.PERMISSION_DENIED' &&
+        (r.meta as { reason?: string } | null)?.reason === 'FORBIDDEN_ORIGIN',
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.meta).toEqual({
+      reason: 'FORBIDDEN_ORIGIN',
+      handler: 'AuthController.refresh',
+      origin: evil,
+    });
   });
 });

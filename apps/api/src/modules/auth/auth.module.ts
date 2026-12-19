@@ -26,6 +26,7 @@ import {
   ApiUserRateLimitGuard,
   apiRateLimitOptionsProvider,
 } from './api-rate-limit.guard.js';
+import { AuthOriginGuard } from './auth-origin.guard.js';
 import { AuthThrottlerGuard } from './auth-throttler.guard.js';
 import { authThrottlerOptions } from './auth-throttlers.js';
 import { ACCESS_TOKEN_TTL_SECONDS, JWT_AUDIENCE, JWT_ISSUER } from './auth.constants.js';
@@ -62,6 +63,7 @@ import { PermissionGuard } from './permission.guard.js';
     PasswordHasher,
     RefreshTokenCrypto,
     AuthThrottlerGuard,
+    AuthOriginGuard,
     apiRateLimitOptionsProvider,
     ApiRateLimiter,
     { provide: APP_GUARD, useClass: ApiIpRateLimitGuard },

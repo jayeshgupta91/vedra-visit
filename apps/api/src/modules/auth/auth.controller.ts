@@ -31,6 +31,7 @@ import { Public } from '../../common/auth/auth.decorators.js';
 import { APP_ENV, type AppEnv } from '../../common/config/env.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { createZodDto } from '../../common/validation/zod-validation.pipe.js';
+import { AuthOriginGuard } from './auth-origin.guard.js';
 import { AuthThrottlerGuard } from './auth-throttler.guard.js';
 import { AuthService, type IssuedSession } from './auth.service.js';
 
@@ -77,9 +78,13 @@ export class AuthController {
     return this.respond(await this.auth.passwordLogin(body), req, res);
   }
 
-  /** Rotates the refresh cookie and returns a new access token. Clears the cookie on a 401. */
+  /**
+   * Rotates the refresh cookie and returns a new access token. Clears the cookie on a 401.
+   * Only our own web app may call it (AuthOriginGuard: 403 FORBIDDEN_ORIGIN, A7).
+   */
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthOriginGuard)
   async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
@@ -97,9 +102,13 @@ export class AuthController {
     }
   }
 
-  /** Revokes the session and clears the cookie. Always 204. */
+  /**
+   * Revokes the session and clears the cookie. 204, or 403 FORBIDDEN_ORIGIN for a cross-site
+   * request (AuthOriginGuard, A7).
+   */
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(AuthOriginGuard)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.auth.logout(readRefreshCookie(req));
     res.clearCookie(REFRESH_COOKIE_NAME, this.cookieOptions(req));

@@ -40,9 +40,11 @@ type Expectation = { actions: string[] } | { none: string };
 /** Every non-GET route of the API and what it records. Keep in sync with new modules. */
 const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'POST /auth/login': { actions: ['AUTH.LOGGED_IN', 'AUTH.LOGIN_FAILED', 'AUTH.ACCOUNT_LOCKED'] },
-  'POST /auth/logout': { actions: ['AUTH.LOGGED_OUT'] },
+  // A cross-site call is refused and recorded as SECURITY.PERMISSION_DENIED (A7).
+  'POST /auth/logout': { actions: ['AUTH.LOGGED_OUT', 'SECURITY.PERMISSION_DENIED'] },
+  // Token rotation itself is deliberately not audited (ADR-017); reuse and cross-site calls are.
   'POST /auth/refresh': {
-    none: 'token rotation is deliberately not audited (ADR-017); reuse is: SECURITY.REFRESH_TOKEN_REUSED',
+    actions: ['SECURITY.REFRESH_TOKEN_REUSED', 'SECURITY.PERMISSION_DENIED'],
   },
   'POST /audit/integrity/verify': {
     actions: ['SYSTEM.AUDIT_CHAIN_VERIFIED', 'SECURITY.RATE_LIMITED'],
