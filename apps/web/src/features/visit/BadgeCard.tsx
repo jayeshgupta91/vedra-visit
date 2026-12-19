@@ -93,7 +93,7 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
         <VisitorAvatar
           fileId={visit.visitor.photoFileId}
           name={visit.visitor.fullName}
-          size={110}
+          size={140}
           shape="square"
         />
         <div style={{ flex: 1, minWidth: 0 }}>
