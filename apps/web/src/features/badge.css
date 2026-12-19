@@ -1,8 +1,9 @@
 /*
  * Visitor badge styles (DEMO_PLAN scene 4), used by features/visit/BadgeCard.tsx.
  * On screen the badge is a 380 px card: big centred photo, name, host, a facts grid and the QR.
- * When printing, everything except the badge is hidden and the badge fills the page, which suits
- * A6 (105x148 mm) and 80 mm roll printers alike. Print sizes are in mm / % (never fixed px) so
+ * When printing, everything except the badge is hidden and the badge fills the page width up to
+ * A6 width (97 mm), which suits A6 (105x148 mm) and 80 mm roll printers, and stays A6-sized and
+ * centred on A4. Print sizes are in mm / % (never fixed px) so
  * the pass scales with the page width, and the hero turns into a photo-left row so the whole
  * pass (about 115 mm tall on A6) stays on ONE page.
  */
@@ -67,12 +68,19 @@
     visibility: visible !important;
   }
 
+  /*
+   * Full page width, but never wider than A6's printable width (105 mm - 2 x 4 mm margin): on A4
+   * or Letter paper the pass would otherwise stretch to ~200 mm. Centred so it is easy to cut out.
+   * An 80 mm roll is narrower than the cap, so the pass still fills the roll.
+   */
   .eg-badge-print {
     position: absolute;
     left: 0;
+    right: 0;
     top: 0;
+    margin: 0 auto !important;
     width: 100% !important;
-    max-width: none !important;
+    max-width: 97mm !important;
     box-shadow: none !important;
     border: 1px solid #000 !important;
     border-radius: 3mm !important;
