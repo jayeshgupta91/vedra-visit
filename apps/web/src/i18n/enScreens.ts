@@ -188,6 +188,7 @@ export const enScreens = {
   'inside.hostLine': 'Meeting {host} · in at {since}',
   'inside.emergency': 'Emergency list',
   'inside.checkout': 'Check out',
+  'inside.reprint': 'Reprint pass',
   'inside.checkout.confirm': 'Tap again to confirm',
   'inside.checkedOut': '{name} checked out',
   'inside.emergency.title': 'Emergency list: people inside',

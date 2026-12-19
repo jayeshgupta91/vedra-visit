@@ -8,7 +8,8 @@
  * Tapping a row opens the visit details. Users with visit.checkout also get a "Check out" button
  * on each row: the first tap turns it into "Tap again to confirm" (a stray touch on a gate tablet
  * must not check anyone out), the second checks the person out. Offline, the check-out is saved
- * on the device and sent later, like on the Check-out page.
+ * on the device and sent later, like on the Check-out page. Users with visit.checkin also get a
+ * "Reprint pass" button that opens the visit's pass screen (`/guard/visit/:id`) to print it again.
  * Governing permission: visit.view (route).
  *
  * Offline (SYSTEM_DESIGN §9.2): every successful load is saved on the device (names, badge, host,
@@ -17,7 +18,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Flex, Skeleton, Tag, Typography, theme } from 'antd';
-import { LogoutOutlined, WarningFilled } from '@ant-design/icons';
+import { LogoutOutlined, PrinterOutlined, WarningFilled } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
 import { ApiRequestError, isConnectionError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
@@ -122,6 +123,9 @@ export default function InsideNowPage() {
   const ownerKey = useOwnerKey();
   const savedCopy = useInsideCopy();
   const canCheckout = useCan('visit.checkout');
+  // The pass (with its QR) is only served to check-in users, so only they can reprint it.
+  const canReprint = useCan('visit.checkin');
+  const navigate = useNavigate();
   const checkout = useCheckout();
   // The row whose "Check out" was tapped once and waits for the confirming second tap.
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -335,6 +339,22 @@ export default function InsideNowPage() {
                     </Typography.Text>
                   )}
                 </Flex>
+                {canReprint && (
+                  <Button
+                    size="large"
+                    icon={<PrinterOutlined />}
+                    style={{ minHeight: 48, ...(mobile ? { width: '100%' } : {}) }}
+                    // Opens the visit's pass screen (the same pass and Print button as at
+                    // check-in). The row opens the details on click/Enter; the button must not.
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void navigate(`/guard/visit/${encodeURIComponent(v.id)}`);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    {t('inside.reprint')}
+                  </Button>
+                )}
                 {canCheckout && (
                   <Button
                     size="large"

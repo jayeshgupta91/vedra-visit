@@ -185,6 +185,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'inside.hostLine': '{host} से मिलना है · {since} पर आए',
   'inside.emergency': 'आपातकालीन सूची',
   'inside.checkout': 'चेक-आउट',
+  'inside.reprint': 'पास फिर से प्रिंट करें',
   'inside.checkout.confirm': 'पुष्टि के लिए फिर से दबाएँ',
   'inside.checkedOut': '{name} चेक-आउट हो गए',
   'inside.emergency.title': 'आपातकालीन सूची: अंदर मौजूद लोग',

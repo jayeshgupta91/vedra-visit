@@ -4,6 +4,7 @@
  *
  * Check-out from the "Inside now" list: the first tap only asks for confirmation, the second
  * checks the person out (the row leaves the list); users without visit.checkout get no button.
+ * "Reprint pass" opens the visit's pass screen, and only for users with visit.checkin.
  */
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -37,5 +38,26 @@ describe('InsideNowPage check-out', () => {
     );
     await screen.findByRole('button', { name: /Emergency list/ });
     expect(checkoutButtons()).toHaveLength(0);
+  });
+});
+
+describe('InsideNowPage reprint', () => {
+  it('opens the pass screen of the visit to print it again', async () => {
+    renderWithUser(<InsideNowPage />, userOf('GUARD', MOCK_IDS.guard), '/guard/inside');
+    // The real button (each row is role="button" too, and its name includes the button's text).
+    const [first] = (await screen.findAllByText('Reprint pass')).map((el) => el.closest('button'));
+    if (!first) throw new Error('no Reprint pass button');
+    await userEvent.click(first);
+    expect(screen.getByTestId('location').textContent).toMatch(/^\/guard\/visit\/[\w-]+$/);
+  });
+
+  it('shows no reprint button without visit.checkin', async () => {
+    renderWithUser(
+      <InsideNowPage />,
+      userOf('GUARD', MOCK_IDS.guard, ['visit.view', 'visit.checkout']),
+      '/guard/inside',
+    );
+    await screen.findAllByText('Check out');
+    expect(screen.queryByText('Reprint pass')).toBeNull();
   });
 });
