@@ -2,3 +2,4 @@
 # (core.autocrlf=true would otherwise turn them into CRLF and bash fails with $'\r').
 *.sh text eol=lf
 deploy/vps/** text eol=lf
+deploy/server-notify/** text eol=lf
