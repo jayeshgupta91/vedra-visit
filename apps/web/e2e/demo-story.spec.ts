@@ -96,7 +96,8 @@ async function pickHost(page: Page, name: string): Promise<void> {
 /** Consent checkbox + final "Check in" tap on the review step. */
 async function consentAndSubmit(page: Page): Promise<void> {
   await expect(page.getByText('Check and confirm')).toBeVisible();
-  await page.getByText('The visitor agrees').click();
+  // visit.consentCheckbox is off by default: the privacy notice shows without a tick box.
+  await expect(page.getByText('Privacy notice')).toBeVisible();
   await page.getByRole('button', { name: /Check in$/ }).click();
 }
 

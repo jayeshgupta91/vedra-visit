@@ -113,14 +113,22 @@ export function defineConfig<const K extends string, T>(
 
 /** Hex colour `#RRGGBB`. */
 const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #1d4ed8');
-/** An absolute https URL or an app-relative path (`/brand/logo.svg`). */
-const AssetUrl = z
+/**
+ * A same-site image path served by the web app, e.g. `/brand/acme-logo.svg` (SECURITY_PLAN A15,
+ * ADR-047). Never an external URL: every guard and host device would otherwise load an image
+ * from a host the tenant admin chose (IP and usage tracking), and the web CSP would have to allow
+ * `img-src https:`. Refused: `https://…`, protocol-relative `//host/…`, `..` segments, anything
+ * under `/api/`, query strings, and files that are not an image (svg, png, webp, jpg/jpeg).
+ */
+export const SameSiteImagePath = z
   .string()
   .trim()
-  .max(500)
+  .max(200)
   .refine(
-    (v) => /^https:\/\/\S+$/.test(v) || /^\/[\w./-]+$/.test(v),
-    'Use an https:// URL or /path',
+    (v) =>
+      /^\/(?:[\w-]+(?:\.[\w-]+)*\/)*[\w-]+(?:\.[\w-]+)*\.(?:svg|png|webp|jpe?g)$/i.test(v) &&
+      !/^\/api\//i.test(v),
+    'Use a path of an image on this site, e.g. /brand/logo.svg',
   );
 /** UI languages the product ships dictionaries for. */
 export const SUPPORTED_LOCALES = ['en', 'hi'] as const;
@@ -386,20 +394,22 @@ export const CONFIG_REGISTRY = [
   defineConfig({
     key: 'auth.lockout.maxAttempts',
     category: 'Authentication',
-    label: 'Failed sign-ins before lock',
-    description: 'Consecutive wrong passwords that lock the account.',
+    label: 'Wrong passwords before sign-in slows down',
+    description:
+      'After this many wrong passwords in a row, each further try on the account must wait longer (1 s, 2 s, 4 s … up to the longest wait). The account is never locked: a device that has not entered a wrong password for it can still try, so nobody can lock a guard out by typing wrong passwords. A correct password or an admin unlock resets it.',
     schema: z.number().int().min(3).max(20),
     default: 5,
     scopes: ['TENANT'],
     ui: { widget: 'number', unit: 'attempts' },
   }),
   defineConfig({
-    key: 'auth.lockout.minutes',
+    key: 'auth.lockout.maxDelayMinutes',
     category: 'Authentication',
-    label: 'Lock duration',
-    description: 'How long a locked account stays locked. An admin can unlock it earlier.',
-    schema: z.number().int().min(1).max(1440),
-    default: 15,
+    label: 'Longest wait between sign-in tries',
+    description:
+      'The wait after repeated wrong passwords doubles with each one and stops growing at this value. Replaces the former lock duration (auth.lockout.minutes).',
+    schema: z.number().int().min(1).max(60),
+    default: 5,
     scopes: ['TENANT'],
     ui: { widget: 'number', unit: 'minutes' },
   }),
@@ -411,6 +421,17 @@ export const CONFIG_REGISTRY = [
       "A device used at least this often stays signed in. Can differ per role (e.g. longer for guards' shared gate devices); the user's role value wins over the organisation value. Applies from the next sign-in or session refresh.",
     schema: z.number().int().min(1).max(90),
     default: 7,
+    scopes: ['TENANT', 'ROLE'],
+    ui: { widget: 'number', unit: 'days' },
+  }),
+  defineConfig({
+    key: 'auth.sessionMaxDays',
+    category: 'Authentication',
+    label: 'Sign in again after at most',
+    description:
+      "However often a device is used, its sign-in ends this many days after the password was entered, so a stolen session cannot live forever. Can differ per role (new organisations give guards' shared gate devices 90 days); the user's role value wins over the organisation value. Applies from the next session refresh.",
+    schema: z.number().int().min(1).max(365),
+    default: 30,
     scopes: ['TENANT', 'ROLE'],
     ui: { widget: 'number', unit: 'days' },
   }),
@@ -483,8 +504,9 @@ export const CONFIG_REGISTRY = [
     key: 'branding.logoUrl',
     category: 'Branding',
     label: 'Logo',
-    description: 'An https:// address or an app path of the logo image. Empty = the product logo.',
-    schema: AssetUrl.nullable(),
+    description:
+      'Path of the logo image on this site (installed with the app, e.g. /brand/logo.svg). Addresses of other websites are not allowed. Empty = the product logo.',
+    schema: SameSiteImagePath.nullable(),
     default: '/brand/vedra-mark.svg',
     scopes: ['TENANT'],
     ui: { widget: 'url' },

@@ -122,6 +122,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'checkin.review.title': 'जाँचें और पुष्टि करें',
   'checkin.consent.title': 'विज़िटर की सहमति',
   'checkin.consent.agree': 'विज़िटर सहमत है',
+  'checkin.notice.title': 'गोपनीयता सूचना',
   'checkin.submit': 'चेक-इन करें',
   'checkin.formOutdated': 'आपके लिखते समय फ़ॉर्म बदल गया। कृपया जानकारी एक बार फिर जाँच लें।',
   'purpose.meeting': 'मीटिंग',

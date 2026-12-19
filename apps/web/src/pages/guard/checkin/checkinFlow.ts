@@ -110,6 +110,11 @@ export function identifierInputProps(cfg: VisitorIdentifierConfig): {
 export interface StepRules {
   /** The consent checkbox is on the review screen (the default); otherwise the consent screen has it. */
   consentOnReview?: boolean;
+  /**
+   * `visit.consentCheckbox`: the guard must tick consent. When false the notice is shown without a
+   * tick box and continuing counts as accepting it. Defaults to true (the strict behaviour).
+   */
+  consentCheckbox?: boolean;
   /** Visit facts for `visit.*` show-if rules (same values the API uses). */
   context?: FormRuleContext;
   /** Is a photo required for this type here (type column with the site/gate override applied)? */
@@ -155,13 +160,13 @@ export function canProceed(
     case 'host':
       return !!state.host && state.purpose.trim().length > 0;
     case 'consent':
-      return state.consent;
+      return rules.consentCheckbox === false || state.consent;
     case 'review':
       // The answers are checked once more with the full visit context (the purpose is known now):
       // a show-if rule on `visit.purpose` can reveal a required field after the details step.
       return (
         !!type &&
-        (rules.consentOnReview === false || state.consent) &&
+        (rules.consentOnReview === false || rules.consentCheckbox === false || state.consent) &&
         validateCustomData(type.form.definition, state.customData, rules.context).ok
       );
   }
@@ -297,6 +302,7 @@ export function buildCreateVisit(
     ...(state.purposeItemId ? { purposeItemId: state.purposeItemId } : {}),
     customData: result.ok ? result.data : {},
     formVersionId: type.form.versionId,
+    // Ticked by the guard, or (visit.consentCheckbox off) the notice was shown on the way here.
     consent: true,
   };
 }

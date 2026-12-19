@@ -51,6 +51,8 @@ export interface AppConfig {
   inviteMaxVisitors: number;
   /** `badge.signatureLines`: print visitor and employee signature lines on the pass. */
   badgeSignatureLines: boolean;
+  /** `visit.consentCheckbox`: the guard must tick the visitor's consent (off: notice only). */
+  consentCheckbox: boolean;
   /** `branding.appName`, or null to keep the built-in name. */
   brandAppName: string | null;
   /** `branding.logoUrl`, or null. */
@@ -78,6 +80,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   inviteMaxDaysAhead: 30,
   inviteMaxVisitors: 20,
   badgeSignatureLines: true,
+  consentCheckbox: false,
   brandAppName: null,
   brandLogoUrl: null,
   brandPrimaryColor: null,
@@ -141,6 +144,7 @@ export function deriveAppConfig(snapshot: ConfigSnapshot | null): AppConfig {
     inviteMaxDaysAhead: num(v['invite.maxDaysAhead'], D.inviteMaxDaysAhead),
     inviteMaxVisitors: num(v['invite.maxVisitorsPerInvite'], D.inviteMaxVisitors),
     badgeSignatureLines: bool(v['badge.signatureLines'], D.badgeSignatureLines),
+    consentCheckbox: bool(v['visit.consentCheckbox'], D.consentCheckbox),
     brandAppName: text(v['branding.appName']),
     brandLogoUrl: text(v['branding.logoUrl']),
     brandPrimaryColor: text(v['branding.primaryColor']),

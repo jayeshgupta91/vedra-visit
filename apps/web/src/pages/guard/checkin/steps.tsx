@@ -665,26 +665,42 @@ function reviewIdentifier(cfg: VisitorIdentifierConfig, state: CheckInState): st
   return n.ok ? maskVisitorIdentifier(cfg.type, n.value) : state.identifier;
 }
 
-/** The consent card: the form version's consent text and the checkbox. */
+/**
+ * The consent card: the form version's consent text, with the guard's tick box when
+ * `visit.consentCheckbox` is on. Off (the default), it is a privacy notice: continuing counts as
+ * accepting it, and the visit still records which notice was shown and when.
+ */
 function ConsentCard({
   state,
   patch,
   type,
 }: Pick<StepProps, 'state' | 'patch'> & { type: VisitorType }) {
   const t = useLabels();
+  const { consentCheckbox } = useConfig();
   return (
-    <Card styles={{ body: { padding: 16 } }} title={t('checkin.consent.title')}>
-      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', fontSize: 16 }}>
+    <Card
+      styles={{ body: { padding: 16 } }}
+      title={t(consentCheckbox ? 'checkin.consent.title' : 'checkin.notice.title')}
+    >
+      <Typography.Paragraph
+        style={{
+          whiteSpace: 'pre-wrap',
+          fontSize: 16,
+          marginBottom: consentCheckbox ? undefined : 0,
+        }}
+      >
         {type.form.definition.consentText}
       </Typography.Paragraph>
-      <Checkbox
-        className="eg-big-check"
-        checked={state.consent}
-        onChange={(e) => patch({ consent: e.target.checked })}
-        style={{ fontSize: 20, alignItems: 'center' }}
-      >
-        <span style={{ fontSize: 20, fontWeight: 600 }}>{t('checkin.consent.agree')}</span>
-      </Checkbox>
+      {consentCheckbox && (
+        <Checkbox
+          className="eg-big-check"
+          checked={state.consent}
+          onChange={(e) => patch({ consent: e.target.checked })}
+          style={{ fontSize: 20, alignItems: 'center' }}
+        >
+          <span style={{ fontSize: 20, fontWeight: 600 }}>{t('checkin.consent.agree')}</span>
+        </Checkbox>
+      )}
     </Card>
   );
 }

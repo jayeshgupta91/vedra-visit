@@ -313,6 +313,7 @@ Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_en
 | Key | Type / range | Default | Scopes |
 |---|---|---|---|
 | `visit.requiresApproval` · `visit.photoRequired` | boolean or null (null = visitor-type column) | null | TENANT, SITE, GATE |
+| `visit.consentCheckbox` | boolean: on = the guard ticks "The visitor agrees"; off = privacy notice shown without a tick box, continuing counts as accepting it. The visit records the notice hash + time either way | `false` | TENANT, SITE, GATE |
 | `visit.maxDurationMinutes` | 15–1440 or null (null = visitor-type column) | null | TENANT, SITE, GATE |
 | `visit.overstayGraceMinutes` | 0–240 | 0 | TENANT, SITE |
 | `visitor.identifier` | VisitorIdentifierConfig (ADR-024) | MOBILE | TENANT |

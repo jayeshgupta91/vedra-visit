@@ -137,6 +137,17 @@ describe('check-in step logic', () => {
     ).toBe(true);
   });
 
+  it('needs no tick when visit.consentCheckbox is off (notice only)', () => {
+    const answered = { company: 'ABC' };
+    const off = { consentCheckbox: false };
+    expect(canProceed(at('review', { customData: answered }), vendor, undefined, off)).toBe(true);
+    expect(canProceed(at('consent'), vendor, undefined, off)).toBe(true);
+    // The details are still checked.
+    expect(canProceed(at('review'), vendor, undefined, off)).toBe(false);
+    // On (or not given): the tick is required.
+    expect(canProceed(at('consent'), vendor, undefined, { consentCheckbox: true })).toBe(false);
+  });
+
   it('needs host + purpose, then consent', () => {
     expect(canProceed(at('host', { host: { id: id(11), name: 'X' } }), vendor)).toBe(false);
     expect(

@@ -339,7 +339,8 @@ test.describe('mobile 390x844', () => {
       await shotOverlay(page, 'ci-5-host');
       await page.getByRole('button', { name: /^Next/ }).click();
       await expect(page.getByText('Check and confirm')).toBeVisible();
-      await page.getByText('The visitor agrees').click();
+      // visit.consentCheckbox is off by default: the privacy notice shows without a tick box.
+      await expect(page.getByText('Privacy notice')).toBeVisible();
       await shotOverlay(page, 'ci-6-review');
       await page.getByRole('button', { name: /Check in$/ }).click();
       await expect(page.getByText('Waiting for Asha Rao')).toBeVisible();

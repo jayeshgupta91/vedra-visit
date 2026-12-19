@@ -124,6 +124,7 @@ export const enScreens = {
   'checkin.review.title': 'Check and confirm',
   'checkin.consent.title': 'Visitor consent',
   'checkin.consent.agree': 'The visitor agrees',
+  'checkin.notice.title': 'Privacy notice',
   'checkin.submit': 'Check in',
   'checkin.formOutdated':
     'The form was updated while you were typing. Please check the details once more.',

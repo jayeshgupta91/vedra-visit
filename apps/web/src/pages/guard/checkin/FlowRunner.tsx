@@ -228,6 +228,7 @@ export function FlowRunner({ types, cfg, invite }: FlowRunnerProps) {
   const photoRequired = flags?.photoRequired ?? false;
   const rules = {
     consentOnReview: plan.consentOnReview,
+    consentCheckbox: config.consentCheckbox,
     context,
     photoRequired,
     screens,
