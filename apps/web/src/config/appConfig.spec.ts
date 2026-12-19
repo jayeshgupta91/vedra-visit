@@ -50,6 +50,7 @@ describe('DEFAULT_APP_CONFIG', () => {
     expect(DEFAULT_APP_CONFIG.photoRequiredOverride).toBe(defaultOf('visit.photoRequired'));
     expect(DEFAULT_APP_CONFIG.requiresApprovalOverride).toBe(defaultOf('visit.requiresApproval'));
     expect(DEFAULT_APP_CONFIG.maxDurationOverride).toBe(defaultOf('visit.maxDurationMinutes'));
+    expect(DEFAULT_APP_CONFIG.badgeSignatureLines).toBe(defaultOf('badge.signatureLines'));
   });
 });
 

@@ -175,6 +175,8 @@ export const enScreens = {
   'badge.date': 'Date',
   'badge.qr': 'QR code for check-out',
   'badge.returnNote': 'Return this pass at the gate',
+  'badge.signVisitor': "Visitor's signature",
+  'badge.signEmployee': "Employee's signature",
   'badge.print': 'Print badge',
   'badge.next': 'Next visitor',
   'badge.done': 'Back to gate home',

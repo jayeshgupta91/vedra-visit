@@ -3,7 +3,9 @@
  * @module web/features/visit
  *
  * The printable visitor pass (DEMO_PLAN scene 4): type-coloured header band, photo, name, host,
- * badge number, valid-until time and a QR code of the visit's `qrToken` (scanned at check-out).
+ * badge number, valid-until time, a QR code of the visit's `qrToken` (scanned at check-out) and,
+ * when `badge.signatureLines` is on (default), blank lines for the visitor's and the employee's
+ * handwritten signatures.
  * On paper (`@media print`, features/badge.css) only this card prints, sized for A6 or an 80 mm
  * roll. The `qrcode` library is imported lazily, so it is only downloaded on this screen.
  * Props: `visit` (VisitSummary with a qrToken), `orgName`. Governing permission: visit.checkin
@@ -13,6 +15,7 @@ import { useEffect, useState } from 'react';
 import { Skeleton, Typography } from 'antd';
 import type { VisitSummary } from '@entrygate/shared';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
+import { useConfig } from '@/config/appConfig';
 import { useLabels } from '@/i18n/labels';
 import { useBranding } from '@/theme/branding';
 import { formatDate, formatDateTime } from '@/lib/format';
@@ -53,6 +56,7 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
   const qr = useQrDataUrl(visit.qrToken);
   const mobile = useIsMobile();
   const { appName } = useBranding();
+  const { badgeSignatureLines: signatureLines } = useConfig();
   return (
     <article
       className="eg-badge-print"
@@ -142,6 +146,22 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           )}
         </div>
       </div>
+      {signatureLines && (
+        <div
+          data-testid="badge-signatures"
+          style={{ display: 'flex', gap: 16, padding: '28px 16px 12px' }}
+        >
+          {[t('badge.signVisitor'), t('badge.signEmployee')].map((label) => (
+            <div key={label} style={{ flex: 1, minWidth: 0 }}>
+              {/* Blank space above the line is where the pen goes: signed by hand on paper. */}
+              <div style={{ borderBottom: '1px solid #333', height: 28 }} />
+              <div style={{ fontSize: 12, color: '#555', marginTop: 4, textAlign: 'center' }}>
+                {label}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <footer
         style={{
           borderTop: '1px dashed #bbb',

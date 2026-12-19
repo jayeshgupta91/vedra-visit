@@ -49,6 +49,8 @@ export interface AppConfig {
   inviteMaxDaysAhead: number;
   /** `invite.maxVisitorsPerInvite`: most people on one invite. */
   inviteMaxVisitors: number;
+  /** `badge.signatureLines`: print visitor and employee signature lines on the pass. */
+  badgeSignatureLines: boolean;
   /** `branding.appName`, or null to keep the built-in name. */
   brandAppName: string | null;
   /** `branding.logoUrl`, or null. */
@@ -75,6 +77,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   inviteAutoApprove: true,
   inviteMaxDaysAhead: 30,
   inviteMaxVisitors: 20,
+  badgeSignatureLines: true,
   brandAppName: null,
   brandLogoUrl: null,
   brandPrimaryColor: null,
@@ -137,6 +140,7 @@ export function deriveAppConfig(snapshot: ConfigSnapshot | null): AppConfig {
     inviteAutoApprove: bool(v['invite.autoApprove'], D.inviteAutoApprove),
     inviteMaxDaysAhead: num(v['invite.maxDaysAhead'], D.inviteMaxDaysAhead),
     inviteMaxVisitors: num(v['invite.maxVisitorsPerInvite'], D.inviteMaxVisitors),
+    badgeSignatureLines: bool(v['badge.signatureLines'], D.badgeSignatureLines),
     brandAppName: text(v['branding.appName']),
     brandLogoUrl: text(v['branding.logoUrl']),
     brandPrimaryColor: text(v['branding.primaryColor']),

@@ -348,6 +348,17 @@ export const CONFIG_REGISTRY = [
     scopes: ['TENANT', 'SITE'],
     ui: { widget: 'text' },
   }),
+  defineConfig({
+    key: 'badge.signatureLines',
+    category: 'Badges',
+    label: 'Signature space on the pass',
+    description:
+      'Print two blank lines at the bottom of the visitor pass, one for the visitor and one for the employee they met, to sign by hand.',
+    schema: z.boolean(),
+    default: true,
+    scopes: ['TENANT', 'SITE'],
+    ui: { widget: 'switch' },
+  }),
   /* ---------------------------------------------------------------------- Live updates -- */
   defineConfig({
     key: 'live.sseEnabled',

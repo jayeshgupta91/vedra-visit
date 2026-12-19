@@ -318,6 +318,7 @@ Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_en
 | `visitor.identifier` | VisitorIdentifierConfig (ADR-024) | MOBILE | TENANT |
 | `approval.callHostAfterSeconds` | 0–3600 (guard "call host" countdown) | 60 | TENANT, SITE, GATE |
 | `badge.numberFormat` | pattern: `{SITE}`, date tokens, one `{SEQ:4..6}` | `{SITE}-{YYMMDD}-{SEQ:4}` | TENANT, SITE |
+| `badge.signatureLines` | boolean: print blank visitor + employee signature lines on the pass (signed by hand) | `true` | TENANT, SITE |
 | `live.sseEnabled` · `live.pollSeconds` | boolean · 3–120 | true · 5 | TENANT |
 | `auth.lockout.maxAttempts` · `auth.lockout.minutes` | 3–20 · 1–1440 | 5 · 15 | TENANT |
 | `auth.sessionDays` | 1–90 (refresh-token lifetime; resolved for the user's role at login and on every refresh rotation, ADR-038 addendum) | 7 | TENANT, ROLE |

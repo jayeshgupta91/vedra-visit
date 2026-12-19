@@ -172,6 +172,8 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'badge.date': 'तारीख़',
   'badge.qr': 'चेक-आउट के लिए QR कोड',
   'badge.returnNote': 'यह पास गेट पर लौटाएँ',
+  'badge.signVisitor': 'विज़िटर के हस्ताक्षर',
+  'badge.signEmployee': 'कर्मचारी के हस्ताक्षर',
   'badge.print': 'बैज प्रिंट करें',
   'badge.next': 'अगला विज़िटर',
   'badge.done': 'गेट होम पर वापस',
