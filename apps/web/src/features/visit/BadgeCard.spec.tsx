@@ -46,6 +46,18 @@ function renderBadge(signatureLines: boolean) {
 
 afterEach(() => resetTestApi());
 
+describe('BadgeCard identity', () => {
+  it('shows the visitor, host, badge number and valid-until', () => {
+    renderBadge(true);
+    expect(screen.getByText('Asha Verma')).toBeInTheDocument();
+    expect(screen.getByText('Rohan Mehta')).toBeInTheDocument();
+    expect(screen.getByText('Engineering')).toBeInTheDocument();
+    expect(screen.getByText('HQ-261219-0007')).toBeInTheDocument();
+    expect(screen.getByText('Valid until')).toBeInTheDocument();
+    expect(screen.getByText('Visitor')).toBeInTheDocument();
+  });
+});
+
 describe('BadgeCard in time', () => {
   it('prints the check-in time', () => {
     renderBadge(true);
