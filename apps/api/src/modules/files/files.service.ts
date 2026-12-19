@@ -89,7 +89,8 @@ export class FilesService {
    * @param kind  - File kind.
    * @returns The new file id.
    * @throws AppException 400 INVALID_IMAGE when the bytes are not an image (or too large in
-   *         pixels); 503 SERVICE_BUSY when too many photos are being processed.
+   *         pixels); 400 UNSUPPORTED_IMAGE_FORMAT for an image that is not JPEG, PNG or WebP
+   *         (SECURITY_PLAN A8); 503 SERVICE_BUSY when too many photos are being processed.
    * @sideeffect Writes the JPEG to disk and audit `VISIT.PHOTO_UPLOADED`; a refused image is
    *             audited `SECURITY.UPLOAD_BLOCKED` (deduplicated).
    */
@@ -110,6 +111,15 @@ export class FilesService {
       }
       if (err instanceof NotAnImageError) {
         await this.auditBlocked(userId ?? 'anonymous', err, bytes.length, kind);
+        // A8: another image format (HEIC from an iPhone gallery, GIF, TIFF…) gets its own code
+        // so the app can say what to do instead of "not a photo".
+        if (err.reason === 'UNSUPPORTED_FORMAT') {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            'UNSUPPORTED_IMAGE_FORMAT',
+            'Only JPEG, PNG or WebP photos can be used. Take the photo with the app camera instead.',
+          );
+        }
         throw new AppException(
           HttpStatus.BAD_REQUEST,
           'INVALID_IMAGE',

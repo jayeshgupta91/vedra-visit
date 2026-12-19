@@ -30,6 +30,8 @@ export const enScreens = {
   'error.PHOTO_REQUIRED': 'A photo is required for this type of visitor. Please take one.',
   'error.PHOTO_NOT_FOUND': 'The photo was not saved. Please take it again.',
   'error.INVALID_IMAGE': 'That file is not a usable photo. Please take it again.',
+  'error.UNSUPPORTED_IMAGE_FORMAT':
+    'Only JPEG, PNG or WebP photos can be used. Take the photo with the app camera instead (iPhone HEIC photos from the gallery are not accepted).',
   'error.FILE_REQUIRED': 'No photo was received. Please take it again.',
   'error.SERVICE_BUSY': 'The server is busy with other photos. Please try again in a few seconds.',
   'error.BUSY_TRY_LATER':

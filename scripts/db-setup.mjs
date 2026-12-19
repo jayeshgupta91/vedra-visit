@@ -17,6 +17,11 @@
  *        readable/writable by entrygate_app. Append-only tables (audit_logs) REVOKE
  *        UPDATE/DELETE explicitly in their own migration.
  *   4. Each DB defaults sessions to the UTC time zone (ALTER DATABASE … SET timezone, ADR-018).
+ *   5. Runtime limits for entrygate_app in each DB (SECURITY_PLAN B9, ADR-047):
+ *      statement_timeout and idle_in_transaction_session_timeout of APP_SESSION_TIMEOUT, so one
+ *      runaway query or a transaction left open cannot hold the small connection pool. Set per
+ *      role AND database (ALTER ROLE … IN DATABASE), so no other role or database is affected;
+ *      the owner role (migrations) has no limit.
  *
  * SAFETY: this server also hosts other projects' databases. This script only ever creates or
  * alters objects named `entrygate*`. It never drops anything.
@@ -39,6 +44,12 @@ const {
 const OWNER = 'entrygate_owner';
 const APP = 'entrygate_app';
 const DATABASES = ['entrygate', 'entrygate_test'];
+/**
+ * Longest statement and longest idle-in-transaction time of an API session (B9). 120 s: the
+ * slowest legitimate work (audit integrity verify, report/audit exports, which read in batches)
+ * finishes well within it on demo-size data.
+ */
+const APP_SESSION_TIMEOUT = '120s';
 
 /**
  * Role passwords are inlined into DDL (CREATE ROLE can't take bind parameters), so restrict
@@ -110,6 +121,13 @@ async function ensureDatabase(db, name) {
   await db.query(`REVOKE ALL ON DATABASE ${name} FROM PUBLIC`);
   await db.query(`GRANT CONNECT, TEMPORARY ON DATABASE ${name} TO ${APP}`);
   await db.query(`GRANT ALL ON DATABASE ${name} TO ${OWNER}`);
+  // B9: only entrygate_app, only in this entrygate database. Applies to new connections.
+  await db.query(
+    `ALTER ROLE ${APP} IN DATABASE ${name} SET statement_timeout = '${APP_SESSION_TIMEOUT}'`,
+  );
+  await db.query(
+    `ALTER ROLE ${APP} IN DATABASE ${name} SET idle_in_transaction_session_timeout = '${APP_SESSION_TIMEOUT}'`,
+  );
 }
 
 /**

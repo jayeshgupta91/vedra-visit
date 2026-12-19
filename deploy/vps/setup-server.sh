@@ -81,6 +81,11 @@ revoke all on database $DB from public;
 grant connect, temporary on database $DB to $APP;
 -- UTC sessions by default (ADR-018): the Prisma 7 pg adapter drops timestamptz offsets.
 alter database $DB set timezone to 'UTC';
+-- B9 (ADR-047): a runaway query or a forgotten open transaction of the API cannot hold the small
+-- pool. Only the runtime role, only in this database; the owner (migrations) is not limited, and
+-- no other database or role on this shared server is touched. New connections pick it up.
+alter role $APP in database $DB set statement_timeout = '120s';
+alter role $APP in database $DB set idle_in_transaction_session_timeout = '120s';
 SQL
 psql_root -d "$DB" <<SQL
 alter schema public owner to $OWNER;

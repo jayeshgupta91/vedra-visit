@@ -11,6 +11,11 @@
  * (only the push service host is) and never returned by the API.
  *
  * Tests replace the transport with {@link PushService.setTransport} so nothing leaves the machine.
+ *
+ * Device limit (SECURITY_PLAN A12): a user keeps at most {@link MAX_PUSH_DEVICES_PER_USER}
+ * devices; registering one more removes the least recently seen ones in the same transaction
+ * (audited NOTIFY.DEVICE_UNSUBSCRIBED, `reason: DEVICE_LIMIT`), so a signed-in script cannot fill
+ * the table with endpoints.
  */
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
@@ -29,9 +34,12 @@ import { RequestContext } from '../../common/context/request-context.js';
 import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
-import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
+import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { isAllowedPushEndpoint } from './push-payload.js';
+
+/** Most push devices one user keeps (A12); more than a person's phones, tablets and desktops. */
+export const MAX_PUSH_DEVICES_PER_USER = 10;
 
 /** A device to deliver to. */
 export interface PushTarget {
@@ -199,11 +207,50 @@ export class PushService {
         entityLabel: 'Push device',
         meta: { pushService: new URL(body.endpoint).hostname, movedFromUser: !!existing },
       });
+      // A12: the user now has one device more; drop the least recently seen beyond the limit.
+      await this.enforceDeviceLimit(tx, principal.userId, row?.id ?? null);
       return row?.id ?? '';
     });
     const row = await this.db.client.pushSubscription.findFirst({ where: { id } });
     if (!row) throw new Error('Push subscription vanished');
     return toDevice(row);
+  }
+
+  /**
+   * Keeps at most {@link MAX_PUSH_DEVICES_PER_USER} devices of a user, removing the least
+   * recently seen ones (never the one just registered), each audited in the caller's transaction.
+   *
+   * @param tx     - The subscribe transaction (tenant-scoped).
+   * @param userId - The user who just registered a device.
+   * @param keepId - The device just registered.
+   * @sideeffect Deletes surplus rows; audit NOTIFY.DEVICE_UNSUBSCRIBED (`reason: DEVICE_LIMIT`).
+   */
+  private async enforceDeviceLimit(tx: TenantTx, userId: string, keepId: string | null): Promise<void> {
+    const devices = await tx.pushSubscription.findMany({
+      where: { userId },
+      select: { id: true, endpoint: true },
+      // Newest first; ties broken by id (uuidv7, so creation order).
+      orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
+    });
+    if (devices.length <= MAX_PUSH_DEVICES_PER_USER) return;
+    const keep = new Set(devices.slice(0, MAX_PUSH_DEVICES_PER_USER).map((d) => d.id));
+    if (keepId) keep.add(keepId);
+    for (const surplus of devices.filter((d) => !keep.has(d.id))) {
+      const { count } = await tx.pushSubscription.deleteMany({ where: { id: surplus.id } });
+      if (count === 0) continue; // removed concurrently: nothing to record
+      await this.audit.record(tx, {
+        action: 'NOTIFY.DEVICE_UNSUBSCRIBED',
+        entity: 'PushSubscription',
+        entityId: surplus.id,
+        entityLabel: 'Push device',
+        meta: {
+          by: 'SYSTEM',
+          reason: 'DEVICE_LIMIT',
+          limit: MAX_PUSH_DEVICES_PER_USER,
+          pushService: new URL(surplus.endpoint).hostname,
+        },
+      });
+    }
   }
 
   /**

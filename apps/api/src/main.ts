@@ -13,7 +13,7 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
-import { API_PREFIX, configureApp } from './app.setup.js';
+import { API_PREFIX, applyServerTimeouts, configureApp } from './app.setup.js';
 import { EnvValidationError, loadEnv } from './common/config/env.js';
 import { AuditService } from './modules/audit/audit.service.js';
 import { SchedulerService } from './modules/scheduler/scheduler.service.js';
@@ -31,6 +31,8 @@ async function bootstrap(): Promise<void> {
   configureApp(app, env);
   // Loopback by default (API_HOST, review n7): only the reverse proxy should reach the API.
   await app.listen(env.API_PORT, env.API_HOST);
+  // A14: slowloris protection if nginx is ever bypassed.
+  applyServerTimeouts(app.getHttpServer());
   Logger.log(
     `Entry Gate API listening on ${env.API_HOST}:${env.API_PORT}/${API_PREFIX} (${env.NODE_ENV})`,
     'Bootstrap',

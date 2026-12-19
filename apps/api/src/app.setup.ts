@@ -5,7 +5,9 @@
  * HTTP-level setup shared by `main.ts` and the integration tests (so tests exercise exactly the
  * production middleware stack): the `/api/v1` prefix, security headers, cookies, CORS and
  * graceful shutdown. Validation and error formatting are registered in CommonModule.
+ * {@link applyServerTimeouts} tightens Node's slow-request timeouts on the listening server.
  */
+import type { Server } from 'node:http';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
@@ -16,6 +18,37 @@ export const API_PREFIX = 'api/v1';
 
 /** Largest accepted JSON request body (employee CSV import, ADR-027). */
 export const JSON_BODY_LIMIT = '3mb';
+
+/**
+ * Slow-request timeouts of the HTTP server (SECURITY_PLAN A14), in ms. nginx already cuts slow
+ * clients at the edge (B7); these protect the API if nginx is ever bypassed or misconfigured.
+ *   - headers: the whole request head must arrive within 20 s (Node default 60 s: slowloris);
+ *   - request: the whole request (head + body) within 60 s (Node default 300 s). It only limits
+ *     RECEIVING the request, so long responses (the SSE stream, exports) are not affected; nginx
+ *     buffers request bodies, so even a 5 MB photo from a slow phone reaches Node at once.
+ * Keep-alive stays at Node's 5 s: nginx's upstream keepalive_timeout (4 s) is set below it.
+ */
+export const SERVER_TIMEOUTS = { headersMs: 20_000, requestMs: 60_000 } as const;
+
+/**
+ * Applies {@link SERVER_TIMEOUTS} (or test values) to a Node HTTP server.
+ *
+ * Node checks these on its connection-check interval (30 s by default), so a slow client is
+ * dropped between `headersMs` and `headersMs` + 30 s, never kept for minutes.
+ *
+ * @param server   - The listening (or about to listen) server, `app.getHttpServer()`.
+ * @param timeouts - Override for tests.
+ * @returns The same server.
+ */
+export function applyServerTimeouts(
+  server: Server,
+  timeouts: { headersMs: number; requestMs: number } = SERVER_TIMEOUTS,
+): Server {
+  // Node requires headersTimeout <= requestTimeout.
+  server.requestTimeout = timeouts.requestMs;
+  server.headersTimeout = Math.min(timeouts.headersMs, timeouts.requestMs);
+  return server;
+}
 
 /**
  * Applies the global HTTP configuration to a created (not yet listening) Nest app.

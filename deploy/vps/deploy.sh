@@ -51,6 +51,13 @@ GIT_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "uncommitted")
 
 echo "==> Build on the laptop"
 [ "$SKIP_TESTS" = 1 ] || npm run test:unit
+# SECURITY_PLAN A16 (ADR-047): show known advisories of the production dependencies. A warning,
+# not a gate: the open ones (exceljs -> unzipper/uuid/glob, prisma CLI -> effect) cannot be reached
+# with attacker input today and have no compatible fixed version. Never run `npm audit fix --force`
+# (it downgrades exceljs to 3.x). A NEW critical advisory must be looked at before deploying.
+npm audit --omit=dev --audit-level=critical >/dev/null 2>&1 \
+  || echo "!!> npm audit reports a CRITICAL advisory in production dependencies: check 'npm audit --omit=dev' before going on"
+npm audit --omit=dev 2>/dev/null | tail -n 1 || true
 npm run build   # tsc -b (shared -> api into dist/) + web production build (mock forced off)
 node apps/web/scripts/route-size.mjs || echo "!!> route-size budget warning (not blocking)"
 

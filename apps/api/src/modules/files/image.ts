@@ -4,8 +4,11 @@
  *
  * Normalises an uploaded visitor photo with sharp (CONVENTIONS §9 "uploads: size limit + MIME
  * sniffing", SYSTEM_DESIGN §12 storage budget):
- *   - the bytes are decoded by sharp, so the client's Content-Type is never trusted: anything
- *     that is not a real raster image is refused;
+ *   - only JPEG, PNG and WebP are accepted (SECURITY_PLAN A8, ADR-047), recognised by their
+ *     magic bytes before sharp sees them, so the client's Content-Type and file name are never
+ *     trusted and the HEIF/AVIF/TIFF/GIF decoders (libheif, libtiff: a history of CVEs) are never
+ *     reached. sharp's own format detection must agree with the magic bytes. The in-app camera
+ *     sends JPEG; an iPhone HEIC picked from the gallery is refused with UNSUPPORTED_FORMAT;
  *   - auto-rotated by its EXIF orientation, then resized to fit 640×640 and re-encoded as JPEG
  *     quality 70 (~30–60 KB), which also drops all metadata (EXIF GPS, camera serial…).
  *
@@ -24,8 +27,48 @@ import sharp, { type Sharp } from 'sharp';
 sharp.cache(false);
 sharp.concurrency(1);
 
-/** Formats accepted as input (what phone/tablet cameras and browsers produce). */
-const ACCEPTED_FORMATS = new Set(['jpeg', 'png', 'webp', 'heif', 'avif', 'gif', 'tiff']);
+/** Formats accepted as input (A8): what the in-app camera and browsers produce. */
+export type PhotoFormat = 'jpeg' | 'png' | 'webp';
+
+/** The 8-byte PNG signature. */
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/**
+ * Recognises an accepted photo format by its magic bytes (never by the client's MIME type).
+ *
+ * @param bytes - Raw upload.
+ * @returns The format, or null when the bytes do not start like a JPEG, PNG or WebP file.
+ */
+export function sniffPhotoFormat(bytes: Buffer): PhotoFormat | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpeg';
+  }
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'png';
+  // RIFF container (bytes 0-3), "WEBP" form type (bytes 8-11).
+  if (
+    bytes.length >= 12 &&
+    bytes.toString('latin1', 0, 4) === 'RIFF' &&
+    bytes.toString('latin1', 8, 12) === 'WEBP'
+  ) {
+    return 'webp';
+  }
+  return null;
+}
+
+/**
+ * True when the bytes look like an image format we deliberately refuse (HEIC/HEIF/AVIF, GIF,
+ * TIFF, BMP), so the refusal can say "unsupported format" instead of "not an image".
+ */
+function looksLikeOtherImage(bytes: Buffer): boolean {
+  const head = bytes.toString('latin1', 0, 12);
+  return (
+    head.slice(4, 8) === 'ftyp' || // ISO-BMFF: HEIC, HEIF, AVIF
+    head.startsWith('GIF8') ||
+    head.startsWith('II*\0') ||
+    head.startsWith('MM\0*') ||
+    head.startsWith('BM')
+  );
+}
 /** Longest side of the stored image. */
 export const PHOTO_MAX_PX = 640;
 /** JPEG quality of the stored image. */
@@ -54,10 +97,15 @@ export class NotAnImageError extends Error {
  *
  * @param input - Raw upload bytes.
  * @returns JPEG bytes without metadata.
- * @throws NotAnImageError when the bytes are not a supported image or exceed
+ * @throws NotAnImageError when the bytes are not a JPEG, PNG or WebP image
+ *         (`UNSUPPORTED_FORMAT` for other image formats such as HEIC) or exceed
  *         {@link PHOTO_MAX_INPUT_PIXELS}.
  */
 export async function normalisePhoto(input: Buffer): Promise<Buffer> {
+  const sniffed = sniffPhotoFormat(input);
+  if (!sniffed) {
+    throw new NotAnImageError(looksLikeOtherImage(input) ? 'UNSUPPORTED_FORMAT' : 'NOT_AN_IMAGE');
+  }
   let meta: Awaited<ReturnType<Sharp['metadata']>>;
   try {
     // Reads the header only: no pixels are decoded here.
@@ -65,9 +113,8 @@ export async function normalisePhoto(input: Buffer): Promise<Buffer> {
   } catch {
     throw new NotAnImageError();
   }
-  if (!meta.format || !ACCEPTED_FORMATS.has(meta.format)) {
-    throw new NotAnImageError('UNSUPPORTED_FORMAT');
-  }
+  // Defence in depth: libvips must read the same format the magic bytes announced.
+  if (meta.format !== sniffed) throw new NotAnImageError('UNSUPPORTED_FORMAT');
   // Checked here as well as by limitInputPixels below, because the header is all we need to
   // refuse a bomb, and refusing before the decoder starts costs no memory at all.
   const pixels = (meta.width ?? 0) * (meta.height ?? 0);

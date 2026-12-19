@@ -32,6 +32,8 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'error.PHOTO_REQUIRED': 'इस प्रकार के विज़िटर के लिए फ़ोटो ज़रूरी है। कृपया फ़ोटो लें।',
   'error.PHOTO_NOT_FOUND': 'फ़ोटो सेव नहीं हुई। कृपया फिर से लें।',
   'error.INVALID_IMAGE': 'यह फ़ाइल काम की फ़ोटो नहीं है। कृपया फ़ोटो फिर से लें।',
+  'error.UNSUPPORTED_IMAGE_FORMAT':
+    'केवल JPEG, PNG या WebP फ़ोटो चलेंगी। ऐप के कैमरे से फ़ोटो लें (गैलरी की iPhone HEIC फ़ोटो स्वीकार नहीं हैं)।',
   'error.FILE_REQUIRED': 'कोई फ़ोटो नहीं मिली। कृपया फिर से लें।',
   'error.SERVICE_BUSY': 'सर्वर अभी दूसरी फ़ोटो पर काम कर रहा है। कुछ सेकंड बाद फिर कोशिश करें।',
   'error.BUSY_TRY_LATER': 'यह पहले से चल रहा है, या सर्वर व्यस्त है। कुछ सेकंड बाद फिर कोशिश करें।',
