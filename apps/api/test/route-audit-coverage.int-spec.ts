@@ -17,13 +17,21 @@
  * config-studio.int-spec.ts (Config Core, SSE, Config Studio); this file is the safety net
  * that stops a new route from slipping through. A dry-run import writes nothing and records
  * nothing; only an applied import records ADMIN.EMPLOYEES_IMPORTED.
+ *
+ * Route inventory (SECURITY_PLAN A11): only the approved routes are public, and every other route
+ * either requires a permission or is listed in SIGNED_IN_ONLY_ROUTES with the reason it needs
+ * none. Removing a permission decorator (or adding a public route) fails this file.
  */
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { RequestMethod } from '@nestjs/common';
 import { DiscoveryService, ModulesContainer } from '@nestjs/core';
 import { AUDIT_ACTIONS } from '@entrygate/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { IS_PUBLIC_KEY } from '../src/common/auth/auth.decorators.js';
+import {
+  ANY_PERMISSIONS_KEY,
+  IS_PUBLIC_KEY,
+  REQUIRED_PERMISSIONS_KEY,
+} from '../src/common/auth/auth.decorators.js';
 import { type TestApp, createTestApp } from './helpers.js';
 
 /** Audit expectation of one write route: an action, or a documented reason for none. */
@@ -203,6 +211,8 @@ interface Route {
   method: string;
   path: string;
   isPublic: boolean;
+  /** Has `@RequirePermission` or `@RequireAnyPermission` (on the handler or its controller). */
+  hasPermission: boolean;
 }
 
 let t: TestApp;
@@ -226,6 +236,9 @@ function discoverRoutes(app: TestApp): Route[] {
     if (!instance || !type) continue;
     const prefix = String(Reflect.getMetadata(PATH_METADATA, type) ?? '');
     const classPublic = Reflect.getMetadata(IS_PUBLIC_KEY, type) === true;
+    const permitted = (target: object): boolean =>
+      Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, target) !== undefined ||
+      Reflect.getMetadata(ANY_PERMISSIONS_KEY, target) !== undefined;
     const proto = Object.getPrototypeOf(instance) as Record<string, unknown>;
     for (const name of Object.getOwnPropertyNames(proto)) {
       const handler = proto[name];
@@ -237,6 +250,7 @@ function discoverRoutes(app: TestApp): Route[] {
         method: RequestMethod[method] ?? String(method),
         path: `/${[prefix, sub].filter((p) => p && p !== '/').join('/')}`,
         isPublic: classPublic || Reflect.getMetadata(IS_PUBLIC_KEY, handler) === true,
+        hasPermission: permitted(type) || permitted(handler),
       });
     }
   }
@@ -296,5 +310,51 @@ describe('every write route has an audit expectation', () => {
         '/pwa/manifest.webmanifest',
       ].sort(),
     );
+  });
+});
+
+/**
+ * Signed-in routes that deliberately need no permission beyond a valid session (SECURITY_PLAN
+ * A11): each serves only the caller's own data or tenant-wide reference data every role needs.
+ * Every other non-public route must carry `@RequirePermission` / `@RequireAnyPermission`, so a
+ * forgotten decorator on a new route fails this test instead of opening data to every role.
+ */
+const SIGNED_IN_ONLY_ROUTES: Record<string, string> = {
+  'GET /me': "the caller's own profile and permissions (decides which screens the app shows)",
+  'GET /config/snapshot':
+    "the caller's effective configuration (labels, forms, flags); sensitive keys are never included",
+  'GET /settings/visitor-identifier':
+    'tenant-wide check-in setting every role needs to render the visitor form; no personal data',
+  'POST /events/ticket': "a 30-second ticket for the caller's own live-update stream",
+  'GET /notifications': "the caller's own in-app inbox (filtered by recipient)",
+  'POST /notifications/:id/read': "marks one of the caller's own notifications as read",
+  'POST /notifications/read-all': "marks the caller's own notifications as read",
+  'GET /push/public-key': 'the VAPID public key (public by nature), for this device to subscribe',
+  'GET /push/subscriptions': "the caller's own push devices",
+  'POST /push/subscriptions': "registers this device for the caller's own push notifications",
+  'DELETE /push/subscriptions': "removes one of the caller's own push devices",
+  'POST /push/test': "sends a test push to the caller's own devices",
+};
+
+describe('route inventory: public and permission-free routes are approved (A11)', () => {
+  it('every signed-in route has a permission decorator or an approved reason', () => {
+    const open = discoverRoutes(t)
+      .filter((r) => !r.isPublic && !r.hasPermission)
+      .map((r) => `${r.method} ${r.path}`)
+      .filter((key) => !(key in SIGNED_IN_ONLY_ROUTES))
+      .sort();
+    expect(open, `routes without a permission check: ${open.join(', ')}`).toEqual([]);
+  });
+
+  it('has no stale signed-in-only entries', () => {
+    const routes = new Map(discoverRoutes(t).map((r) => [`${r.method} ${r.path}`, r]));
+    const stale = Object.keys(SIGNED_IN_ONLY_ROUTES).filter((key) => {
+      const route = routes.get(key);
+      return !route || route.isPublic || route.hasPermission;
+    });
+    expect(stale).toEqual([]);
+    for (const reason of Object.values(SIGNED_IN_ONLY_ROUTES)) {
+      expect(reason.length).toBeGreaterThan(10);
+    }
   });
 });
