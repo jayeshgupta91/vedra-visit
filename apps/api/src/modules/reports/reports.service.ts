@@ -15,9 +15,10 @@
  *
  * The export is a sensitive read: `DATA_ACCESS.REPORT_EXPORTED` (filters + row count) is
  * written BEFORE the file is streamed, in its own transaction, so no export leaves unrecorded.
- * Mobile numbers are masked in the file.
+ * Mobile numbers are masked in the file. The file is streamed in batches (never built in memory,
+ * SECURITY_PLAN A3).
  */
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { DashboardToday, ReportSummary } from '@entrygate/shared';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
@@ -35,8 +36,10 @@ import { ConfigService } from '../config/config.service.js';
 const DEFAULT_RANGE_DAYS = 30;
 /** Longest allowed report range (contract). */
 const MAX_RANGE_DAYS = 366;
-/** Safety cap on exported rows (memory on the 2 GB server, SYSTEM_DESIGN §12). */
-const MAX_EXPORT_ROWS = 50_000;
+/** Safety cap on exported rows (time and file size on the 2 GB server, SYSTEM_DESIGN §12). */
+export const MAX_EXPORT_ROWS = 50_000;
+/** Rows read from the database per export batch (bounded memory while streaming, A3). */
+export const EXPORT_BATCH = 1_000;
 
 /** A resolved report range. */
 export interface ReportRange {
@@ -50,6 +53,8 @@ export interface ReportRange {
 /** Dashboard and reports. */
 @Injectable()
 export class ReportsService {
+  private readonly logger = new Logger(ReportsService.name);
+
   /**
    * @param db    - Tenant-scoped client (and its raw query API).
    * @param audit  - Export audit.
@@ -219,7 +224,13 @@ export class ReportsService {
   }
 
   /**
-   * `GET /reports/export`: writes the visitor register as an .xlsx workbook.
+   * `GET /reports/export`: streams the visitor register as an .xlsx workbook.
+   *
+   * Memory (SECURITY_PLAN A3): the API heap is capped at 256 MB on the shared server, so the
+   * workbook is never built in memory. Rows are read in keyset-ordered batches of
+   * {@link EXPORT_BATCH} and written through ExcelJS's streaming writer, each row committed (and
+   * flushed to the response) as soon as it is written. The row set is frozen when the export
+   * starts (`checkInAt` before that moment), so the audited row count matches the file.
    *
    * @param query  - from/to.
    * @param target - HTTP response (headers + body stream).
@@ -227,18 +238,10 @@ export class ReportsService {
    */
   async exportXlsx(query: { from?: string; to?: string }, target: Response): Promise<void> {
     const r = await this.range(query);
-    const rows = await this.db.client.visit.findMany({
-      where: { ...siteWhere(), checkInAt: { gte: r.start, lt: r.end } },
-      include: {
-        visitor: { select: { fullName: true, mobile: true } },
-        visitorType: { select: { name: true } },
-        host: { select: { name: true, department: true } },
-        checkInGate: { select: { name: true } },
-        checkOutGate: { select: { name: true } },
-      },
-      orderBy: { checkInAt: 'asc' },
-      take: MAX_EXPORT_ROWS,
-    });
+    const now = new Date();
+    const end = r.end < now ? r.end : now;
+    const where: Prisma.VisitWhereInput = { ...siteWhere(), checkInAt: { gte: r.start, lt: end } };
+    const rowCount = Math.min(await this.db.client.visit.count({ where }), MAX_EXPORT_ROWS);
     await this.audit.recordOutcome({
       action: 'DATA_ACCESS.REPORT_EXPORTED',
       entity: 'Report',
@@ -248,7 +251,7 @@ export class ReportsService {
         format: 'xlsx',
         from: r.from,
         to: r.to,
-        rowCount: rows.length,
+        rowCount,
       },
     });
 
@@ -264,7 +267,21 @@ export class ReportsService {
       minute: '2-digit',
       hour12: false,
     });
-    const workbook = new ExcelJS.Workbook();
+    target.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    target.setHeader(
+      'Content-Disposition',
+      `attachment; filename="visitor-register_${r.from}_${r.to}.xlsx"`,
+    );
+    target.setHeader('Cache-Control', 'private, no-store');
+
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+      stream: target,
+      useStyles: true,
+      useSharedStrings: false,
+    });
     workbook.creator = 'Entry Gate';
     const sheet = workbook.addWorksheet('Visitor register', {
       views: [{ state: 'frozen', ySplit: 1 }],
@@ -285,37 +302,82 @@ export class ReportsService {
       { header: 'Gate in', key: 'gateIn', width: 14 },
       { header: 'Gate out', key: 'gateOut', width: 14 },
     ];
-    sheet.getRow(1).font = { bold: true };
-    for (const v of rows) {
-      sheet.addRow({
-        badge: v.badgeNo ?? '',
-        date: v.checkInAt ? fmtDate.format(v.checkInAt) : '',
-        in: v.checkInAt ? fmtTime.format(v.checkInAt) : '',
-        out: v.checkOutAt ? fmtTime.format(v.checkOutAt) : '',
-        minutes:
-          v.checkInAt && v.checkOutAt
-            ? Math.round((v.checkOutAt.getTime() - v.checkInAt.getTime()) / 60_000)
-            : null,
-        visitor: v.visitor.fullName,
-        mobile: maskMobile(v.visitor.mobile) ?? '',
-        type: v.visitorType.name,
-        host: v.host.name,
-        department: v.host.department ?? '',
-        purpose: v.purpose,
-        status: v.status,
-        gateIn: v.checkInGate?.name ?? '',
-        gateOut: v.checkOutGate?.name ?? '',
-      });
+    const header = sheet.getRow(1);
+    header.font = { bold: true };
+    header.commit();
+    try {
+      for await (const batch of this.exportBatches(where, rowCount)) {
+        for (const v of batch) {
+          sheet
+            .addRow({
+              badge: v.badgeNo ?? '',
+              date: v.checkInAt ? fmtDate.format(v.checkInAt) : '',
+              in: v.checkInAt ? fmtTime.format(v.checkInAt) : '',
+              out: v.checkOutAt ? fmtTime.format(v.checkOutAt) : '',
+              minutes:
+                v.checkInAt && v.checkOutAt
+                  ? Math.round((v.checkOutAt.getTime() - v.checkInAt.getTime()) / 60_000)
+                  : null,
+              visitor: v.visitor.fullName,
+              mobile: maskMobile(v.visitor.mobile) ?? '',
+              type: v.visitorType.name,
+              host: v.host.name,
+              department: v.host.department ?? '',
+              purpose: v.purpose,
+              status: v.status,
+              gateIn: v.checkInGate?.name ?? '',
+              gateOut: v.checkOutGate?.name ?? '',
+            })
+            .commit();
+        }
+      }
+      sheet.commit();
+      await workbook.commit();
+    } catch (err) {
+      // Headers are already sent: the error filter can't answer any more. Cut the connection so
+      // the client sees a failed download rather than a silently truncated file.
+      this.logger.error(`Report export failed mid-stream: ${(err as Error).message}`);
+      target.destroy(err as Error);
     }
-    target.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
-    target.setHeader(
-      'Content-Disposition',
-      `attachment; filename="visitor-register_${r.from}_${r.to}.xlsx"`,
-    );
-    target.setHeader('Cache-Control', 'private, no-store');
-    await workbook.xlsx.write(target);
+  }
+
+  /**
+   * Reads the export rows oldest first in batches, by keyset (checkInAt, id), so rows with the
+   * same check-in time are neither skipped nor repeated at a batch boundary.
+   *
+   * @param where - Range + site filter (the tenant is added by the scoped client).
+   * @param limit - Rows to read in total (the audited row count).
+   */
+  private async *exportBatches(where: Prisma.VisitWhereInput, limit: number) {
+    let after: { checkInAt: Date; id: string } | null = null;
+    let remaining = limit;
+    while (remaining > 0) {
+      const keyset: Prisma.VisitWhereInput = after
+        ? {
+            OR: [
+              { checkInAt: { gt: after.checkInAt } },
+              { checkInAt: after.checkInAt, id: { gt: after.id } },
+            ],
+          }
+        : {};
+      const rows = await this.db.client.visit.findMany({
+        where: { AND: [where, keyset] },
+        include: {
+          visitor: { select: { fullName: true, mobile: true } },
+          visitorType: { select: { name: true } },
+          host: { select: { name: true, department: true } },
+          checkInGate: { select: { name: true } },
+          checkOutGate: { select: { name: true } },
+        },
+        orderBy: [{ checkInAt: 'asc' }, { id: 'asc' }],
+        take: Math.min(EXPORT_BATCH, remaining),
+      });
+      if (rows.length === 0) return;
+      yield rows;
+      remaining -= rows.length;
+      const last = rows.at(-1);
+      if (!last?.checkInAt || rows.length < EXPORT_BATCH) return;
+      after = { checkInAt: last.checkInAt, id: last.id };
+    }
   }
 }
