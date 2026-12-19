@@ -45,7 +45,7 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   },
   'PUT /admin/visitor-types/:id': { actions: ['CONFIG.VISITOR_TYPE_UPDATED'] },
   'PUT /admin/visitor-types/:id/form': { actions: ['CONFIG.FORM_PUBLISHED'] },
-  'POST /files': { actions: ['VISIT.PHOTO_UPLOADED'] },
+  'POST /files': { actions: ['VISIT.PHOTO_UPLOADED', 'SECURITY.UPLOAD_BLOCKED'] },
   'POST /visits': {
     // + the arrival of an invited person (ADR-038): auto-approval and the invite's status change.
     actions: [

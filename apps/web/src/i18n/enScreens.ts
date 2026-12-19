@@ -31,6 +31,9 @@ export const enScreens = {
   'error.PHOTO_NOT_FOUND': 'The photo was not saved. Please take it again.',
   'error.INVALID_IMAGE': 'That file is not a usable photo. Please take it again.',
   'error.FILE_REQUIRED': 'No photo was received. Please take it again.',
+  'error.SERVICE_BUSY': 'The server is busy with other photos. Please try again in a few seconds.',
+  'error.BUSY_TRY_LATER':
+    'This is already running, or the server is busy. Please try again in a few seconds.',
   'error.HOST_NOT_FOUND': 'That host could not be found. Please choose the host again.',
   'error.GATE_REQUIRED': 'Choose the gate you are standing at (top right) and try again.',
   'error.INVALID_RANGE': 'Please choose a valid date range (at most one year).',

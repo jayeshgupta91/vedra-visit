@@ -41,6 +41,8 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'PHOTO_NOT_FOUND':
     case 'INVALID_IMAGE':
     case 'FILE_REQUIRED':
+    case 'SERVICE_BUSY':
+    case 'BUSY_TRY_LATER':
       return `error.${error.code}` as LabelKey;
     // People admin errors (ADR-025, ADR-041) share the generic mapping below.
     case 'HOST_NOT_FOUND':

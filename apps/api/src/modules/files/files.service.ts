@@ -10,19 +10,27 @@
  * view is a sensitive read (`DATA_ACCESS.PHOTO_VIEWED`, batched recordAccess).
  * Who may view: users with `visit.view` (tenant-wide in the demo track); a host with only
  * `approval.decide` sees photos of visits they host, so the approval ring can show the face.
+ *
+ * Memory safety (SECURITY_PLAN A2): at most {@link PHOTO_JOBS_MAX_ACTIVE} photos are decoded at
+ * once in the process; a few more wait briefly, and beyond that the upload is answered
+ * 503 SERVICE_BUSY. A refused non-image is audited `SECURITY.UPLOAD_BLOCKED` (reason only, no
+ * content), at most once per user per 10 minutes.
  */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { Outcome } from '@entrygate/shared';
 import type { ReadStream } from 'node:fs';
 import { v7 as uuidv7 } from 'uuid';
+import { ConcurrencyGate, GateBusyError } from '../../common/concurrency/concurrency-gate.js';
 import { APP_ENV, type AppEnv } from '../../common/config/env.js';
 import { RequestContext } from '../../common/context/request-context.js';
 import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
+import { BoundedDedupe } from '../../common/rate-limit/bounded-dedupe.js';
 import { ACCESS_DEDUPE_MS, AuditService } from '../audit/audit.service.js';
 import { NotAnImageError, normalisePhoto } from './image.js';
 
@@ -30,6 +38,24 @@ import { NotAnImageError, normalisePhoto } from './image.js';
 export const FILE_KINDS = ['VISITOR_PHOTO'] as const;
 /** Upload size limit (bytes), enforced by multer before the bytes are buffered further. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+/** Photos decoded at the same time in the process (each can use up to ~100 MB while decoding). */
+export const PHOTO_JOBS_MAX_ACTIVE = 2;
+/** Uploads that may wait for a decode slot; the bytes are already in memory (≤ 5 MB each). */
+export const PHOTO_JOBS_MAX_QUEUED = 6;
+/** Longest wait for a decode slot before 503 SERVICE_BUSY. */
+const PHOTO_JOBS_WAIT_MS = 15_000;
+/** One SECURITY.UPLOAD_BLOCKED row per user per this window. */
+const UPLOAD_BLOCKED_DEDUPE_MS = 10 * 60_000;
+
+/**
+ * Process-wide photo decode limit. Module level (not per service instance) because the limit
+ * protects the process's memory, whoever calls it.
+ */
+export const PHOTO_JOBS = new ConcurrencyGate(
+  PHOTO_JOBS_MAX_ACTIVE,
+  PHOTO_JOBS_MAX_QUEUED,
+  PHOTO_JOBS_WAIT_MS,
+);
 
 function fileNotFound(): AppException {
   return new AppException(HttpStatus.NOT_FOUND, 'FILE_NOT_FOUND', 'This photo is not available.');
@@ -39,6 +65,9 @@ function fileNotFound(): AppException {
 @Injectable()
 export class FilesService {
   private readonly root: string;
+  private readonly log = new Logger(FilesService.name);
+  /** Suppresses repeated SECURITY.UPLOAD_BLOCKED rows per user (bounded map). */
+  private readonly blockedDedupe = new BoundedDedupe();
 
   /**
    * @param db    - Tenant-scoped Prisma client.
@@ -59,17 +88,28 @@ export class FilesService {
    * @param bytes - Raw upload (≤ 5 MB, checked by multer).
    * @param kind  - File kind.
    * @returns The new file id.
-   * @throws AppException 400 INVALID_IMAGE when the bytes are not an image.
-   * @sideeffect Writes the JPEG to disk and audit `VISIT.PHOTO_UPLOADED`.
+   * @throws AppException 400 INVALID_IMAGE when the bytes are not an image (or too large in
+   *         pixels); 503 SERVICE_BUSY when too many photos are being processed.
+   * @sideeffect Writes the JPEG to disk and audit `VISIT.PHOTO_UPLOADED`; a refused image is
+   *             audited `SECURITY.UPLOAD_BLOCKED` (deduplicated).
    */
   async upload(bytes: Buffer, kind: (typeof FILE_KINDS)[number]): Promise<{ id: string }> {
     const tenantId = RequestContext.requireTenantId();
     const userId = RequestContext.get().principal?.userId ?? null;
     let jpeg: Buffer;
     try {
-      jpeg = await normalisePhoto(bytes);
+      jpeg = await PHOTO_JOBS.run(() => normalisePhoto(bytes));
     } catch (err) {
+      if (err instanceof GateBusyError) {
+        throw new AppException(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          'SERVICE_BUSY',
+          'The server is busy with other photos. Please try again in a few seconds.',
+          { retryAfterSeconds: err.retryAfterSeconds },
+        );
+      }
       if (err instanceof NotAnImageError) {
+        await this.auditBlocked(userId ?? 'anonymous', err, bytes.length, kind);
         throw new AppException(
           HttpStatus.BAD_REQUEST,
           'INVALID_IMAGE',
@@ -117,6 +157,28 @@ export class FilesService {
       throw err;
     }
     return { id };
+  }
+
+  /** Records SECURITY.UPLOAD_BLOCKED once per user per window; never fails the request. */
+  private async auditBlocked(
+    userKey: string,
+    err: NotAnImageError,
+    sizeBytes: number,
+    kind: (typeof FILE_KINDS)[number],
+  ): Promise<void> {
+    if (!this.blockedDedupe.shouldRecord(userKey, UPLOAD_BLOCKED_DEDUPE_MS, Date.now())) return;
+    try {
+      await this.audit.recordOutcome({
+        action: 'SECURITY.UPLOAD_BLOCKED',
+        outcome: Outcome.DENIED,
+        entity: 'File',
+        entityLabel: `File ${kind}`,
+        meta: { kind, reason: err.reason, sizeBytes },
+      });
+    } catch (auditErr) {
+      // The 400 must still be sent even if auditing fails.
+      this.log.error(`Could not audit a blocked upload: ${(auditErr as Error).message}`);
+    }
   }
 
   /**

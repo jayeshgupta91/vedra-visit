@@ -8,8 +8,21 @@
  *     that is not a real raster image is refused;
  *   - auto-rotated by its EXIF orientation, then resized to fit 640×640 and re-encoded as JPEG
  *     quality 70 (~30–60 KB), which also drops all metadata (EXIF GPS, camera serial…).
+ *
+ * Decompression-bomb guard (SECURITY_PLAN A2): a 5 MB PNG can declare 100+ megapixels and decode
+ * to more than 1 GB of RAM, which would crash the API and squeeze the other apps on the shared
+ * server. The header's dimensions are checked against {@link PHOTO_MAX_INPUT_PIXELS} BEFORE any
+ * pixel is decoded, and sharp's own `limitInputPixels` enforces the same cap during decoding.
+ * sharp's operation cache is off and libvips uses one thread per image, so idle memory stays low
+ * (the number of images processed at once is limited by FilesService).
  */
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
+
+// Process-wide sharp settings, applied once when this module is first imported (the only place
+// the API uses sharp). The cache would keep decoded images around after a request; one libvips
+// thread per image keeps CPU for the other work on the 2 vCPU server.
+sharp.cache(false);
+sharp.concurrency(1);
 
 /** Formats accepted as input (what phone/tablet cameras and browsers produce). */
 const ACCEPTED_FORMATS = new Set(['jpeg', 'png', 'webp', 'heif', 'avif', 'gif', 'tiff']);
@@ -17,10 +30,20 @@ const ACCEPTED_FORMATS = new Set(['jpeg', 'png', 'webp', 'heif', 'avif', 'gif', 
 export const PHOTO_MAX_PX = 640;
 /** JPEG quality of the stored image. */
 export const PHOTO_QUALITY = 70;
+/**
+ * Largest accepted input in pixels (width × height). 24 MP covers every current phone and
+ * tablet camera at full resolution (a 48 MP sensor saves 12 MP by default) and caps the decoded
+ * size at roughly 100 MB (24 M × 4 bytes).
+ */
+export const PHOTO_MAX_INPUT_PIXELS = 24_000_000;
 
-/** Thrown when the upload is not an image sharp can decode. */
+/** Why an upload was refused (recorded in the SECURITY.UPLOAD_BLOCKED audit row). */
+export type ImageRejectReason = 'NOT_AN_IMAGE' | 'UNSUPPORTED_FORMAT' | 'TOO_MANY_PIXELS';
+
+/** Thrown when the upload is not an image sharp can (or may) decode. */
 export class NotAnImageError extends Error {
-  constructor() {
+  /** @param reason - Why the upload was refused. */
+  constructor(readonly reason: ImageRejectReason = 'NOT_AN_IMAGE') {
     super('Upload is not a supported image');
     this.name = 'NotAnImageError';
   }
@@ -31,18 +54,26 @@ export class NotAnImageError extends Error {
  *
  * @param input - Raw upload bytes.
  * @returns JPEG bytes without metadata.
- * @throws NotAnImageError when the bytes are not a supported image.
+ * @throws NotAnImageError when the bytes are not a supported image or exceed
+ *         {@link PHOTO_MAX_INPUT_PIXELS}.
  */
 export async function normalisePhoto(input: Buffer): Promise<Buffer> {
-  let format: string | undefined;
+  let meta: Awaited<ReturnType<Sharp['metadata']>>;
   try {
-    format = (await sharp(input).metadata()).format;
+    // Reads the header only: no pixels are decoded here.
+    meta = await sharp(input).metadata();
   } catch {
     throw new NotAnImageError();
   }
-  if (!format || !ACCEPTED_FORMATS.has(format)) throw new NotAnImageError();
+  if (!meta.format || !ACCEPTED_FORMATS.has(meta.format)) {
+    throw new NotAnImageError('UNSUPPORTED_FORMAT');
+  }
+  // Checked here as well as by limitInputPixels below, because the header is all we need to
+  // refuse a bomb, and refusing before the decoder starts costs no memory at all.
+  const pixels = (meta.width ?? 0) * (meta.height ?? 0);
+  if (pixels <= 0 || pixels > PHOTO_MAX_INPUT_PIXELS) throw new NotAnImageError('TOO_MANY_PIXELS');
   try {
-    return await sharp(input, { failOn: 'error' })
+    return await sharp(input, { failOn: 'error', limitInputPixels: PHOTO_MAX_INPUT_PIXELS })
       .rotate()
       .resize(PHOTO_MAX_PX, PHOTO_MAX_PX, { fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: PHOTO_QUALITY, mozjpeg: true })

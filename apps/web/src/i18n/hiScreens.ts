@@ -33,6 +33,8 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'error.PHOTO_NOT_FOUND': 'फ़ोटो सेव नहीं हुई। कृपया फिर से लें।',
   'error.INVALID_IMAGE': 'यह फ़ाइल काम की फ़ोटो नहीं है। कृपया फ़ोटो फिर से लें।',
   'error.FILE_REQUIRED': 'कोई फ़ोटो नहीं मिली। कृपया फिर से लें।',
+  'error.SERVICE_BUSY': 'सर्वर अभी दूसरी फ़ोटो पर काम कर रहा है। कुछ सेकंड बाद फिर कोशिश करें।',
+  'error.BUSY_TRY_LATER': 'यह पहले से चल रहा है, या सर्वर व्यस्त है। कुछ सेकंड बाद फिर कोशिश करें।',
   'error.HOST_NOT_FOUND': 'वह होस्ट नहीं मिला। कृपया होस्ट फिर से चुनें।',
   'error.GATE_REQUIRED': 'आप जिस गेट पर हैं उसे चुनें (ऊपर दाईं ओर) और फिर कोशिश करें।',
   'error.INVALID_RANGE': 'कृपया सही तारीख़ सीमा चुनें (ज़्यादा से ज़्यादा एक साल)।',

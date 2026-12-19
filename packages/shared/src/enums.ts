@@ -149,6 +149,12 @@ export const SECURITY_ACTIONS = [
    * token family (session) is revoked.
    */
   'SECURITY.REFRESH_TOKEN_REUSED',
+  /**
+   * An upload was refused because it is not a usable image (not an image, an unsupported
+   * format, or too many pixels: a decompression bomb). `meta.reason`, no file content;
+   * recorded at most once per user per 10 minutes (SECURITY_PLAN A2).
+   */
+  'SECURITY.UPLOAD_BLOCKED',
 ] as const;
 
 /** Server/job events (SYSTEM_DESIGN §11.1 `SYSTEM`). The actor type is SYSTEM unless a user ran it. */
