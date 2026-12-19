@@ -662,8 +662,8 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 | Method | Path | Auth | Request | Success | Errors |
 |---|---|---|---|---|---|
 | POST | /auth/login | public, rate-limited | `{ login, password, tenantSlug? }`: `login` is an email (has "@", lower-cased) or a mobile number (normalised to 10 digits: +91 / 91 / 0, spaces, dashes). The old field `email` is still accepted (ADR-041) | 200 `{ accessToken, expiresIn: 900, user }` + `eg_refresh` cookie | 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED (the email or mobile exists in several tenants and the password matched one: retry with `tenantSlug`; tenants are never listed; ADR-015, ADR-041), 423 ACCOUNT_LOCKED (`details.retryAfterSeconds`), 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`) |
-| POST | /auth/refresh | public (cookie), rate-limited | cookie `eg_refresh` | as login; the cookie is rotated | 401 UNAUTHENTICATED (missing/unknown/expired/revoked/reused token; the cookie is cleared; a 5xx keeps it), 429. A rotated token replayed within 30 s while its successor is unused gets that same successor (ADR-019) |
-| POST | /auth/logout | public (cookie), rate-limited | cookie `eg_refresh` | 204, cookie cleared; idempotent | 429 |
+| POST | /auth/refresh | public (cookie), rate-limited | cookie `eg_refresh` | as login; the cookie is rotated | 401 UNAUTHENTICATED (missing/unknown/expired/revoked/reused token; the cookie is cleared; a 5xx keeps it), 403 FORBIDDEN_ORIGIN (cross-site, ADR-045), 429. A rotated token replayed within 30 s while its successor is unused gets that same successor (ADR-019) |
+| POST | /auth/logout | public (cookie), rate-limited | cookie `eg_refresh` | 204, cookie cleared; idempotent | 403 FORBIDDEN_ORIGIN, 429 |
 | GET | /me | bearer | | 200 `user` | 401 UNAUTHENTICATED |
 | GET | /audit/integrity | `audit.view` | | 200 latest checkpoint or `null` | 401, 403 FORBIDDEN |
 | POST | /audit/integrity/verify | `audit.view`, 3 per tenant per minute | | 200 new checkpoint `{ id, status, uptoSeq, hash, brokenAtSeq, verifiedAt }` | 401, 403, 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`; audited `SECURITY.RATE_LIMITED` once per window, ADR-030) |
@@ -671,7 +671,7 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 - `user` and the schemas: `packages/shared/src/contracts/auth.ts`, `contracts/audit.ts`; error codes: `contracts/errors.ts`.
 - Access token: HS256 JWT, 15 min, claims `sub, tid, rol, sid` (ADR-017). Every non-`@Public()` route needs `Authorization: Bearer`; permissions are re-read from the DB per request, and a revoked session (logout, reuse) invalidates its access tokens immediately.
 - Cookie `eg_refresh`: httpOnly, SameSite=Strict, `Path=/api/v1/auth`, Secure except plain-http development, 7 days sliding. Reusing a rotated refresh token revokes the whole session (`SECURITY.REFRESH_TOKEN_REUSED`, recorded when it revoked something; later replays of the dead session are not recorded again).
-- Lockout: 5 consecutive failures lock the account for 15 minutes (423 even with the right secret). Each attempt is counted atomically before the secret is verified, so a parallel burst gets at most 5 verifications that can lead to a session; attempts above the limit fail and lock whatever the secret (ADR-030). Rate limit: 20 requests/min per IP per auth route. Both are constants until step 2 moves them to the config registry.
+- Lockout: 5 consecutive failures lock the account for 15 minutes (423 even with the right secret). Each attempt is counted atomically before the secret is verified, so a parallel burst gets at most 5 verifications that can lead to a session; attempts above the limit fail and lock whatever the secret (ADR-030). Rate limits (ADR-045): login 10/min per IP and 10/min per login identifier, refresh 120/min and logout 30/min per IP (constants in `auth.constants.ts`, `AUTH_LIMITS`), plus the general per-IP/per-user limit on every route. The lockout values are config keys (`auth.lockout.*`).
 - Optional request headers on every route: `x-request-id` (echoed; correlates audit rows), `x-device-id` (installed PWA id), `x-gate-id` (gate of a guard device; must belong to the user's tenant and sites, else 403 GATE_NOT_ALLOWED, audited).
 - Audit events: `AUTH.LOGGED_IN`, `AUTH.LOGIN_FAILED` (FAILED; DENIED when locked or ambiguous), `AUTH.ACCOUNT_LOCKED`, `AUTH.LOGGED_OUT`, `AUTH.SESSION_REVOKED`, `SECURITY.PERMISSION_DENIED`, `SECURITY.RATE_LIMITED`, `SECURITY.REFRESH_TOKEN_REUSED`, `SYSTEM.APP_STARTED`, `SYSTEM.AUDIT_CHAIN_VERIFIED`. Login method goes in `meta.method`; secrets and emails are never recorded.
 
@@ -939,16 +939,22 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 
 | Concern | Control |
 |---|---|
-| Authentication | argon2id for passwords; lockout after repeated failures (`auth.lockout.*`); JWT 15 min + rotating refresh cookie (httpOnly, Secure, SameSite=Strict); login rate-limit |
+| Authentication | argon2id for passwords; lockout after repeated failures (`auth.lockout.*`); JWT 15 min + rotating refresh cookie (httpOnly, Secure, SameSite=Strict); auth rate limits: login 10/min per IP and 10/min per account (HMAC of the identifier), refresh 120/min, logout 30/min per IP (ADR-045) |
+| Rate limiting | Every route: 1200/min per client IP (before authentication) and 600/min per user (`RATE_LIMIT_*` env; `GET /health` exempt); 429 `RATE_LIMITED` + `Retry-After`, audited `SECURITY.RATE_LIMITED` once per key per window. All stores in memory and bounded (20 000 keys). nginx adds 20 r/s per address (burst 100), login 10/min, 100 connections (ADR-045, ADR-046) |
+| CSRF | Refresh/logout accept only `Sec-Fetch-Site: same-origin` or `Origin` = WEB_ORIGIN (or no browser headers at all); otherwise 403 `FORBIDDEN_ORIGIN`, audited (ADR-045) |
+| Capacity | Photo decoding: 24 MP max (checked from the header before decoding), at most 2 at once, else 503 `SERVICE_BUSY`; report and audit exports stream in batches; exports, integrity verify and user import: one per tenant per kind, two per process, else 429 `BUSY_TRY_LATER` (ADR-045) |
 | Authorisation | Permission guard per route + site scoping + tenant scoping in the data layer; field visibility per role applied server-side |
 | ID numbers | Never stored in full: masked + HMAC-SHA256 for watchlist matching |
-| Photos | Outside the web root; authenticated streaming; EXIF stripped; retention purge |
+| Photos | Outside the web root; authenticated streaming; EXIF stripped; retention purge; decompression bombs refused and audited `SECURITY.UPLOAD_BLOCKED` |
 | Push payloads | Encrypted end-to-end by the Web Push protocol; minimal data (name, type, gate, visit id); the photo is loaded from the authenticated API, not sent in the payload |
 | Channel secrets | Encrypted at rest (AES-256-GCM, key in `.env`); never returned by the API |
 | Config | Zod-validated; rules evaluated by json-logic (no code execution); every change versioned and audited |
 | Consent (DPDP) | Configurable text; a hash of the exact text + timestamp stored per visit |
 | QR / approval | Random 128-bit QR token, invalid after check-out; approvals only by an authenticated approver |
-| Transport | HTTPS (also needed for camera + push); HSTS; strict CORS |
+| Transport | HTTPS (also needed for camera + push); HSTS (`max-age=86400` at first, ADR-046); http→https redirect when the edge reports http; strict CORS; CSP with `frame-ancestors 'none'`, X-Frame-Options DENY, COOP on the web app (nginx headers snippet) |
+| Logs | No personal data in 5xx logs: Prisma errors as code/model/target, other messages redacted (emails, long numbers) (ADR-045) |
+| Environment | Production refuses reused secrets, http origins and a public `API_HOST` (unless `API_HOST_PUBLIC_OK=true`) |
+| Server | nginx limits/headers/timeouts are files in `deploy/vps`; firewall, sshd, fail2ban and updates are in the opt-in `harden-server.sh` (dry run by default; shared server) (ADR-046) |
 | Backups | Nightly `pg_dump` + uploads rsync; 14 days |
 | Audit | Complete, tamper-evident audit trail: see section 11 |
 
@@ -971,7 +977,7 @@ The users are security guards (often not tech-savvy, working on a tablet at a bu
 | `ADMIN` | Users, roles, permissions, sites, gates, employees (incl. CSV import summary), lookup lists, labels |
 | `NOTIFY` | Push/SMS/etc. sent, delivered, failed (with error), device subscription added/removed |
 | `SYSTEM` | Scheduled jobs: retention purge (counts), anonymisation, escalations fired, audit chain verification result, app start/version |
-| `SECURITY` | Permission denied (403), cross-tenant/site access attempt, invalid QR/approval token, rate-limit hit |
+| `SECURITY` | Permission denied (403, incl. refused origin on refresh/logout), cross-tenant/site access attempt, invalid QR/approval token, rate-limit hit, blocked upload (`SECURITY.UPLOAD_BLOCKED`) |
 
 ### 11.2 What each record contains
 
