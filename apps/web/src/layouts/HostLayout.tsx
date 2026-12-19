@@ -22,6 +22,7 @@ import { ApprovalRinger } from '@/features/ring/ApprovalRinger';
 import { BrandMark } from '@/components/BrandMark';
 import { FirstRunTour } from '@/features/tour/FirstRunTour';
 import { AccountMenu } from '@/components/AccountMenu';
+import { InstallButton } from '@/components/InstallButton';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { HOST_NAV, type NavItem } from './navConfig';
 
@@ -86,6 +87,7 @@ export default function HostLayout() {
         {/* Bell and account menu at the 44 px touch size of the host screens. */}
         <ConfigProvider theme={{ token: { controlHeightLG: 44 } }}>
           <Flex align="center" gap={8}>
+            <InstallButton variant="header" />
             <NotificationBell />
             <AccountMenu compact />
           </Flex>

@@ -20,6 +20,7 @@ import { Button, ConfigProvider, Drawer, Flex, Layout, Menu, theme } from 'antd'
 import { MenuOutlined, SearchOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router';
 import { AccountMenu } from '@/components/AccountMenu';
+import { InstallButton } from '@/components/InstallButton';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { hasPermission, useAuth } from '@/auth/authContext';
 import { useLabel, useLabels } from '@/i18n/labels';
@@ -221,6 +222,7 @@ export default function AdminLayout() {
                   onClick={openPalette}
                 />
               )}
+              <InstallButton variant="header" />
               <NotificationBell />
               <AccountMenu compact={mobile} />
             </Flex>

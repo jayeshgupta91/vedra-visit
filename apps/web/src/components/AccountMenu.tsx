@@ -7,6 +7,7 @@
  *   - who is signed in (name and role),
  *   - "Switch screen" (Administration / Host / Gate ...), only when the user may open more than one
  *     area (`areasFor`), the current one ticked,
+ *   - "Install app", while the app can be installed here (phones have no header button for it),
  *   - "Display and language" (theme + language, in a dialog; the same panel the gear used to open),
  *   - "Log out" (same offline-queue warning as the guard's button, `useSignOut`).
  * It replaces the separate gear, native select and Log out button. The guard and auditor headers
@@ -17,7 +18,13 @@
 import { lazy, Suspense, useState } from 'react';
 import { Avatar, Dropdown, Flex, Modal, Skeleton, Typography, theme } from 'antd';
 import type { MenuProps } from 'antd';
-import { CheckOutlined, DownOutlined, LogoutOutlined, SettingOutlined } from '@ant-design/icons';
+import {
+  CheckOutlined,
+  DownloadOutlined,
+  DownOutlined,
+  LogoutOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '@/auth/authContext';
 import { AREA_PATH, areasFor, type RoleArea } from '@/auth/roles';
@@ -25,6 +32,7 @@ import { useLabels } from '@/i18n/labels';
 import { initialsOf } from '@/lib/initials';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { useSignOut } from './AccountButton';
+import { useInstallAction } from './useInstallAction';
 
 const LazyPreferences = lazy(() =>
   import('./PreferencesInline').then((m) => ({ default: m.PreferencesPanel })),
@@ -49,6 +57,7 @@ export function AccountMenu({ compact }: AccountMenuProps) {
   const mobile = useIsMobile();
   const { signOut, busy } = useSignOut();
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const install = useInstallAction();
   if (!user) return null;
 
   const narrow = compact ?? mobile;
@@ -89,6 +98,9 @@ export function AccountMenu({ compact }: AccountMenuProps) {
           { type: 'divider' },
         ] satisfies MenuProps['items'])
       : []),
+    ...(install.available
+      ? [{ key: 'install', icon: <DownloadOutlined />, label: t('pwa.install') }]
+      : []),
     { key: 'prefs', icon: <SettingOutlined />, label: t('prefs.open') },
     { type: 'divider' },
     {
@@ -102,6 +114,7 @@ export function AccountMenu({ compact }: AccountMenuProps) {
 
   const onClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'prefs') setPrefsOpen(true);
+    else if (key === 'install') install.run();
     else if (key === 'logout') signOut();
     else if (key.startsWith('area:')) void navigate(AREA_PATH[key.slice(5) as RoleArea]);
   };
@@ -183,6 +196,7 @@ export function AccountMenu({ compact }: AccountMenuProps) {
           )}
         </button>
       </Dropdown>
+      {install.guide}
       <Modal
         open={prefsOpen}
         onCancel={() => setPrefsOpen(false)}

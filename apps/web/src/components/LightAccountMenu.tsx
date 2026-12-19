@@ -4,7 +4,8 @@
  *
  * The account control of the guard header: the same look as the admin / host `AccountMenu` (an
  * avatar with the user's initials, name and role on a wide screen, a dropdown with "Switch
- * screen", "Display and language" and "Log out") but built from native elements and inline
+ * screen", "Install app" (while installable; a phone's header has no room for the button),
+ * "Display and language" and "Log out") but built from native elements and inline
  * styles. antd's Dropdown, Avatar and Modal together would not fit the guard route's 250 KB
  * first-download budget (CONVENTIONS §7), so:
  *   - the menu is a plain absolutely positioned panel (Escape and an outside tap close it),
@@ -23,6 +24,7 @@ import { AREA_PATH, areasFor, type RoleArea } from '@/auth/roles';
 import { useLabels } from '@/i18n/labels';
 import { initialsOf } from '@/lib/initials';
 import { useSignOut } from './AccountButton';
+import { useInstallAction } from './useInstallAction';
 
 const LazyPreferences = lazy(() =>
   import('./PreferencesInline').then((m) => ({ default: m.PreferencesPanel })),
@@ -60,6 +62,7 @@ export function LightAccountMenu({ compact = false }: LightAccountMenuProps) {
   const { signOut, busy } = useSignOut();
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState(false);
+  const install = useInstallAction();
   const root = useRef<HTMLDivElement>(null);
   const panelId = useId();
 
@@ -244,6 +247,20 @@ export function LightAccountMenu({ compact = false }: LightAccountMenuProps) {
               {divider}
             </>
           )}
+          {install.available && (
+            <button
+              type="button"
+              role="menuitem"
+              className="eg-menu-item"
+              style={row}
+              onClick={() => {
+                setOpen(false);
+                install.run();
+              }}
+            >
+              {t('pwa.install')}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -275,6 +292,7 @@ export function LightAccountMenu({ compact = false }: LightAccountMenuProps) {
           </button>
         </div>
       )}
+      {install.guide}
     </div>
   );
 }

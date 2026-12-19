@@ -26,6 +26,7 @@ import { Button, Flex, theme } from 'antd';
 import { HomeOutlined } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router';
 import { LightAccountMenu } from '@/components/LightAccountMenu';
+import { InstallButton } from '@/components/InstallButton';
 import { GateClosedNotice, GateSelector } from '@/components/GateSelector';
 import { PendingSyncChip } from '@/components/PendingSyncChip';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
@@ -116,6 +117,7 @@ export default function GuardLayout() {
         <Flex align="center" gap={mobile ? 4 : 12}>
           <PendingSyncChip />
           <GateSelector />
+          <InstallButton variant="header" />
           <NotificationBell />
           <LightAccountMenu compact={mobile || narrow} />
         </Flex>

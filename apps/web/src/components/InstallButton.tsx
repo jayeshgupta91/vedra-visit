@@ -5,17 +5,15 @@
  * "Install app" button. Chromium browsers: opens the native install dialog from the saved
  * `beforeinstallprompt` event. iOS Safari: opens the Add to Home Screen guide. Renders nothing
  * when the app is already installed or the browser cannot install it. No permission required.
+ * Used on the login page, in Host settings, and in every signed-in header (`variant="header"`).
+ * The header form shows on wide screens only: a phone's header is already full, so phones get
+ * "Install app" in the account menu instead (`useInstallAction`).
  */
-import { lazy, Suspense, useState } from 'react';
 import { Button } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { useLabel } from '@/i18n/labels';
-import { useInstall } from '@/pwa/install';
-
-// The guide pulls in Modal + Steps; it is only needed on iOS, so it loads on demand.
-const IosInstallGuide = lazy(() =>
-  import('./IosInstallGuide').then((m) => ({ default: m.IosInstallGuide })),
-);
+import { useIsMobile } from '@/lib/useMediaQuery';
+import { useInstallAction } from './useInstallAction';
 
 /** Props of {@link InstallButton}. */
 export interface InstallButtonProps {
@@ -23,15 +21,21 @@ export interface InstallButtonProps {
   type?: 'default' | 'primary' | 'link' | 'text';
   /** Stretch to the container width. */
   block?: boolean;
+  /** `header`: the top-bar form, hidden on a phone (it is in the account menu there). */
+  variant?: 'default' | 'header';
 }
 
 /** The install button (or nothing). */
-export function InstallButton({ type = 'default', block = false }: InstallButtonProps) {
-  const install = useInstall();
-  const [guideOpen, setGuideOpen] = useState(false);
+export function InstallButton({
+  type = 'default',
+  block = false,
+  variant = 'default',
+}: InstallButtonProps) {
+  const install = useInstallAction();
+  const mobile = useIsMobile();
   const text = useLabel('pwa.install');
 
-  if (install.installed || (!install.canPrompt && !install.needsIosGuide)) return null;
+  if (!install.available || (variant === 'header' && mobile)) return null;
 
   return (
     <>
@@ -40,15 +44,11 @@ export function InstallButton({ type = 'default', block = false }: InstallButton
         type={type}
         block={block}
         icon={<DownloadOutlined />}
-        onClick={() => (install.canPrompt ? void install.prompt() : setGuideOpen(true))}
+        onClick={install.run}
       >
         {text}
       </Button>
-      {guideOpen && (
-        <Suspense fallback={null}>
-          <IosInstallGuide open onClose={() => setGuideOpen(false)} />
-        </Suspense>
-      )}
+      {install.guide}
     </>
   );
 }

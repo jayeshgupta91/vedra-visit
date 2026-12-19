@@ -10,6 +10,7 @@ import { useMemo } from 'react';
 import { Flex, Layout, Menu, theme } from 'antd';
 import { Link, Outlet, useLocation } from 'react-router';
 import { AccountButton } from '@/components/AccountButton';
+import { InstallButton } from '@/components/InstallButton';
 import { PreferencesButton } from '@/components/PreferencesPanel';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { hasPermission, useAuth } from '@/auth/authContext';
@@ -65,6 +66,7 @@ export default function AuditorLayout() {
           }))}
         />
         <Flex align="center" gap={8} style={{ marginInlineStart: mobile ? 'auto' : 0 }}>
+          <InstallButton variant="header" />
           <NotificationBell />
           <PreferencesButton />
           <AccountButton compact={mobile} />
