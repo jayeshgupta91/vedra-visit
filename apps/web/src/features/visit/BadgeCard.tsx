@@ -5,8 +5,8 @@
  * The printable visitor pass (DEMO_PLAN scene 4), laid out to be read at a glance by security:
  * type-coloured header band (the visitor type name in text as well, so it still reads on a
  * black-and-white printer), a thin brand strip (logo + app name), a large visitor photo with the
- * name, masked mobile and the host ("Meeting"), a bordered badge number, the date / check-in
- * ("in") time / valid-until facts beside a QR code of the visit's `qrToken` (scanned at
+ * name, masked mobile and the host ("Meeting"), the date / check-in ("in") time / valid-until /
+ * badge-number facts (the badge number is only a register reference, so it is not a headline) beside a QR code of the visit's `qrToken` (scanned at
  * check-out) and, when `badge.signatureLines` is on (default), blank lines for the visitor's and
  * the employee's handwritten signatures, then a footer (organisation, app, return note).
  * On screen the hero is a centred column; on paper (`@media print`, features/badge.css) only
@@ -24,7 +24,6 @@ import { useConfig } from '@/config/appConfig';
 import { useLabels } from '@/i18n/labels';
 import { useBranding } from '@/theme/branding';
 import { formatDate, formatDateTime, formatTime } from '@/lib/format';
-import { useIsMobile } from '@/lib/useMediaQuery';
 import '../badge.css';
 
 /** Props of {@link BadgeCard}. */
@@ -82,7 +81,6 @@ function Fact({
 export function BadgeCard({ visit, orgName }: BadgeCardProps) {
   const t = useLabels();
   const qr = useQrDataUrl(visit.qrToken);
-  const mobile = useIsMobile();
   const { appName, logoUrl } = useBranding();
   const { badgeSignatureLines: signatureLines } = useConfig();
   return (
@@ -176,42 +174,6 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           )}
         </div>
       </div>
-      {/*
-        Label above, number centred below: side by side, a number like "HQ-261219-0007" at this
-        size did not fit next to the label and broke mid-number. Only a very long custom format
-        (badge.numberFormat) wraps, and then only after a hyphen.
-      */}
-      <div
-        style={{
-          margin: '4px 16px 0',
-          padding: '6px 12px 8px',
-          border: '1.5px solid #111',
-          borderRadius: 8,
-          textAlign: 'center',
-        }}
-      >
-        <div
-          style={{
-            fontSize: 11,
-            color: LABEL_COLOR,
-            textTransform: 'uppercase',
-            letterSpacing: 1.5,
-          }}
-        >
-          {t('badge.no')}
-        </div>
-        <div
-          style={{
-            fontSize: mobile ? 22 : 26,
-            fontWeight: 800,
-            lineHeight: 1.2,
-            letterSpacing: 0.5,
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {visit.badgeNo ?? '—'}
-        </div>
-      </div>
       <div
         style={{
           display: 'flex',
@@ -225,6 +187,8 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           <Fact label={t('badge.date')} value={formatDate(visit.checkInAt)} />
           <Fact label={t('badge.inTime')} value={formatTime(visit.checkInAt)} />
           <Fact label={t('badge.validUntil')} value={formatDateTime(visit.expectedOutAt)} span />
+          {/* A reference for the gate register only, so it is a plain fact, not a headline. */}
+          <Fact label={t('badge.no')} value={visit.badgeNo ?? '—'} span />
         </div>
         <div className="eg-badge-qr">
           {qr ? (
