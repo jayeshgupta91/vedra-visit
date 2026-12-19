@@ -638,6 +638,8 @@ step_logrotate() {
   say "logrotate: PM2 and backup logs (B13), nginx logs check"
   # System logrotate instead of the pm2-logrotate module: no extra Node process (~40-60 MB) on a
   # 2 GB machine. copytruncate because PM2 keeps the files open.
+  # su root <group of /var/log>: Ubuntu's /var/log is root:syslog 775, and logrotate skips files in a
+  # group-writable directory unless told which user/group rotates them.
   put_file /etc/logrotate.d/entrygate <<EOF || true
 # Entry Gate (deploy/vps/provision.sh, SECURITY_PLAN B13). A full disk stops Postgres for every app.
 /home/$EG_APP_USER/.pm2/logs/*.log /home/$EG_APP_USER/.pm2/pm2.log {
@@ -652,6 +654,7 @@ step_logrotate() {
     copytruncate
 }
 /var/log/entrygate-backup.log /var/log/entrygate-provision.log {
+    su root $(stat -c %G /var/log)
     monthly
     rotate 12
     missingok
