@@ -171,6 +171,7 @@ export const enScreens = {
   'badge.left': 'Visit completed',
   'badge.host': 'Meeting',
   'badge.no': 'Badge no.',
+  'badge.inTime': 'In time',
   'badge.validUntil': 'Valid until',
   'badge.date': 'Date',
   'badge.qr': 'QR code for check-out',

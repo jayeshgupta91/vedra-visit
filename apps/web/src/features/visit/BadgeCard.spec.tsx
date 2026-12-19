@@ -2,13 +2,14 @@
  * @file features/visit/BadgeCard.spec.tsx
  * @module web/features/visit
  *
- * The printed visitor pass shows blank signature lines for the visitor and the employee when
- * `badge.signatureLines` is on (the default) and leaves them out when an admin turns it off.
+ * The printed visitor pass shows the check-in time, and blank signature lines for the visitor
+ * and the employee when `badge.signatureLines` is on (the default); an admin can turn them off.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 import type { VisitSummary } from '@entrygate/shared';
 import '@/i18n/screens';
+import { formatTime } from '@/lib/format';
 import { AppConfigProvider, DEFAULT_APP_CONFIG } from '@/config/appConfig';
 import { MOCK_IDS, renderWithUser, resetTestApi, userOf } from '@/test/renderWithUser';
 import { BadgeCard } from './BadgeCard';
@@ -44,6 +45,14 @@ function renderBadge(signatureLines: boolean) {
 }
 
 afterEach(() => resetTestApi());
+
+describe('BadgeCard in time', () => {
+  it('prints the check-in time', () => {
+    renderBadge(true);
+    expect(screen.getByText('In time')).toBeInTheDocument();
+    expect(screen.getByText(formatTime(VISIT.checkInAt))).toBeInTheDocument();
+  });
+});
 
 describe('BadgeCard signature lines', () => {
   it('prints visitor and employee signature lines by default', () => {

@@ -3,7 +3,7 @@
  * @module web/features/visit
  *
  * The printable visitor pass (DEMO_PLAN scene 4): type-coloured header band, photo, name, host,
- * badge number, valid-until time, a QR code of the visit's `qrToken` (scanned at check-out) and,
+ * badge number, check-in ("in") time, valid-until time, a QR code of the visit's `qrToken` (scanned at check-out) and,
  * when `badge.signatureLines` is on (default), blank lines for the visitor's and the employee's
  * handwritten signatures.
  * On paper (`@media print`, features/badge.css) only this card prints, sized for A6 or an 80 mm
@@ -18,7 +18,7 @@ import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useConfig } from '@/config/appConfig';
 import { useLabels } from '@/i18n/labels';
 import { useBranding } from '@/theme/branding';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatTime } from '@/lib/format';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import '../badge.css';
 
@@ -127,6 +127,8 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           >
             {visit.badgeNo ?? '—'}
           </div>
+          <div style={{ fontSize: 13, color: '#555', marginTop: 6 }}>{t('badge.inTime')}</div>
+          <div style={{ fontWeight: 700 }}>{formatTime(visit.checkInAt)}</div>
           <div style={{ fontSize: 13, color: '#555', marginTop: 6 }}>{t('badge.validUntil')}</div>
           <div style={{ fontWeight: 700 }}>{formatDateTime(visit.expectedOutAt)}</div>
           <div style={{ fontSize: 13, color: '#555', marginTop: 6 }}>{t('badge.date')}</div>
