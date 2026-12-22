@@ -11,11 +11,12 @@
  * server stores instants and answers "today" in the site's time zone. Devices at a site run in the
  * site's zone, so the two agree (ADR-039 notes the limit for a user travelling across zones).
  */
-import type {
-  ArrivalWindowState,
-  Invite,
-  InviteStatus,
-  InviteVisitorState,
+import {
+  type ArrivalWindowState,
+  type Invite,
+  type InviteStatus,
+  type InviteVisitorState,
+  isAllDayWindow,
 } from '@entrygate/shared';
 import type { LabelKey } from '@/i18n/en';
 import type { LabelVars } from '@/i18n/labels';
@@ -67,10 +68,13 @@ export function fmtDay(iso: string): string {
 }
 
 /**
- * The expected window as one line: "Fri, 18 Dec · 10:00 am to 12:00 pm", or both days when the
- * window crosses midnight.
+ * The expected window as one line: "Fri, 18 Dec · 10:00 am to 12:00 pm", both days when the
+ * window crosses midnight, or "Fri, 18 Dec · Any time" for a window without a fixed time (ADR-057).
+ *
+ * @param anyTime - The translated "Any time" text (`inv.anyTime`).
  */
-export function fmtWindow(fromIso: string, toIso_: string): string {
+export function fmtWindow(fromIso: string, toIso_: string, anyTime = 'Any time'): string {
+  if (isAllDayWindow(fromIso, toIso_)) return `${fmtDay(fromIso)} · ${anyTime}`;
   const from = new Date(fromIso);
   const to = new Date(toIso_);
   if (localDate(from) === localDate(to)) {

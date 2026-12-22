@@ -100,6 +100,8 @@ export const enInvites = {
   'inv.form.tomorrow': 'Tomorrow',
   'inv.form.from': 'From',
   'inv.form.to': 'Until',
+  'inv.form.anyTime': 'Any time that day (no fixed time)',
+  'inv.anyTime': 'Any time',
   'inv.form.where': 'Where',
   'inv.form.site': 'Site',
   'inv.form.gate': 'Gate (optional)',

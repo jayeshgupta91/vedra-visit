@@ -100,6 +100,8 @@ export const hiInvites: Readonly<Record<keyof typeof enInvites, string>> = {
   'inv.form.tomorrow': 'कल',
   'inv.form.from': 'से',
   'inv.form.to': 'तक',
+  'inv.form.anyTime': 'उस दिन कभी भी (समय तय नहीं)',
+  'inv.anyTime': 'कभी भी',
   'inv.form.where': 'कहाँ',
   'inv.form.site': 'साइट',
   'inv.form.gate': 'गेट (वैकल्पिक)',

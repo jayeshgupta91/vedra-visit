@@ -52,6 +52,7 @@ import {
   arrivalWindow,
   canArriveIn,
   inviteVisitorState,
+  isAllDayWindow,
 } from '@entrygate/shared';
 import { v7 as uuidv7 } from 'uuid';
 import type { Prisma } from '../../generated/prisma/client.js';
@@ -348,13 +349,15 @@ export class InvitesService implements OnModuleInit {
    * @throws AppException 400 INVITE_WINDOW_INVALID / INVITE_TOO_FAR_AHEAD.
    */
   private async checkTiming(
-    siteId: string,
+    site: { id: string; timezone: string },
     window: { expectedFrom: Date; expectedTo: Date },
     now: Date,
     startChanged: boolean,
   ): Promise<void> {
-    const maxDaysAhead = await this.config.resolve('invite.maxDaysAhead', { siteId });
-    const problem = checkInviteTiming(window, now, maxDaysAhead, startChanged);
+    const maxDaysAhead = await this.config.resolve('invite.maxDaysAhead', { siteId: site.id });
+    // "Any time that day" is judged in the site's zone (ADR-057).
+    const allDay = isAllDayWindow(window.expectedFrom, window.expectedTo, site.timezone);
+    const problem = checkInviteTiming(window, now, maxDaysAhead, startChanged, allDay);
     if (problem) {
       throw new AppException(
         HttpStatus.BAD_REQUEST,
@@ -501,7 +504,7 @@ export class InvitesService implements OnModuleInit {
       expectedFrom: new Date(body.expectedFrom),
       expectedTo: new Date(body.expectedTo),
     };
-    await this.checkTiming(site.id, window, now, true);
+    await this.checkTiming(site, window, now, true);
     const max = Math.min(
       INVITE_MAX_VISITORS,
       await this.config.resolve('invite.maxVisitorsPerInvite', { siteId: site.id }),
@@ -610,7 +613,7 @@ export class InvitesService implements OnModuleInit {
     if (changes.length === 0) return this.toInvite(row, true);
     const now = new Date();
     await this.checkTiming(
-      row.siteId,
+      row.site,
       after,
       now,
       after.expectedFrom.getTime() !== row.expectedFrom.getTime(),

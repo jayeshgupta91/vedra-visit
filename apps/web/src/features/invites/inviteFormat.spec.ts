@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LabelKey } from '@/i18n/en';
 import { type LabelVars, resolveLabel } from '@/i18n/labels';
-import { inviteCountsText } from './inviteFormat';
+import { fmtWindow, inviteCountsText, toIso } from './inviteFormat';
 
 const t = (key: LabelKey, vars?: LabelVars) => resolveLabel('en', key, vars);
 
@@ -34,5 +34,16 @@ describe('inviteCountsText', () => {
     expect(
       inviteCountsText(t, counts({ total: 4, arrived: 1, invited: 1, noShow: 1, cancelled: 1 })),
     ).toBe('4 people · 1 arrived · 1 waiting · 1 did not come · 1 removed');
+  });
+});
+
+describe('fmtWindow', () => {
+  it('shows "Any time" for a whole-day window, times otherwise (ADR-057)', () => {
+    const day = '2026-12-22';
+    expect(fmtWindow(toIso(day, '00:00'), toIso(day, '23:59'), 'कभी भी')).toMatch(
+      /22 Dec · कभी भी$/,
+    );
+    expect(fmtWindow(toIso(day, '00:00'), toIso(day, '23:59'))).toMatch(/· Any time$/);
+    expect(fmtWindow(toIso(day, '10:00'), toIso(day, '12:00'))).not.toMatch(/Any time/);
   });
 });

@@ -30,6 +30,8 @@ export interface InviteTimingProblem {
  * @param maxDaysAhead - `invite.maxDaysAhead` at the invite's site.
  * @param startChanged - false for an edit that keeps the stored start: a running invite (start
  *                       already passed) may still get a later end, a new note, etc.
+ * @param allDay       - "Any time that day" (ADR-057): its start is the day's 00:00, so today's
+ *                       whole-day invite starts "in the past" by design; only the end is checked.
  * @returns null when acceptable, else the problem.
  */
 export function checkInviteTiming(
@@ -37,11 +39,12 @@ export function checkInviteTiming(
   now: Date,
   maxDaysAhead: number,
   startChanged = true,
+  allDay = false,
 ): InviteTimingProblem | null {
   const from = window.expectedFrom.getTime();
   const to = window.expectedTo.getTime();
   // A few minutes of slack: the form may have been opened a little while ago.
-  if (startChanged && from < now.getTime() - INVITE_PAST_SKEW_MINUTES * 60_000) {
+  if (startChanged && !allDay && from < now.getTime() - INVITE_PAST_SKEW_MINUTES * 60_000) {
     return {
       code: InviteErrorCode.INVITE_WINDOW_INVALID,
       message: 'The visit cannot start in the past. Choose a later time.',

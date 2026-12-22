@@ -15,6 +15,7 @@ import {
   deriveInviteStatus,
   inviteCreatedOnBehalf,
   inviteVisitorState,
+  isAllDayWindow,
 } from './invites.js';
 
 const base = {
@@ -153,5 +154,17 @@ describe('inviteCreatedOnBehalf', () => {
   it('returns the creator when an admin invited on the host’s behalf', () => {
     const admin = user('Admin User');
     expect(inviteCreatedOnBehalf({ host, createdBy: admin })).toBe(admin);
+  });
+});
+
+describe('isAllDayWindow (ADR-057)', () => {
+  it('is 00:00 to 23:59 of one day in the site zone', () => {
+    const tz = 'Asia/Kolkata';
+    expect(isAllDayWindow('2026-12-21T18:30:00Z', '2026-12-22T18:29:00Z', tz)).toBe(true);
+    // A fixed time, or the same instants read in another zone, is not "any time".
+    expect(isAllDayWindow('2026-12-22T04:30:00Z', '2026-12-22T06:30:00Z', tz)).toBe(false);
+    expect(isAllDayWindow('2026-12-21T18:30:00Z', '2026-12-22T18:29:00Z', 'UTC')).toBe(false);
+    // Two days from 00:00 to 23:59 is a multi-day window, not "any time that day".
+    expect(isAllDayWindow('2026-12-21T18:30:00Z', '2026-12-23T18:29:00Z', tz)).toBe(false);
   });
 });

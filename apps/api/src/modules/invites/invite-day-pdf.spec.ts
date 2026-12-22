@@ -86,6 +86,17 @@ describe('fmtDay / fmtInviteWindow', () => {
       '22 Dec 10:00 - 23 Dec 18:00',
     );
   });
+
+  it('prints "Any time" for an invite without a fixed time (ADR-057)', () => {
+    expect(
+      fmtInviteWindow(
+        invite([], {
+          expectedFrom: '2026-12-21T18:30:00.000Z',
+          expectedTo: '2026-12-22T18:29:00.000Z',
+        }),
+      ),
+    ).toBe('Any time');
+  });
 });
 
 describe('inviteDayRows', () => {

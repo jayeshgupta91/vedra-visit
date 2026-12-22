@@ -14,6 +14,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Flex,
   Input,
   Modal,
@@ -24,7 +25,14 @@ import {
   theme,
 } from 'antd';
 import { CloseCircleOutlined, EditOutlined } from '@ant-design/icons';
-import { type Invite, type InviteVisitor, inviteCreatedOnBehalf } from '@entrygate/shared';
+import {
+  INVITE_ALL_DAY_FROM,
+  INVITE_ALL_DAY_TO,
+  type Invite,
+  type InviteVisitor,
+  inviteCreatedOnBehalf,
+  isAllDayWindow,
+} from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { useGates } from '@/api/gate';
 import { useCancelInvite, useCancelInviteVisitor, useUpdateInvite } from '@/api/invites';
@@ -61,14 +69,18 @@ function EditInviteModal({ invite, onClose }: { invite: Invite; onClose: () => v
   const [endDate] = useState(localDate(to));
   const [fromTime, setFromTime] = useState(localTime(from));
   const [toTime, setToTime] = useState(localTime(to));
+  // "Any time that day" (ADR-057): only for a one-day window.
+  const [anyTime, setAnyTime] = useState(() => isAllDayWindow(from, to));
   const [purpose, setPurpose] = useState(invite.purpose);
   const [purposeItemId, setPurposeItemId] = useState<string | null>(invite.purposeItemId);
   const [note, setNote] = useState(invite.note ?? '');
   const [gateId, setGateId] = useState<string | undefined>(invite.gate?.id);
   const [messageApi, holder] = message.useMessage();
 
-  const expectedFrom = toIso(date, fromTime);
-  const expectedTo = toIso(sameDay ? date : endDate, toTime);
+  const expectedFrom = toIso(date, anyTime ? INVITE_ALL_DAY_FROM : fromTime);
+  const expectedTo = anyTime
+    ? toIso(date, INVITE_ALL_DAY_TO)
+    : toIso(sameDay ? date : endDate, toTime);
   const valid = Date.parse(expectedTo) > Date.parse(expectedFrom) && purpose.trim().length > 0;
 
   const save = () =>
@@ -123,7 +135,14 @@ function EditInviteModal({ invite, onClose }: { invite: Invite; onClose: () => v
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        {sameDay && (
+          <Checkbox checked={anyTime} onChange={(e) => setAnyTime(e.target.checked)}>
+            {t('inv.form.anyTime')}
+          </Checkbox>
+        )}
+        <div
+          style={{ display: anyTime ? 'none' : 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}
+        >
           <div>
             {lab(t('inv.form.from'), 'ie-from')}
             <Input
@@ -273,7 +292,7 @@ export function InviteCard({ invite, bare = false }: InviteCardProps) {
       <Flex vertical gap={10}>
         <Flex justify="space-between" align="start" gap={8} wrap>
           <Typography.Text strong style={{ fontSize: 17 }}>
-            {fmtWindow(invite.expectedFrom, invite.expectedTo)}
+            {fmtWindow(invite.expectedFrom, invite.expectedTo, t('inv.anyTime'))}
           </Typography.Text>
           <Tag color={statusTag.color} style={{ margin: 0, fontSize: 14 }}>
             {t(statusTag.key)}

@@ -735,3 +735,22 @@ describe('invite found by the number typed at check-in (ADR-056)', () => {
     }
   });
 });
+
+describe('invite without a fixed time (ADR-057)', () => {
+  it('takes "any time today" (00:00-23:59 at the site) although 00:00 has passed', async () => {
+    const day = siteDate();
+    // In the last minute of the site's day the window has ended: nothing to check then.
+    if (siteDate(1 / 1440) !== day) return;
+    const ok = await createInvite(hostA, [{ name: 'All Day Person', mobile: '9811000251' }], {
+      expectedFrom: `${day}T00:00:00+05:30`,
+      expectedTo: `${day}T23:59:00+05:30`,
+    });
+    expect(ok.status).toBe(201);
+    // The same past start with any other end is still a start in the past.
+    const timed = await createInvite(hostA, [{ name: 'Early Person', mobile: '9811000252' }], {
+      expectedFrom: `${day}T00:00:00+05:30`,
+      expectedTo: `${day}T23:58:00+05:30`,
+    });
+    expect([timed.status, timed.body.code]).toEqual([400, 'INVITE_WINDOW_INVALID']);
+  });
+});

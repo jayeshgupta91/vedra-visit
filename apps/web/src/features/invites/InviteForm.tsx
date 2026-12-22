@@ -2,7 +2,8 @@
  * @file features/invites/InviteForm.tsx
  * @module web/features/invites
  *
- * The "Invite visitors" form (ADR-038, ADR-039): when (date + from/until time), where (site and
+ * The "Invite visitors" form (ADR-038, ADR-039): when (date + from/until time, or "Any time that
+ * day": 00:00-23:59, ticked by default, ADR-057), where (site and
  * optional gate), visitor type, purpose (lookup chips like check-in plus free text), a note for
  * the guard, and a list of 1..`invite.maxVisitorsPerInvite` people (name, mobile, optional company
  * and email). "Review invite" validates everything with the shared schemas (inline messages in the
@@ -16,7 +17,7 @@
  * `invite.autoApprove` (summary text). Governing permission: invite.create or invite.manage.
  */
 import { useMemo, useState } from 'react';
-import { Alert, Button, Card, Flex, Input, Select, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Flex, Input, Select, Tag, Typography } from 'antd';
 import { StickyActions } from '@/components/PageHeader';
 import {
   ArrowLeftOutlined,
@@ -27,6 +28,8 @@ import {
 import { useNavigate } from 'react-router';
 import {
   CreateInviteSchema,
+  INVITE_ALL_DAY_FROM,
+  INVITE_ALL_DAY_TO,
   INVITE_PAST_SKEW_MINUTES,
   InviteVisitorInputSchema,
   type CreateInvite,
@@ -108,6 +111,11 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
   const [date, setDate] = useState(initial.date);
   const [from, setFrom] = useState(initial.from);
   const [to, setTo] = useState(initial.to);
+  // "Any time that day": no fixed time, the window is the whole day (ADR-057). On by default
+  // (owner, 2026-12-22): the host unticks it only to give a time.
+  const [anyTime, setAnyTime] = useState(true);
+  const startTime = anyTime ? INVITE_ALL_DAY_FROM : from;
+  const endTime = anyTime ? INVITE_ALL_DAY_TO : to;
   const [siteId, setSiteId] = useState(user?.sites[0]?.id ?? '');
   const [gateId, setGateId] = useState<string | undefined>(undefined);
   const [typeId, setTypeId] = useState<string | null>(null);
@@ -143,9 +151,10 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
     } = { people: {}, count: 0 };
     if (!date) out.date = t('inv.v.date');
     else if (date > maxDate) out.date = t('inv.v.ahead', { days: config.inviteMaxDaysAhead });
-    else if (!(to > from)) out.window = t('inv.v.end');
+    else if (!(endTime > startTime)) out.window = t('inv.v.end');
     else if (
-      new Date(toIso(date, from)).getTime() <
+      // A whole-day invite for today starts at 00:00 on purpose: only its end must be ahead.
+      new Date(toIso(date, anyTime ? endTime : startTime)).getTime() <
       Date.now() - INVITE_PAST_SKEW_MINUTES * 60_000
     ) {
       out.window = t('inv.v.past');
@@ -182,8 +191,9 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
     return out;
   }, [
     date,
-    from,
-    to,
+    startTime,
+    endTime,
+    anyTime,
     maxDate,
     purpose,
     effectiveTypeId,
@@ -203,8 +213,8 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
       siteId,
       visitorTypeId: effectiveTypeId,
       ...(needsHost && hostId ? { hostEmployeeId: hostId } : {}),
-      expectedFrom: toIso(date, from),
-      expectedTo: toIso(date, to),
+      expectedFrom: toIso(date, startTime),
+      expectedTo: toIso(date, endTime),
       purpose: purpose.trim(),
       ...(purposeItemId ? { purposeItemId } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
@@ -248,6 +258,7 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
     setDate(next.date);
     setFrom(next.from);
     setTo(next.to);
+    setAnyTime(true);
     setPurpose('');
     setPurposeItemId(null);
     setNote('');
@@ -274,7 +285,10 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
   const typeName = activeTypes.find((x) => x.id === effectiveTypeId)?.name ?? '';
   const siteName = user?.sites.find((s) => s.id === siteId)?.name ?? '';
   const gateName = gates.find((g) => g.id === gateId)?.name;
-  const windowText = date && to > from ? fmtWindow(toIso(date, from), toIso(date, to)) : '';
+  const windowText =
+    date && endTime > startTime
+      ? fmtWindow(toIso(date, startTime), toIso(date, endTime), t('inv.anyTime'))
+      : '';
 
   /* ------------------------------------------------------------------------------ saved -- */
   if (mode === 'done' && saved) {
@@ -288,7 +302,7 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
           <Typography.Text>
             {t(saved.counts.total === 1 ? 'inv.form.done.textOne' : 'inv.form.done.text', {
               count: saved.counts.total,
-              window: fmtWindow(saved.expectedFrom, saved.expectedTo),
+              window: fmtWindow(saved.expectedFrom, saved.expectedTo, t('inv.anyTime')),
             })}
           </Typography.Text>
           <Flex gap={12} wrap justify="center" style={{ width: '100%' }}>
@@ -453,7 +467,16 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
             />
             {err(errors.date)}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <Checkbox checked={anyTime} onChange={(e) => setAnyTime(e.target.checked)}>
+            {t('inv.form.anyTime')}
+          </Checkbox>
+          <div
+            style={{
+              display: anyTime ? 'none' : 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 12,
+            }}
+          >
             <div>
               {label(t('inv.form.from'), 'inv-from')}
               <Input

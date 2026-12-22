@@ -76,7 +76,7 @@ export default function InvitesPage() {
       title: t('inv.col.when'),
       key: 'when',
       width: 240,
-      render: (_, i) => fmtWindow(i.expectedFrom, i.expectedTo),
+      render: (_, i) => fmtWindow(i.expectedFrom, i.expectedTo, t('inv.anyTime')),
     },
     {
       title: t('inv.col.host'),
@@ -184,12 +184,16 @@ export default function InvitesPage() {
           onClick: () => setCreating(true),
         }}
         onRowClick={(i) => setOpenId(i.id)}
-        rowLabel={(i) => `${i.host.name}, ${fmtWindow(i.expectedFrom, i.expectedTo)}`}
+        rowLabel={(i) =>
+          `${i.host.name}, ${fmtWindow(i.expectedFrom, i.expectedTo, t('inv.anyTime'))}`
+        }
         pageSize={50}
         renderCard={(i) => (
           <Flex vertical gap={4}>
             <Flex justify="space-between" gap={8} align="start">
-              <Typography.Text strong>{fmtWindow(i.expectedFrom, i.expectedTo)}</Typography.Text>
+              <Typography.Text strong>
+                {fmtWindow(i.expectedFrom, i.expectedTo, t('inv.anyTime'))}
+              </Typography.Text>
               {statusTag(i.status)}
             </Flex>
             <Typography.Text>{t('inv.card.host', { name: i.host.name })}</Typography.Text>

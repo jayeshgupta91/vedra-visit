@@ -595,3 +595,18 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
   - One more indexed query per lookup (tenant, site, status INVITED, invitee mobile, today).
   - The match is by number only. Someone invited under another number is still found only on Expected today (search by name).
   - Guard route grew to 248.9 KB gz of its 250 KB budget, so little room is left.
+
+### ADR-057 · 2026-12-22 · Invite time is optional: "Any time that day"
+- **Context:** Owner request: "can we make time optional in invite adding". Hosts often know the day but not the hour.
+- **Decision:**
+  - The invite form and the "Change time or note" dialog have a checkbox **"Any time that day (no fixed time)"**. In the new-invite form it is **ticked by default** (owner, 2026-12-22: "make by default optional"); the host unticks it to give a time. The edit dialog starts from the invite's own window. When it is ticked, the time fields are hidden and the window is the whole site-local day, **00:00 to 23:59**. The dialog offers it only for one-day windows.
+  - No new column and no new API field. The window is stored as usual and recognised by its two times with `isAllDayWindow(from, to, timeZone?)` (`packages/shared/src/contracts/invites.ts`, constants `INVITE_ALL_DAY_FROM/TO`). The server judges it in the site's zone; screens use the device's zone (as ADR-039 already does).
+  - `checkInviteTiming(..., allDay)`: a whole-day invite for today is accepted although its start (00:00) has passed. Its end must still be ahead. Every other window keeps the "start ≥ now − 15 min" rule.
+  - Shown as "<day> · Any time" on cards, the admin list, Expected today and the check-in invite match (`fmtWindow(..., t('inv.anyTime'))`, en + hi), and as "Any time" in the day PDF.
+  - Arrival tags and no-show expiry use the stored window unchanged, so the person is "on time" all day and becomes a no-show after the late grace past 23:59.
+- **Alternatives:**
+  - Office hours from a new config key: more set-up, and visitors outside office hours would be "too early/late" for no reason. It can be added later as the stored window, without changing screens.
+  - An `allDay` column: needs a migration and every reader to carry it, for the same result.
+- **Consequences:**
+  - A host who really types 00:00–23:59 also gets "Any time" (the same meaning).
+  - With the default 120-minute early grace, the guard can check the person in from 22:00 the evening before.

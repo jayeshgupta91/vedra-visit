@@ -128,6 +128,14 @@ export type InviteErrorCode = (typeof InviteErrorCode)[keyof typeof InviteErrorC
 export const INVITE_MAX_WINDOW_DAYS = 7;
 /** Tolerated client clock lag for `expectedFrom` "now" (a form opened a few minutes ago). */
 export const INVITE_PAST_SKEW_MINUTES = 15;
+/**
+ * "Any time that day" (ADR-057): an invite without a fixed time is stored as the whole site-local
+ * day, from 00:00 to 23:59. No extra column: screens and the PDF recognise the window by these
+ * two times ({@link isAllDayWindow}).
+ */
+export const INVITE_ALL_DAY_FROM = '00:00';
+/** End time of an "any time that day" window (see {@link INVITE_ALL_DAY_FROM}). */
+export const INVITE_ALL_DAY_TO = '23:59';
 /** Hard upper bound of people per invite; `invite.maxVisitorsPerInvite` may only lower it. */
 export const INVITE_MAX_VISITORS = 20;
 
@@ -182,7 +190,8 @@ function checkWindow(v: { expectedFrom: string; expectedTo: string }, ctx: z.Ref
 
 /**
  * `POST /invites` body. The server also checks: `expectedFrom` not more than
- * {@link INVITE_PAST_SKEW_MINUTES} minutes in the past (400 INVITE_WINDOW_INVALID) and not more
+ * {@link INVITE_PAST_SKEW_MINUTES} minutes in the past (400 INVITE_WINDOW_INVALID; not checked for
+ * an "any time that day" window, whose start is today's 00:00, ADR-057) and not more
  * than `invite.maxDaysAhead` days ahead (400 INVITE_TOO_FAR_AHEAD); at most
  * `invite.maxVisitorsPerInvite` people (400 INVITE_TOO_MANY_VISITORS); `invite.enabled` at the
  * site (403 INVITES_DISABLED).
@@ -464,6 +473,34 @@ export function inviteCreatedOnBehalf(
 ): { id: string; name: string } | null {
   const by = invite.createdBy;
   return by && by.name.trim().toLowerCase() !== invite.host.name.trim().toLowerCase() ? by : null;
+}
+
+/**
+ * Whether a window is "any time that day" (ADR-057): it starts at 00:00 and ends at 23:59 of the
+ * same day in the given time zone.
+ *
+ * @param from     - `expectedFrom` (ISO string or Date).
+ * @param to       - `expectedTo` (ISO string or Date).
+ * @param timeZone - The site's IANA zone; omitted = the runtime's own zone (a device at the site).
+ * @returns True for a whole-day window.
+ */
+export function isAllDayWindow(from: string | Date, to: string | Date, timeZone?: string): boolean {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    ...(timeZone ? { timeZone } : {}),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = (d: string | Date) => {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(d)).map((x) => [x.type, x.value]));
+    return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+  };
+  const a = parts(from);
+  const b = parts(to);
+  return a.day === b.day && a.time === INVITE_ALL_DAY_FROM && b.time === INVITE_ALL_DAY_TO;
 }
 
 /**

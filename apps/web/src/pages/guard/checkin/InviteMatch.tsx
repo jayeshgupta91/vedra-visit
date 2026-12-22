@@ -52,7 +52,9 @@ export function InviteMatch({ invites }: InviteMatchProps) {
             </Flex>
             <Typography.Text>
               {item.name} ·{' '}
-              {t('inv.guard.expectedAt', { window: fmtWindow(item.expectedFrom, item.expectedTo) })}
+              {t('inv.guard.expectedAt', {
+                window: fmtWindow(item.expectedFrom, item.expectedTo, t('inv.anyTime')),
+              })}
             </Typography.Text>
             <Flex gap={8} wrap align="center">
               <TypeTag type={item.visitorType} />

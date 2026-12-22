@@ -16,7 +16,7 @@
  * any other character (e.g. Devanagari) for "?". Embedding a Unicode font is a later option.
  */
 import PDFDocument from 'pdfkit';
-import type { Invite } from '@entrygate/shared';
+import { type Invite, isAllDayWindow } from '@entrygate/shared';
 
 /** Everything the PDF shows. */
 export interface InviteDayPdfInput {
@@ -115,6 +115,7 @@ export function fmtInviteWindow(
   const ymd = new Intl.DateTimeFormat('en-CA', { timeZone });
   const from = new Date(invite.expectedFrom);
   const to = new Date(invite.expectedTo);
+  if (isAllDayWindow(from, to, timeZone)) return 'Any time';
   if (ymd.format(from) === ymd.format(to)) return `${time.format(from)}-${time.format(to)}`;
   return `${dayMonth.format(from)} ${time.format(from)} - ${dayMonth.format(to)} ${time.format(to)}`;
 }

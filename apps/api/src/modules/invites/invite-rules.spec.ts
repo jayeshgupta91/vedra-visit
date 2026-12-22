@@ -18,7 +18,9 @@ const min = (m: number) => new Date(now.getTime() + m * 60_000);
 
 describe('checkInviteTiming', () => {
   it('accepts tomorrow, refuses a start in the past beyond the skew', () => {
-    expect(checkInviteTiming({ expectedFrom: min(24 * 60), expectedTo: min(26 * 60) }, now, 30)).toBeNull();
+    expect(
+      checkInviteTiming({ expectedFrom: min(24 * 60), expectedTo: min(26 * 60) }, now, 30),
+    ).toBeNull();
     expect(checkInviteTiming({ expectedFrom: min(-10), expectedTo: min(60) }, now, 30)).toBeNull();
     expect(checkInviteTiming({ expectedFrom: min(-20), expectedTo: min(60) }, now, 30)?.code).toBe(
       'INVITE_WINDOW_INVALID',
@@ -26,14 +28,31 @@ describe('checkInviteTiming', () => {
   });
 
   it('lets an edit of a running invite keep its past start but not an ended window', () => {
-    expect(checkInviteTiming({ expectedFrom: min(-120), expectedTo: min(60) }, now, 30, false)).toBeNull();
+    expect(
+      checkInviteTiming({ expectedFrom: min(-120), expectedTo: min(60) }, now, 30, false),
+    ).toBeNull();
     expect(
       checkInviteTiming({ expectedFrom: min(-120), expectedTo: min(-1) }, now, 30, false)?.code,
     ).toBe('INVITE_WINDOW_INVALID');
   });
 
+  it('takes a whole-day invite for today although its start (00:00) has passed (ADR-057)', () => {
+    const day = { expectedFrom: min(-600), expectedTo: min(800) };
+    expect(checkInviteTiming(day, now, 30, true, true)).toBeNull();
+    expect(checkInviteTiming(day, now, 30, true, false)?.code).toBe('INVITE_WINDOW_INVALID');
+    // An ended day is still refused.
+    expect(
+      checkInviteTiming({ expectedFrom: min(-2000), expectedTo: min(-600) }, now, 30, true, true)
+        ?.code,
+    ).toBe('INVITE_WINDOW_INVALID');
+  });
+
   it('enforces invite.maxDaysAhead', () => {
-    const r = checkInviteTiming({ expectedFrom: min(31 * 1440), expectedTo: min(31 * 1440 + 60) }, now, 30);
+    const r = checkInviteTiming(
+      { expectedFrom: min(31 * 1440), expectedTo: min(31 * 1440 + 60) },
+      now,
+      30,
+    );
     expect(r?.code).toBe('INVITE_TOO_FAR_AHEAD');
     expect(r?.details).toEqual({ maxDaysAhead: 30 });
   });
@@ -54,7 +73,12 @@ describe('audit helpers', () => {
       purposeItemId: null,
       note: null,
     };
-    const changes = inviteChanges(before, { ...before, expectedTo: min(180), purpose: 'Meet Ms Y', note: 'Room 3' });
+    const changes = inviteChanges(before, {
+      ...before,
+      expectedTo: min(180),
+      purpose: 'Meet Ms Y',
+      note: 'Room 3',
+    });
     expect(changes).toEqual([
       { field: 'expectedTo', from: min(120).toISOString(), to: min(180).toISOString() },
       { field: 'note', from: null, to: '[changed]' },

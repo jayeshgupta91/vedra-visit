@@ -94,7 +94,9 @@ function ExpectedCard({ item, onCheckIn }: { item: ExpectedVisit; onCheckIn: () 
           })}
         </Typography.Text>
         <Typography.Text type="secondary">
-          {t('inv.guard.expectedAt', { window: fmtWindow(item.expectedFrom, item.expectedTo) })}
+          {t('inv.guard.expectedAt', {
+            window: fmtWindow(item.expectedFrom, item.expectedTo, t('inv.anyTime')),
+          })}
         </Typography.Text>
         {item.note && (
           <Alert
