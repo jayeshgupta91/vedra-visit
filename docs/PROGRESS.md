@@ -123,6 +123,13 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 
 ## Session log (newest first)
 
+- **2026-12-22: pg deprecation warning fixed (ADR-060); flaky web tests fixed. Not committed, not deployed.**
+  - Cause of the warning, found with `--trace-deprecation` on a real local check-in (`POST /visits`, Guest + photo): Prisma 7.10.1's query interpreter runs `join`/`concat`/`sum` plan nodes with `Promise.all`. Inside an interactive transaction they share one pg client, so pg 8 queues them and warns; pg 9 will refuse. 7.10.1 is the newest stable Prisma.
+  - Fix: `apps/api/src/common/prisma/serial-transactions.ts` wraps the PrismaPg factory (Proxies) so each transaction's `queryRaw`/`executeRaw`/`commit`/`rollback` run one after another. Used in `prisma.service.ts`. Unit test `serial-transactions.spec.ts` (no overlap, order kept, a failure does not block the rollback).
+  - Verified: local traced API, 3 check-ins: 0 deprecation warnings, 0 errors (before: the warning on the first check-in). API unit 294 passed. API int 268 passed, 1 skipped, run with `--trace-deprecation`: no pg warning.
+  - Flaky web tests: same cause in 3 specs. The first test of a file waited for a lazily loaded (React.lazy) module whose first transform took more than findBy's 10 s on a busy machine. Found with repeated full runs: `FirstRunTour` failed 2 of 8 runs; `NotificationBell` and `LoginPage` failed only with two or three suites at once. Fix: `beforeAll(() => import(...), 60_000)` preloads the lazy modules in `features/tour/FirstRunTour.spec.tsx`, `features/notifications/NotificationBell.spec.tsx` and `pages/LoginPage.spec.tsx`. Verified: after the final change the tour spec failed 0 of 8 runs under load, and two full suites at once both passed 580/580 (before: 1 failure each).
+  - Typecheck (all workspaces), eslint and prettier clean.
+
 - **2026-12-22 20:44: Deployed `7902c48` (ADR-059: refused saved gate forgotten; refused writes logged) to https://visit.vedratech.com** (owner: "fix it"; `SKIP_TESTS=1` after the full unit + int runs). Release 20261222204423, no migrations, backup taken, health api 200 (db ok) + web 200. The live web bundle (`client-*.js`) has the gate handling and the live API has `refusalLogLine`. The refusal log was not exercised on production (no production credentials used), only locally. Not pushed. Phones running the installed app get the web fix after a reload / reopen. Next: grep `Refused` in `~entrygate/.pm2/logs/entrygate-api-out-0.log` when a guard reports a failed check-in.
 
 - **2026-12-22: Two fixes from the production log review (ADR-059).**
@@ -237,7 +244,7 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 - Shared contract (additive): `AdminPeopleErrorCode` incl. new PASSWORD_NEEDS_EMAIL, MANAGER_CYCLE, EMPLOYEE_INACTIVE, USER_NOT_FOUND, EMPLOYEE_NOT_FOUND.
 - Verified: typecheck (all workspaces) OK; eslint + prettier on api/shared OK; `vitest --project api --project shared` 136 passed (15 new in `people-rules.spec.ts`); `npm run test:int` 93 passed (new `admin-users.int-spec.ts` 25; route-audit-coverage updated); build OK; API restarted (old PID 16088 stopped, new PID 19932), health 200, read-only smoke of the 4 GET routes on the dev DB.
 - `npm run test:unit` overall: 4 failures in `apps/web/src/features/admin/users/UsersScreens.spec.tsx`, which frontend-dev is writing in parallel (not backend).
-- No schema change. Known: a pg `DeprecationWarning` (concurrent `client.query`) comes from Prisma loading several `include` relations inside an interactive transaction; harmless.
+- No schema change. Known: a pg `DeprecationWarning` (concurrent `client.query`) comes from Prisma loading several `include` relations inside an interactive transaction; harmless. (Fixed 2026-12-22, ADR-060.)
 
 ### 2026-12-17: Step 1 wave 4 (test-engineer): real web + real API E2E and gap tests
 - Installed `@playwright/test` 1.66.0 (exact, `apps/web` devDependency; `npm install -D --save-exact -w @entrygate/web @playwright/test` failed with an npm internal error, `npm install -D --save-exact @playwright/test@1.66.0 -w @entrygate/web` worked) + `npx playwright install chromium`. Root script `test:e2e`. Files in `apps/web/e2e/`: `playwright.config.ts` (starts API :4100, Vite dev :5173, build+preview :4173; projects app / pwa / audit; 1 worker), `support.ts`, `global-setup.ts`, `auth.spec.ts`, `two-tabs.spec.ts`, `pwa.spec.ts`, `zz-audit.spec.ts`, `tsconfig.json`.

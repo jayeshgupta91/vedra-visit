@@ -9,9 +9,16 @@
  */
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { renderApp, resetApiState } from '@/test/renderApp';
 
+// The login route is lazy-loaded (app/routes.tsx). Its first import transforms the page and its
+// antd form, which outlasted findBy's 10 s wait when the machine was busy, so the first test
+// failed (2026-12-22; same cause as FirstRunTour.spec.tsx). Load it once up front, so the tests
+// measure the page and not the module transform.
+beforeAll(async () => {
+  await import('./LoginPage');
+}, 60_000);
 beforeEach(() => localStorage.clear());
 afterEach(resetApiState);
 

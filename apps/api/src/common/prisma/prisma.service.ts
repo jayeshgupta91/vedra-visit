@@ -4,7 +4,8 @@
  *
  * The single Prisma client of the API. It connects as the least-privilege `entrygate_app` role
  * (DATABASE_URL, ADR-009) through the node-postgres driver adapter (`@prisma/adapter-pg`), so the
- * process holds one small pg pool and no separate query-engine binary.
+ * process holds one small pg pool and no separate query-engine binary. The adapter is wrapped so
+ * each transaction sends its statements one at a time (serial-transactions.ts, ADR-060).
  *
  * Feature code must not use this client directly for tenant data: use TenantPrismaService
  * (tenant-scope.ts), which forces `tenant_id` from the RequestContext, and write audit rows with
@@ -15,6 +16,7 @@ import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../generated/prisma/client.js';
 import { APP_ENV, type AppEnv } from '../config/env.js';
+import { withSerialTransactions } from './serial-transactions.js';
 
 /** Injectable Prisma client bound to the runtime database role. */
 @Injectable()
@@ -28,15 +30,17 @@ export class PrismaService extends PrismaClient implements OnApplicationShutdown
     // No eager $connect(): the pool connects on first use, so the API still starts (and
     // /health reports `db: "error"`) when Postgres is temporarily down.
     super({
-      adapter: new PrismaPg({
-        connectionString: env.DATABASE_URL,
-        max: env.DB_POOL_MAX,
-        // Every session runs in UTC (ADR-018). The Prisma 7 pg adapter parses `timestamptz`
-        // text without its UTC offset, so with the server's default zone (Asia/Calcutta on the
-        // dev machine) every Date read was shifted by +05:30. UTC sessions make the text offset
-        // +00 and also match CONVENTIONS §2 ("store UTC").
-        options: '-c TimeZone=UTC',
-      }),
+      adapter: withSerialTransactions(
+        new PrismaPg({
+          connectionString: env.DATABASE_URL,
+          max: env.DB_POOL_MAX,
+          // Every session runs in UTC (ADR-018). The Prisma 7 pg adapter parses `timestamptz`
+          // text without its UTC offset, so with the server's default zone (Asia/Calcutta on the
+          // dev machine) every Date read was shifted by +05:30. UTC sessions make the text offset
+          // +00 and also match CONVENTIONS §2 ("store UTC").
+          options: '-c TimeZone=UTC',
+        }),
+      ),
     });
   }
 

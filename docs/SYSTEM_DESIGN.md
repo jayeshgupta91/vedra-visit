@@ -74,7 +74,7 @@ Out of scope for the MVP: kiosk, face recognition, ANPR, turnstiles, HRMS sync, 
 | Language | TypeScript everywhere | Types and config schemas shared between API and UI |
 | Repo | npm workspaces monorepo | `apps/api`, `apps/web`, `packages/shared` |
 | API | **NestJS 12** | Modules, DI, guards, cron |
-| ORM | **Prisma 7** (with `@prisma/adapter-pg`) | Typed queries, migrations |
+| ORM | **Prisma 7** (with `@prisma/adapter-pg`, wrapped so each transaction sends its statements one at a time, ADR-060) | Typed queries, migrations |
 | DB | **PostgreSQL 18** (local dev, ADR-006); production version to match the server | JSONB for config and custom data |
 | Validation | **Zod** (shared) | Config keys, form definitions and API bodies share one schema language |
 | Rules | **json-logic-js** | Conditions stored as JSON, evaluated safely (no `eval`); the same engine runs in the browser and the API |

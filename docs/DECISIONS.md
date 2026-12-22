@@ -631,3 +631,13 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
   - Auditing refused check-ins: they change nothing, and auditing them would flood the trail with typing mistakes. A log line is enough to trace them.
   - Logging reads too: each page load would produce noise, while the problems that matter are refused actions.
 - **Consequences:** No personal data in the log. It holds the route pattern (`/visits/:id`), never the URL values or query, and the error code, never the message or body. 401s stay out of the log (sign-ins are audited, and renewals are frequent). The request id links a log line to the nginx log and the audit trail.
+
+### ADR-060 · 2026-12-22 · Serialise each transaction's statements in a wrapper around the pg adapter
+- **Context:** Production printed `DeprecationWarning: Calling client.query() when the client is already executing a query … will be removed in pg@9.0` once per API start, on the first check-in. A trace showed the cause is in Prisma 7.10.1 (the newest stable): its query interpreter runs `join` (several relations of one record), `concat` and `sum` plan nodes with `Promise.all`. Outside a transaction each runs on its own pool connection. Inside an interactive transaction they share one pg client, so pg 8 queues them and warns, and pg 9 will refuse them. Our own code never runs `tx` queries in parallel.
+- **Decision:** `common/prisma/serial-transactions.ts` wraps the `PrismaPg` factory (JS Proxies). Every transaction it starts sends `queryRaw`, `executeRaw`, `commit` and `rollback` one at a time, in call order, and a failure does not block the queue. Everything else passes through unchanged, bound to the real object.
+- **Alternatives:**
+  - Find and rewrite every transactional query with several relations: fragile, and new code would bring the warning back.
+  - `relationLoadStrategy: 'join'` per query: covers `join` nodes only, not `concat`/`sum`, and must be remembered on every query.
+  - Wait for Prisma to fix it: still unfixed in the newest stable, and it blocks the pg 9 upgrade.
+  - Silence the warning: hides the real pg 9 break.
+- **Consequences:** No change in results or speed: pg 8 already queued these statements on the connection. The queue just happens before pg sees them. Queries outside transactions are untouched. The wrapper relies on the public driver-adapter interface (`connect`, `startTransaction`, `queryRaw`, `executeRaw`, `commit`, `rollback`). Re-check it when upgrading Prisma, and remove it once Prisma serialises transactions itself.
