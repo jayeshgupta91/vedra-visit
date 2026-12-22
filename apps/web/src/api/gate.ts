@@ -11,10 +11,13 @@
  */
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { apiRequest } from './client';
+import { apiRequest, onGateRejected } from './client';
 
 const KEY = 'eg.gate';
 const listeners = new Set<() => void>();
+
+/** The server refused the saved gate and it was forgotten: the next automatic pick says so. */
+let gateWasRejected = false;
 
 /** Set when the remembered gate disappeared (closed by an admin) and another was chosen. */
 let fallbackNotice: { name: string } | null = null;
@@ -75,6 +78,16 @@ export function setSelectedGateId(id: string | null): void {
   listeners.forEach((l) => l());
 }
 
+// A refused gate (403 GATE_NOT_ALLOWED: deleted, or not at the user's sites) is forgotten at once,
+// on every screen. Admin and host screens have no gate picker, so without this every live-stream
+// ticket and config load would keep failing with the stale id. Subscribers (LiveSync, ConfigSync,
+// the guard's useSelectedGate) re-run with no gate, and the guard screen picks a valid one.
+onGateRejected(() => {
+  if (!read()) return;
+  gateWasRejected = true;
+  setSelectedGateId(null);
+});
+
 /** Request headers carrying the current gate (empty when none is chosen). */
 export function gateHeaders(): Record<string, string> {
   const id = read();
@@ -131,8 +144,10 @@ export function useSelectedGate(): { gateId: string | null; setGateId: (id: stri
   useEffect(() => {
     // First visit on this tablet (or a stale id): pick the first gate so check-in works at once.
     if (!valid && gates[0]) {
-      // A remembered gate that is no longer listed was closed (ADR-027): say so, do not switch silently.
-      if (stored) setFallbackNotice({ name: gates[0].name });
+      // A remembered gate that is no longer listed was closed (ADR-027), or the server just refused
+      // it (forgotten above): say so, do not switch silently.
+      if (stored || gateWasRejected) setFallbackNotice({ name: gates[0].name });
+      gateWasRejected = false;
       setSelectedGateId(gates[0].id);
     }
   }, [valid, gates, stored]);

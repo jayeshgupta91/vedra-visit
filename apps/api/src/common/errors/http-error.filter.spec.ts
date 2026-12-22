@@ -9,7 +9,7 @@ import { ForbiddenException, HttpStatus, NotFoundException } from '@nestjs/commo
 import { describe, expect, it } from 'vitest';
 import { AppException, ValidationFailedException } from './app.exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
-import { errorLogLine, toApiError } from './http-error.filter.js';
+import { errorLogLine, refusalLogLine, toApiError } from './http-error.filter.js';
 
 describe('toApiError', () => {
   it('passes AppException code, message and details through', () => {
@@ -93,5 +93,43 @@ describe('errorLogLine (SECURITY_PLAN A10)', () => {
     expect(line.stack).toBeDefined();
     expect(line.stack).not.toContain('9876543210');
     expect(line.stack).not.toContain('asha@example.com');
+  });
+});
+
+describe('refusalLogLine', () => {
+  const ctx = { roleCode: 'GUARD', requestId: 'req-1' };
+
+  it('describes a refused check-in by route pattern and code (production 2026-12-19)', () => {
+    expect(
+      refusalLogLine(
+        { method: 'POST', baseUrl: '', route: { path: '/api/v1/visits' } },
+        404,
+        'HOST_NOT_FOUND',
+        ctx,
+      ),
+    ).toBe('Refused POST /api/v1/visits -> 404 HOST_NOT_FOUND (role GUARD, request req-1)');
+  });
+
+  it('uses the pattern, never the values of the URL', () => {
+    const line = refusalLogLine(
+      { method: 'POST', route: { path: '/api/v1/visits/:id/checkout' } },
+      409,
+      'VISIT_ALREADY_CHECKED_OUT',
+    );
+    expect(line).toBe(
+      'Refused POST /api/v1/visits/:id/checkout -> 409 VISIT_ALREADY_CHECKED_OUT (role -, request -)',
+    );
+  });
+
+  it('says "(no route)" for an unknown path instead of echoing it', () => {
+    expect(refusalLogLine({ method: 'DELETE' }, 404, 'NOT_FOUND', ctx)).toContain('(no route)');
+  });
+
+  it('logs nothing for reads, 401s, successes and 5xx', () => {
+    const route = { path: '/api/v1/visits' };
+    expect(refusalLogLine({ method: 'GET', route }, 404, 'NOT_FOUND', ctx)).toBeNull();
+    expect(refusalLogLine({ method: 'POST', route }, 401, 'UNAUTHENTICATED', ctx)).toBeNull();
+    expect(refusalLogLine({ method: 'POST', route }, 201, 'OK', ctx)).toBeNull();
+    expect(refusalLogLine({ method: 'POST', route }, 500, 'INTERNAL_ERROR', ctx)).toBeNull();
   });
 });

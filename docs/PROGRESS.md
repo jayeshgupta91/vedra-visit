@@ -123,6 +123,12 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 
 ## Session log (newest first)
 
+- **2026-12-22: Two fixes from the production log review (ADR-059).**
+  - Review of the server (pm2, nginx access/error, audit): healthy. 26 days up, RAM/disk fine, no OOM, all restarts are deploys. Minor and left open: about 2 s of 502 at each deploy (single fork process); a `pg` "client.query() while executing" deprecation warning after each start (must be fixed before pg@9); `/.well-known/assetlinks.json` is blocked (only matters for a Play Store app).
+  - Fix 1 (web): a saved gate refused with 403 `GATE_NOT_ALLOWED` is forgotten on every screen (`api/client.ts` `onGateRejected`, `api/gate.ts`). Before, a stale id (after the 18 Dec reseed) kept the admin's live stream failing. Test: `api/gate.spec.ts`.
+  - Fix 2 (API): `HttpErrorFilter` logs refused writes (4xx except 401, POST/PUT/PATCH/DELETE) as `Refused <METHOD> <route pattern> -> <status> <code> (role, request id)`, with no URL values, body or message (`refusalLogLine`, tests in `http-error.filter.spec.ts`). Reason: the 19 Dec check-in 404s could not be traced.
+  - Verified: typecheck (all workspaces) and eslint clean. API unit 291 passed. API int 268 passed, 1 skipped. Web unit 580 passed (one test failed once in the first run, then 2 clean runs: a flaky test, not identified). Local API: stale gate → 403 + WARN line; ticket without gate 200; a refused check-in is logged; the visitor's name and mobile appear 0 times in the log.
+
 - **2026-12-22 20:08: Deployed `a2328bf` (phone logouts fix, ADR-058) to https://visit.vedratech.com** (owner: "commit and make it live"; `SKIP_TESTS=1` after the targeted int runs and local repro). Release 20261222200800, no migrations, backup taken, health api 200 (db ok) + web 200, live `auth.service.js` has no `REFRESH_REUSE_GRACE`. Not pushed. Server-only change: phones need no reload. Watch the production audit for new `SECURITY.REFRESH_TOKEN_REUSED`.
 
 - **2026-12-22: Fix "users logged out again and again" on phones (ADR-058). Committed `a2328bf`, deployed (entry above).**

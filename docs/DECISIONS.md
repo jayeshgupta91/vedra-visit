@@ -620,3 +620,14 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
   - A longer window (e.g. 24 h): still logs out a phone that stays closed longer than the window after a lost answer, and adds a number with no real meaning. "Successor unused" is the signal that matters.
   - Client-side retry of the refresh: cannot help when the answer is lost, because the browser never sees it.
 - **Consequences:** Theft detection is delayed, not lost. A copy of an old token, taken before the legitimate client used the successor, works until either side refreshes again. The other side's next refresh then presents a used token, and the whole session is revoked and audited. With the 15-minute access token, an active legitimate client refreshes at least every 15 minutes. The cookie stays httpOnly, Secure, SameSite=Strict, so it cannot be read by page scripts.
+
+### ADR-059 · 2026-12-22 · Forget a refused saved gate on every screen; log refused writes
+- **Context:** Two problems from the production logs. (1) 2026-12-18: an admin's browser still had a gate id from before a demo reseed, and that gate no longer existed. Every request carrying it got 403 `GATE_NOT_ALLOWED`: the live-stream ticket was refused 7 times in a minute. Only the guard screen's gate picker replaced a missing gate, so admin and host screens stayed broken. (2) 2026-12-19: a guard's check-in failed twice with 404 and the cause could not be found. Refused check-ins change nothing, so they are not audited, and the API logged nothing for 4xx.
+- **Decision:**
+  - Web: `apiRequest` tells `onGateRejected` subscribers when a request that carried `x-gate-id` is answered with `GATE_NOT_ALLOWED`. `api/gate.ts` then removes the saved gate (`eg.gate`). LiveSync and ConfigSync re-run without a gate. The guard screen picks the first gate of the user's sites and shows the existing "gate closed" notice.
+  - API: `HttpErrorFilter` writes one WARN line for each refused write (4xx other than 401, on POST/PUT/PATCH/DELETE): `Refused <METHOD> <route pattern> -> <status> <code> (role …, request …)`, built by `refusalLogLine`.
+- **Alternatives:**
+  - Retrying the refused request without the gate: a check-in would then silently be recorded without its gate. Callers retry by themselves (the live client and config sync re-run on the gate change), and the guard sees the error and the notice.
+  - Auditing refused check-ins: they change nothing, and auditing them would flood the trail with typing mistakes. A log line is enough to trace them.
+  - Logging reads too: each page load would produce noise, while the problems that matter are refused actions.
+- **Consequences:** No personal data in the log. It holds the route pattern (`/visits/:id`), never the URL values or query, and the error code, never the message or body. 401s stay out of the log (sign-ins are audited, and renewals are frequent). The request id links a log line to the nginx log and the audit trail.

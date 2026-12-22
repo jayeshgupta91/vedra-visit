@@ -99,6 +99,23 @@ export function onSessionLost(listener: () => void): () => void {
   return () => sessionLostListeners.delete(listener);
 }
 
+// ---- gate-rejected notification ----------------------------------------------------------
+
+const gateRejectedListeners = new Set<() => void>();
+
+/**
+ * Subscribes to "the server refused the gate this device sent" (403 GATE_NOT_ALLOWED on a
+ * request carrying `x-gate-id`): the saved gate was deleted (e.g. after a demo reseed) or is not
+ * at one of the user's sites. `api/gate.ts` forgets the saved gate then, so later requests and the
+ * live stream recover by themselves on every screen, not only where the gate picker is shown.
+ *
+ * @returns An unsubscribe function.
+ */
+export function onGateRejected(listener: () => void): () => void {
+  gateRejectedListeners.add(listener);
+  return () => gateRejectedListeners.delete(listener);
+}
+
 // ---- requests ----------------------------------------------------------------------------
 
 /** Options of {@link apiRequest}. */
@@ -302,7 +319,13 @@ export async function apiRequest<T = unknown>(
   }
 
   if (response.status === 304 && opts.allowNotModified) return undefined as T;
-  if (!response.ok) throw await toError(response);
+  if (!response.ok) {
+    const error = await toError(response);
+    if (error.code === 'GATE_NOT_ALLOWED' && opts.headers?.['x-gate-id']) {
+      gateRejectedListeners.forEach((listener) => listener());
+    }
+    throw error;
+  }
   opts.onHeaders?.(response.headers);
   if (response.status === 204) return undefined as T;
 
