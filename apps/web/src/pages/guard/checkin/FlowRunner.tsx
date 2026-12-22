@@ -403,6 +403,7 @@ export function FlowRunner({ types, cfg, invite }: FlowRunnerProps) {
             {state.step === 'mobile' && (
               <MobileStep
                 {...common}
+                inviteMode={!!invite}
                 onContinue={() => go(nextStep('mobile', screens))}
                 onQuick={(prefilled) => {
                   const prefilledType = types.find((x) => x.id === prefilled.typeId);

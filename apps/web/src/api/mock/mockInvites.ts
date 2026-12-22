@@ -39,6 +39,7 @@ import {
   GATES,
   handleVisitsApi,
   load,
+  setLookupInvites,
   save,
   seesFullMobile,
   summary,
@@ -283,6 +284,83 @@ const invalid = (issues: { path: PropertyKey[]; message: string }[]) =>
   );
 
 /**
+ * The guard's expected items at a site on a day (shared by `GET /visits/expected` and the
+ * check-in number lookup, ADR-056).
+ *
+ * @param req    - The mock request (masking by permission).
+ * @param siteId - Site.
+ * @param date   - Local day.
+ * @param accept - Keeps a person: their state, stored mobile and search text.
+ * @returns Items by window start, then name.
+ */
+function expectedItems(
+  req: MockRequest,
+  siteId: string,
+  date: string,
+  accept: (state: InviteVisitor['state'], storedMobile: string, text: string) => boolean,
+): ExpectedVisit[] {
+  const [from, to] = dayBounds(date);
+  const items: ExpectedVisit[] = [];
+  for (const inv of loadInvites()) {
+    if (inv.siteId !== siteId || inv.cancelled || !overlaps(inv, from, to)) continue;
+    const view = inviteView(inv, req);
+    const state = load();
+    const type = state.types.find((t) => t.id === inv.typeId);
+    const host = EMPLOYEES.find((e) => e.id === inv.hostId);
+    const gate = GATES.find((g) => g.id === inv.gateId);
+    const win = arrivalWindow(
+      {
+        expectedFrom: new Date(inv.expectedFrom),
+        expectedTo: new Date(inv.expectedTo),
+        earlyMinutes: EARLY_MIN,
+        lateMinutes: LATE_MIN,
+      },
+      new Date(),
+    );
+    for (const v of view.visitors) {
+      if (v.state !== 'INVITED' && v.state !== 'ARRIVED' && v.state !== 'NO_SHOW') continue;
+      if (v.state === 'NO_SHOW') continue;
+      // Search the stored number (the guard may type it), not the masked view.
+      const stored = inv.people.find((p) => p.visitId === v.visitId)?.mobile ?? '';
+      const text = `${v.name} ${stored} ${v.company ?? ''} ${host?.name ?? ''}`.toLowerCase();
+      if (!accept(v.state, stored, text)) continue;
+      items.push({
+        visitId: v.visitId,
+        inviteId: inv.id,
+        name: v.name,
+        mobileMasked: v.mobileMasked,
+        ...(v.mobile ? { mobile: v.mobile } : {}),
+        company: v.company,
+        email: v.email,
+        state: v.state,
+        visitStatus: v.visitStatus,
+        visitorType: view.visitorType,
+        host: view.host,
+        purpose: inv.purpose,
+        purposeItemId: inv.purposeItemId,
+        note: inv.note,
+        site: { id: view.site.id, name: view.site.name },
+        gate: gate ? { id: gate.id, name: gate.name } : null,
+        expectedFrom: inv.expectedFrom,
+        expectedTo: inv.expectedTo,
+        arrival: win.state,
+        arrivalOpensAt: win.opensAt.toISOString(),
+        arrivalClosesAt: win.closesAt.toISOString(),
+        canArrive: v.state === 'INVITED' && view.status === 'ACTIVE' && canArriveIn(win.state),
+        autoApprove: true,
+        badgeNo: v.badgeNo,
+        checkInAt: v.checkInAt,
+      });
+      void type;
+    }
+  }
+  items.sort(
+    (a, b) => a.expectedFrom.localeCompare(b.expectedFrom) || a.name.localeCompare(b.name),
+  );
+  return items;
+}
+
+/**
  * Handles the invite routes and the invited arrival. Returns `null` for anything else.
  *
  * @param req - The mock request (account from the bearer token).
@@ -365,63 +443,11 @@ export function handleInvitesApi(req: MockRequest): Response | null {
     const date = query.get('date') ?? localDate();
     const siteId = query.get('siteId') ?? MOCK_SITES[0].id;
     const q = (query.get('q') ?? '').toLowerCase();
-    const [from, to] = dayBounds(date);
-    const items: ExpectedVisit[] = [];
-    for (const inv of loadInvites()) {
-      if (inv.siteId !== siteId || inv.cancelled || !overlaps(inv, from, to)) continue;
-      const view = inviteView(inv, req);
-      const state = load();
-      const type = state.types.find((t) => t.id === inv.typeId);
-      const host = EMPLOYEES.find((e) => e.id === inv.hostId);
-      const gate = GATES.find((g) => g.id === inv.gateId);
-      const win = arrivalWindow(
-        {
-          expectedFrom: new Date(inv.expectedFrom),
-          expectedTo: new Date(inv.expectedTo),
-          earlyMinutes: EARLY_MIN,
-          lateMinutes: LATE_MIN,
-        },
-        new Date(),
-      );
-      for (const v of view.visitors) {
-        if (v.state !== 'INVITED' && v.state !== 'ARRIVED' && v.state !== 'NO_SHOW') continue;
-        if (v.state === 'NO_SHOW') continue;
-        // Search the stored number (the guard may type it), not the masked view.
-        const stored = inv.people.find((p) => p.visitId === v.visitId)?.mobile ?? '';
-        const text = `${v.name} ${stored} ${v.company ?? ''} ${host?.name ?? ''}`.toLowerCase();
-        if (q && !text.includes(q)) continue;
-        items.push({
-          visitId: v.visitId,
-          inviteId: inv.id,
-          name: v.name,
-          mobileMasked: v.mobileMasked,
-          ...(v.mobile ? { mobile: v.mobile } : {}),
-          company: v.company,
-          email: v.email,
-          state: v.state,
-          visitStatus: v.visitStatus,
-          visitorType: view.visitorType,
-          host: view.host,
-          purpose: inv.purpose,
-          purposeItemId: inv.purposeItemId,
-          note: inv.note,
-          site: { id: view.site.id, name: view.site.name },
-          gate: gate ? { id: gate.id, name: gate.name } : null,
-          expectedFrom: inv.expectedFrom,
-          expectedTo: inv.expectedTo,
-          arrival: win.state,
-          arrivalOpensAt: win.opensAt.toISOString(),
-          arrivalClosesAt: win.closesAt.toISOString(),
-          canArrive: v.state === 'INVITED' && view.status === 'ACTIVE' && canArriveIn(win.state),
-          autoApprove: true,
-          badgeNo: v.badgeNo,
-          checkInAt: v.checkInAt,
-        });
-        void type;
-      }
-    }
-    items.sort(
-      (a, b) => a.expectedFrom.localeCompare(b.expectedFrom) || a.name.localeCompare(b.name),
+    const items = expectedItems(
+      req,
+      siteId,
+      date,
+      (_state, _mobile, text) => !q || text.includes(q),
     );
     return json(200, { siteId, date, items });
   }
@@ -481,6 +507,26 @@ export function handleInvitesApi(req: MockRequest): Response | null {
     all.push(inv);
     saveInvites(all);
     return json(201, inviteView(inv, req));
+  }
+
+  if (method === 'GET' && path === '/invites/mine/day-pdf') {
+    // A stand-in file: the real PDF layout is built (and tested) by the API (ADR-055).
+    if (!canCreate) return forbidden();
+    const date = query.get('date') ?? localDate();
+    const [from, to] = dayBounds(date);
+    const people = loadInvites()
+      .filter((inv) => overlaps(inv, from, to) && !inv.cancelled)
+      .filter((inv) => inv.hostId === employeeOf(req) || inv.createdById === req.account.id)
+      .flatMap((inv) => inv.people.filter((p) => p.status !== 'CANCELLED'));
+    if (people.length === 0) return err(404, 'INVITE_DAY_EMPTY', 'No visitors on this day.');
+    const pdf = `%PDF-1.4\n% Mock: invites of ${date}\n%%EOF\n`;
+    return new Response(pdf, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="invites_${date}.pdf"`,
+      },
+    });
   }
 
   if (method === 'GET' && (path === '/invites/mine' || path === '/invites')) {
@@ -562,3 +608,14 @@ export function handleInvitesApi(req: MockRequest): Response | null {
   }
   return null;
 }
+
+// The check-in number lookup (mockVisits) offers today's invites for the number, like the API
+// (ADR-056): people still INVITED, on the first site, matched on the stored mobile.
+setLookupInvites((req, mobile) =>
+  expectedItems(
+    req,
+    MOCK_SITES[0].id,
+    localDate(),
+    (state, stored) => state === 'INVITED' && stored === mobile,
+  ),
+);

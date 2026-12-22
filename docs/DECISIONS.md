@@ -560,3 +560,38 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
   - A dead server cannot report itself. The optional `WATCH_HEARTBEAT_URL` (healthchecks.io) covers that case.
   - Messages leave for an outside service, so they carry status and counts only, never personal data (rule 5).
 
+### ADR-055 · 2026-12-22 · Host shares a day's invite list as a server-made PDF (WhatsApp via the share sheet)
+- **Context:** Client requirement: a host must be able to send the list of people they invited, with all details, to the head of the company on WhatsApp; a PDF is acceptable. Owner decisions (2026-12-22): one PDF for **all of the host's invites of a chosen day**; **full mobile numbers** for users allowed to see them; **hosts only** (own invites). There is no WhatsApp Business API (ADR-004).
+- **Decision:**
+  - `GET /invites/mine/day-pdf?date=YYYY-MM-DD` (`invite.create` | `invite.manage`, own invites only, every status) builds the PDF **on the server** with pdfkit 0.21.0 (`apps/api/src/modules/invites/invite-day-pdf.ts`, pure). It reuses `InvitesService.list`, so ownership, the day rule and mobile masking (ADR-053) are exactly the screen's.
+  - Audited `DATA_ACCESS.INVITE_LIST_EXPORTED` (`recordOutcome`, before the file is returned): date, invite and people counts, `fullMobiles`; never names or numbers. `Cache-Control: private, no-store`.
+  - Config `invite.shareDayList` (boolean, default on, TENANT only because one day can span sites); off = button hidden, 403 `INVITE_SHARE_DISABLED`.
+  - Empty day (amended 2026-12-22, owner): no file is made; 404 `INVITE_DAY_EMPTY`, not audited (nothing exported); the dialog shows "No visitors on this day. Nothing to share." with no Share/Download.
+  - Web: "Share day list" on My invites opens a two-step dialog: Create PDF, then Share (Web Share API level 2 with the file: WhatsApp, e-mail…) or Download. Two taps because browsers (iPhone Safari above all) only open the share sheet from a fresh tap, not after a network wait. Without file sharing (Firefox, desktop Linux) only Download is offered.
+  - PDF content, minimal by the owner's choice (2026-12-22, after seeing a detailed first version): title "Visitors - <day> (<host>)", then one list sorted by time with time window (site's zone), name, mobile, company; people taken off an invite and cancelled invites are left out; header row in `branding.primaryColor`; footer "Page x of y" and a personal-data notice. The detailed layout (per-invite blocks, purpose, e-mail, status, totals) was dropped.
+- **Alternatives:**
+  - Client-side PDF (jsPDF/pdf-lib in the browser): no reliable audit and the masking rule would move to the client (against ADR-053), plus ~100–300 KB more JS on the host route.
+  - WhatsApp Business API (send from the server): paid, template approval, not available (ADR-004).
+  - `wa.me` text link: cannot carry a file, and a long list as text loses the table.
+  - Excel instead of PDF: not readable on a phone in WhatsApp's preview.
+- **Consequences:**
+  - New API dependency pdfkit (pure JS, ~1 MB on disk; output a few KB, built in memory; at most 200 invites × 20 people per file).
+  - Standard Helvetica only: text outside Latin-1 (e.g. names typed in Devanagari) prints as "?". Embedding a Unicode font (Noto Sans + Devanagari, with shaping) is a later option.
+  - The PDF is English whatever the app language.
+  - Once shared, the file is outside the system; the audit trail records who made which day's list, and the footer warns about personal data.
+
+### ADR-056 · 2026-12-22 · Typing a pre-invited person's number at check-in offers their invite
+- **Context:** Owner question: "if a person is invited, can typing just the number at check-in fill all the details?" Until now the invite was only used when the guard started from **Expected today**. A guard who typed the number on the normal check-in screen got a walk-in, and the host's invite stayed open, then became a no-show.
+- **Decision:**
+  - `GET /visitors/lookup` returns a new required field `invites` (`ExpectedVisit[]`, same shape as `GET /visits/expected`). It lists the people still waiting (`INVITED`, invite `ACTIVE`) whose invite number equals the number typed. For a non-MOBILE identifier it uses the found visitor's stored number. Only today (site-local) counts, at the site the expected list uses (device gate's site, else the guard's first). Empty when the watchlist says BLOCK. Mobiles are masked as everywhere else (ADR-053).
+  - `InvitesService.waitingForMobile()` shares `loadExpected()` with the expected list, so the arrival window (`canArrive`, opens/closed) is the same. Module wiring: `VisitorsModule` imports `InvitesModule` (InvitesModule imports neither, so there is no cycle).
+  - Web: the MOBILE step shows "Pre-invited by <host>" cards (`pages/guard/checkin/InviteMatch.tsx`): name, window, type, purpose, note, approval hint and a big **Use invite** button. The button opens the same URL as Expected today's "Check in" (`/guard/check-in?invite=…&site=…`), so there is one invite arrival path. Outside the window it shows when the invite opens or closed. The repeat-visitor and new-visitor cards stay hidden until the guard taps "Check in as a walk-in instead". `CheckInPage` remounts the FlowRunner (key = invite visit id) when it switches to the invite.
+  - No new config key. The match only shows when `invite.enabled` has produced invites. It changes no rule: the arrival still goes through `POST /visits` with `inviteVisitId` and the server checks (INVITE_MISMATCH, window, watchlist).
+- **Alternatives:**
+  - Auto-switch to the invite without asking: a shared family number or two invites on one number would pick the wrong person silently.
+  - A separate `GET /invites/match?mobile=` call: one more request at the gate for every visitor. The lookup already runs on the typed number.
+  - Fill the walk-in form from the invite and send it as a walk-in: the invite would stay open, the host's auto-approval would not apply, and a no-show would be recorded.
+- **Consequences:**
+  - One more indexed query per lookup (tenant, site, status INVITED, invitee mobile, today).
+  - The match is by number only. Someone invited under another number is still found only on Expected today (search by name).
+  - Guard route grew to 248.9 KB gz of its 250 KB budget, so little room is left.

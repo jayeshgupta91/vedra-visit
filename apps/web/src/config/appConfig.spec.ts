@@ -40,6 +40,7 @@ describe('DEFAULT_APP_CONFIG', () => {
     expect(DEFAULT_APP_CONFIG.sseEnabled).toBe(defaultOf('live.sseEnabled'));
     expect(DEFAULT_APP_CONFIG.inviteEnabled).toBe(defaultOf('invite.enabled'));
     expect(DEFAULT_APP_CONFIG.inviteAutoApprove).toBe(defaultOf('invite.autoApprove'));
+    expect(DEFAULT_APP_CONFIG.inviteShareDayList).toBe(defaultOf('invite.shareDayList'));
     expect(DEFAULT_APP_CONFIG.inviteMaxDaysAhead).toBe(defaultOf('invite.maxDaysAhead'));
     expect(DEFAULT_APP_CONFIG.inviteMaxVisitors).toBe(defaultOf('invite.maxVisitorsPerInvite'));
     expect(DEFAULT_APP_CONFIG.guardAutoUpdateIdleMinutes).toBe(

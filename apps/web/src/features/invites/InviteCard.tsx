@@ -24,7 +24,7 @@ import {
   theme,
 } from 'antd';
 import { CloseCircleOutlined, EditOutlined } from '@ant-design/icons';
-import type { Invite, InviteVisitor } from '@entrygate/shared';
+import { type Invite, type InviteVisitor, inviteCreatedOnBehalf } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { useGates } from '@/api/gate';
 import { useCancelInvite, useCancelInviteVisitor, useUpdateInvite } from '@/api/invites';
@@ -33,6 +33,7 @@ import { useLabels } from '@/i18n/labels';
 import {
   fmtWindow,
   INVITE_STATUS_TAG,
+  inviteCountsText,
   localDate,
   localTime,
   toIso,
@@ -256,10 +257,15 @@ export function InviteCard({ invite, bare = false }: InviteCardProps) {
   const cancelPerson = useCancelInviteVisitor();
   const statusTag = INVITE_STATUS_TAG[invite.status];
   const canAct = invite.canEdit && invite.status === 'ACTIVE';
+  // Only when an admin invited on the host's behalf, never "Created by <the host>".
+  const onBehalf = inviteCreatedOnBehalf(invite);
 
   return (
     <Card
       variant={bare ? 'borderless' : 'outlined'}
+      // Inside a drawer the card must not paint its own box: in the dark theme its background
+      // differs from the drawer's and showed as a dark panel with the text touching its edges.
+      style={bare ? { background: 'transparent', boxShadow: 'none' } : undefined}
       styles={{ body: { padding: bare ? 0 : 16 } }}
       data-testid="invite-card"
     >
@@ -293,9 +299,7 @@ export function InviteCard({ invite, bare = false }: InviteCardProps) {
         </Flex>
         <Typography.Text type="secondary">
           {t('inv.card.host', { name: invite.host.name })}
-          {invite.createdBy && invite.createdBy.id !== invite.host.id
-            ? ` · ${t('inv.card.createdBy', { name: invite.createdBy.name })}`
-            : ''}
+          {onBehalf ? ` · ${t('inv.card.createdBy', { name: onBehalf.name })}` : ''}
         </Typography.Text>
         {invite.note && (
           <Typography.Text type="secondary">
@@ -307,13 +311,7 @@ export function InviteCard({ invite, bare = false }: InviteCardProps) {
             {t('inv.card.cancelledWhy', { reason: invite.cancelReason })}
           </Typography.Text>
         )}
-        <Typography.Text strong>
-          {t('inv.card.counts', {
-            total: invite.counts.total,
-            arrived: invite.counts.arrived,
-            invited: invite.counts.invited,
-          })}
-        </Typography.Text>
+        <Typography.Text strong>{inviteCountsText(t, invite.counts)}</Typography.Text>
 
         <ul aria-label={t('inv.card.people')} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {invite.visitors.map((p) => {

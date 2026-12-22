@@ -14,6 +14,8 @@
  * Routes (all `/api/v1`, Bearer token):
  *   POST /invites                                   invite.create  CreateInvite → Invite (201)
  *   GET  /invites/mine?from=&to=&status=            invite.create  → { items: Invite[] } (host = me or created by me)
+ *   GET  /invites/mine/day-pdf?date=                invite.create  → application/pdf: who is coming on one day
+ *                                                                    (the caller's invites; ADR-055, to share it)
  *   GET  /invites?from=&to=&siteId=&status=&q=      invite.manage  → { items: Invite[] } (whole tenant)
  *   GET  /invites/:id                               invite.create (own) | invite.manage → Invite
  *   PUT  /invites/:id                               invite.create (own) | invite.manage  UpdateInvite → Invite
@@ -24,8 +26,8 @@
  *   POST /visits  { …CreateVisit, inviteVisitId }   visit.checkin  arrival = the normal check-in of the invited visit
  *
  * Errors: `InviteErrorCode` below plus the usual VALIDATION_FAILED / FORBIDDEN. Audit actions:
- * `INVITE.CREATED|UPDATED|CANCELLED|VISITOR_CANCELLED|COMPLETED|EXPIRED`, `VISIT.MARKED_NO_SHOW`
- * (enums.ts); the arrival writes the normal `VISIT.*` records with `meta.inviteId` (and
+ * `INVITE.CREATED|UPDATED|CANCELLED|VISITOR_CANCELLED|COMPLETED|EXPIRED`, `VISIT.MARKED_NO_SHOW`,
+ * `DATA_ACCESS.INVITE_LIST_EXPORTED` (the day PDF; counts only) (enums.ts); the arrival writes the normal `VISIT.*` records with `meta.inviteId` (and
  * `APPROVAL.AUTO_APPROVED` with `meta.rule = 'invite.autoApprove'` when the approval is skipped).
  * SSE: `invite.updated { inviteId, siteId }` (ids only) after every invite change, plus the
  * usual `visit.updated` for each visit that changes.
@@ -111,6 +113,13 @@ export const InviteErrorCode = {
    * than the invite (`details.field` = `hostEmployeeId` | `visitorTypeId`), or another site.
    */
   INVITE_MISMATCH: 'INVITE_MISMATCH',
+  /** 403 (`GET /invites/mine/day-pdf`): `invite.shareDayList` is off for the organisation. */
+  INVITE_SHARE_DISABLED: 'INVITE_SHARE_DISABLED',
+  /**
+   * 404 (`GET /invites/mine/day-pdf`): nobody is on the host's invites that day (removed people
+   * and cancelled invites do not count), so no empty PDF is made.
+   */
+  INVITE_DAY_EMPTY: 'INVITE_DAY_EMPTY',
 } as const;
 /** An invite error code. */
 export type InviteErrorCode = (typeof InviteErrorCode)[keyof typeof InviteErrorCode];
@@ -241,6 +250,23 @@ export const InviteListQuerySchema = z.object({
 });
 /** Invite list query. */
 export type InviteListQuery = z.infer<typeof InviteListQuerySchema>;
+
+/**
+ * Query of `GET /invites/mine/day-pdf` (ADR-055): the caller's invites (host or creator) whose
+ * window overlaps `date` (site-local, like the list) as one minimal PDF list: time window, name,
+ * mobile (full only with `visitor.mobile_view`) and company of every person still on an invite
+ * (removed people and cancelled invites left out). Answers
+ * `application/pdf` with a `Content-Disposition` file name; audited
+ * `DATA_ACCESS.INVITE_LIST_EXPORTED` (date + counts + `fullMobiles`, never the contents).
+ * 403 INVITE_SHARE_DISABLED when `invite.shareDayList` is off; 404 INVITE_DAY_EMPTY when nobody
+ * would be on the list (no file, no audit record: nothing is exported).
+ */
+export const InviteDayPdfQuerySchema = z.object({
+  /** The day (YYYY-MM-DD). */
+  date: z.iso.date(),
+});
+/** Day-PDF query. */
+export type InviteDayPdfQuery = z.infer<typeof InviteDayPdfQuerySchema>;
 
 /* ----------------------------------------------------------------------------- responses -- */
 
@@ -423,6 +449,21 @@ export function arrivalWindow(
  */
 export function canArriveIn(state: ArrivalWindowState): boolean {
   return state === 'EARLY' || state === 'ON_TIME' || state === 'LATE';
+}
+
+/**
+ * Whether someone other than the host created the invite (an admin "on behalf of" the host), so
+ * screens and the day PDF show "Created by …". `createdBy` is a user and `host` an employee, so
+ * their ids never match: the names are compared (a host's own invite has both names equal).
+ *
+ * @param invite - The invite's `createdBy` and `host`.
+ * @returns The creator when it is not the host, else null.
+ */
+export function inviteCreatedOnBehalf(
+  invite: Pick<Invite, 'createdBy' | 'host'>,
+): { id: string; name: string } | null {
+  const by = invite.createdBy;
+  return by && by.name.trim().toLowerCase() !== invite.host.name.trim().toLowerCase() ? by : null;
 }
 
 /**

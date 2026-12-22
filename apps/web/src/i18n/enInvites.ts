@@ -38,6 +38,11 @@ export const enInvites = {
   'inv.guard.opensAt': 'Check-in opens at {time}',
   'inv.guard.closedAt': 'The invite closed at {time}',
   'inv.guard.walkinInstead': 'Check in as a walk-in instead',
+  // The number typed at check-in has an invite today (ADR-056)
+  'inv.match.title': 'Pre-invited by {host}',
+  'inv.match.use': 'Use invite',
+  'inv.match.walkinBelow':
+    'The invite cannot be used now. You can check them in as a walk-in below.',
   'inv.guard.note': 'Note from the host',
   'inv.guard.host': 'Host: {name}',
   'inv.guard.expectedAt': 'Expected {window}',
@@ -120,12 +125,14 @@ export const enInvites = {
   'inv.form.save': 'Save invite',
   'inv.form.summary': 'Check before saving',
   'inv.form.summary.people': '{count} people',
+  'inv.form.summary.person': '1 person',
   'inv.form.summary.noApproval': 'They do not need your approval at the gate.',
   'inv.form.summary.approval': 'You will still be asked to approve each arrival.',
   'inv.form.summary.noGuardMsg':
     'Nothing is sent to the visitors. The guard sees this on the expected list.',
   'inv.form.done.title': 'Invite saved',
   'inv.form.done.text': '{count} people are on the guard’s expected list for {window}.',
+  'inv.form.done.textOne': '1 person is on the guard’s expected list for {window}.',
   'inv.form.done.more': 'Invite more people',
   'inv.form.done.mine': 'See my invites',
   'inv.form.disabled': 'Invites are switched off for your site.',
@@ -154,8 +161,27 @@ export const enInvites = {
   'inv.mine.empty.hint': 'Tell the guard who is coming and they are let in faster.',
   'inv.mine.emptyPast': 'No earlier invites in the last 30 days.',
 
+  // Share a day's invite list as PDF (ADR-055)
+  'inv.share.open': 'Share day list',
+  'inv.share.title': 'Share invite list',
+  'inv.share.hint':
+    'One PDF of who is coming on the day you choose: time, name, mobile and company of everyone you invited. Share it on WhatsApp or save it.',
+  'inv.share.date': 'Day',
+  'inv.share.create': 'Create PDF',
+  'inv.share.ready': '{name} is ready.',
+  'inv.share.share': 'Share (WhatsApp, …)',
+  'inv.share.download': 'Download',
+  'inv.share.another': 'Choose another day',
+  'inv.share.saved': 'PDF saved to your downloads.',
+  'inv.share.privacy': 'It contains personal data. Share it only with people who need it.',
+
   // Invite card / detail (host and admin)
-  'inv.card.counts': '{total} people · {arrived} arrived · {invited} waiting',
+  'inv.count.person': '1 person',
+  'inv.count.people': '{n} people',
+  'inv.count.arrived': '{n} arrived',
+  'inv.count.waiting': '{n} waiting',
+  'inv.count.noShow': '{n} did not come',
+  'inv.count.removed': '{n} removed',
   'inv.card.host': 'Host: {name}',
   'inv.card.site': '{site}',
   'inv.card.gate': 'Gate: {gate}',
@@ -227,4 +253,6 @@ export const enInvites = {
     'This invite was cancelled or already used. Refresh the list and check again.',
   'error.INVITE_NOT_ARRIVABLE': 'This invite cannot be used right now.',
   'error.INVITE_MISMATCH': 'These details do not match the invite.',
+  'error.INVITE_SHARE_DISABLED': 'Sharing the invite list is switched off for your organisation.',
+  'error.INVITE_DAY_EMPTY': 'No visitors on this day. Nothing to share.',
 } as const;

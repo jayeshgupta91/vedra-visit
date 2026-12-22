@@ -6,7 +6,9 @@
  *
  *   create / update / cancel / cancelVisitor   the host's (or an admin's) invite screen
  *   listMine / listAll / get                   invite lists and detail
+ *   dayPdf                                     the host's invites of one day as a PDF to share (ADR-055)
  *   expected                                   the guard's "Expected today" list (GET /visits/expected)
+ *   waitingForMobile                           invites matching a number typed at check-in (ADR-056)
  *   arrivalContext                             checks an arrival for VisitsService.create
  *   expire                                     INVITE_EXPIRY job: no-shows, invites closed
  *
@@ -39,6 +41,7 @@ import {
   type ExpectedVisitQuery,
   INVITE_MAX_VISITORS,
   type Invite,
+  type InviteDayPdfQuery,
   InviteErrorCode,
   type InviteListQuery,
   type InviteStatus,
@@ -70,6 +73,7 @@ import {
   inviteChanges,
   isInvitePastGrace,
 } from './invite-rules.js';
+import { buildInviteDayPdf, inviteDayRows } from './invite-day-pdf.js';
 import { type InviteRefresh, lockInvite, refreshInviteStatus } from './invite-status.js';
 
 /** Relations needed to build the `Invite` contract. */
@@ -809,6 +813,67 @@ export class InvitesService implements OnModuleInit {
     );
   }
 
+  /**
+   * `GET /invites/mine/day-pdf` (ADR-055): who is coming on one day (the caller's invites, host
+   * or creator; time, name, mobile, company) as a PDF to share, e.g. on WhatsApp. Built from {@link list}, so ownership,
+   * the day rule and mobile masking (full only with `visitor.mobile_view`, ADR-053) are exactly
+   * what the host sees on "My invites".
+   *
+   * @param query - `date` (YYYY-MM-DD, site-local).
+   * @returns The PDF bytes and the download file name.
+   * @throws AppException 403 INVITE_SHARE_DISABLED when `invite.shareDayList` is off.
+   * @sideeffect Audit `DATA_ACCESS.INVITE_LIST_EXPORTED` (date, counts, `fullMobiles`; never names
+   *             or numbers), written before the file is returned.
+   */
+  async dayPdf(query: InviteDayPdfQuery): Promise<{ pdf: Buffer; fileName: string }> {
+    if (!(await this.config.resolve('invite.shareDayList', {}))) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        InviteErrorCode.INVITE_SHARE_DISABLED,
+        'Sharing the invite list is switched off for your organisation.',
+      );
+    }
+    const principal = requirePrincipal();
+    const [invites, me, primaryColor] = await Promise.all([
+      this.list({ from: query.date, to: query.date }, false),
+      this.db.client.user.findFirst({ where: { id: principal.userId }, select: { name: true } }),
+      this.config.resolve('branding.primaryColor', {}),
+    ]);
+    const peopleCount = inviteDayRows(invites).length;
+    // An empty list is not worth a file (owner, 2026-12-22): say so instead of a blank PDF.
+    // Nothing is exported, so nothing is audited.
+    if (peopleCount === 0) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        InviteErrorCode.INVITE_DAY_EMPTY,
+        'No visitors on this day.',
+      );
+    }
+    const fullMobiles = principal.permissions.has('visitor.mobile_view');
+    await this.audit.recordOutcome({
+      action: 'DATA_ACCESS.INVITE_LIST_EXPORTED',
+      entity: 'Invite',
+      entityLabel: `Invite list ${query.date}`,
+      // Counts and a flag only: the file's names and numbers never go into the audit trail.
+      meta: {
+        format: 'pdf',
+        date: query.date,
+        inviteCount: invites.length,
+        // People printed (still on an invite; removed people and cancelled invites are left out).
+        peopleCount,
+        fullMobiles,
+      },
+    });
+    const pdf = await buildInviteDayPdf({
+      primaryColor,
+      date: query.date,
+      hostName: me?.name ?? '',
+      fullMobiles,
+      invites,
+    });
+    return { pdf, fileName: `invites_${query.date}.pdf` };
+  }
+
   /** "Mine" even for invite.manage users (the host screen of an admin who is also a host). */
   private async ownWhereStrict(): Promise<Prisma.InviteWhereInput> {
     const { userId, employeeId } = await this.myIds();
@@ -841,16 +906,7 @@ export class InvitesService implements OnModuleInit {
    * @throws AppException 404 INVITE_SITE_NOT_FOUND (unknown or not one of the user's sites).
    */
   async expected(query: ExpectedVisitQuery): Promise<ExpectedVisitList> {
-    const ctx = RequestContext.get();
-    const siteId = query.siteId ?? ctx.siteId ?? requirePrincipal().siteIds[0] ?? null;
-    const visible = visibleSiteIds();
-    const site =
-      siteId && (visible === null || visible.includes(siteId))
-        ? await this.db.client.site.findFirst({
-            where: { id: siteId },
-            select: { id: true, name: true, timezone: true },
-          })
-        : null;
+    const site = await this.expectedSite(query.siteId);
     if (!site) {
       throw new AppException(
         HttpStatus.NOT_FOUND,
@@ -858,33 +914,96 @@ export class InvitesService implements OnModuleInit {
         'This site is not available.',
       );
     }
+    const date = query.date ?? localDate(new Date(), site.timezone);
+    const q = query.q?.trim();
+    const items = await this.loadExpected(site, date, {
+      status: { notIn: [VisitStatus.CANCELLED, VisitStatus.NO_SHOW] },
+      ...(q
+        ? {
+            OR: [
+              { inviteeName: { contains: q, mode: 'insensitive' as const } },
+              { inviteeMobile: { contains: q } },
+              { inviteeCompany: { contains: q, mode: 'insensitive' as const } },
+              { host: { name: { contains: q, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    });
+    return { siteId: site.id, date, items };
+  }
+
+  /**
+   * Invites still waiting for one person today at the device gate's site (ADR-056), for the
+   * check-in's number lookup (`GET /visitors/lookup`): the guard types the number and is offered
+   * "Use invite" without opening the expected list. Same items and rules as {@link expected}
+   * (window, `canArrive`, auto-approve, masked mobile), restricted to people still INVITED on an
+   * ACTIVE invite and to the exact number.
+   *
+   * @param mobile - The person's 10-digit mobile (typed, or the found visitor's stored number).
+   * @returns Matching invites by `expectedFrom` (usually zero or one); [] when the caller has no
+   *          usable site. Never throws for a missing site: the lookup must keep working.
+   */
+  async waitingForMobile(mobile: string): Promise<ExpectedVisit[]> {
+    const site = await this.expectedSite(undefined);
+    if (!site) return [];
+    const date = localDate(new Date(), site.timezone);
+    return this.loadExpected(site, date, {
+      status: VisitStatus.INVITED,
+      inviteeMobile: mobile,
+      invite: { status: 'ACTIVE' },
+    });
+  }
+
+  /**
+   * The site of the expected list: the requested one, else the device gate's, else the user's
+   * first; only one of the caller's sites.
+   *
+   * @returns The site, or null when unknown / not the caller's.
+   */
+  private async expectedSite(
+    requested: string | undefined,
+  ): Promise<{ id: string; name: string; timezone: string } | null> {
+    const ctx = RequestContext.get();
+    const siteId = requested ?? ctx.siteId ?? requirePrincipal().siteIds[0] ?? null;
+    const visible = visibleSiteIds();
+    if (!siteId || (visible !== null && !visible.includes(siteId))) return null;
+    return this.db.client.site.findFirst({
+      where: { id: siteId },
+      select: { id: true, name: true, timezone: true },
+    });
+  }
+
+  /**
+   * Invited people at a site whose window overlaps a site-local day, mapped to the guard's
+   * {@link ExpectedVisit} (arrival window, `canArrive`, masked mobile).
+   *
+   * @param site  - The site.
+   * @param date  - Site-local day.
+   * @param where - Extra visit filter (status, search, mobile).
+   * @returns Up to 500 items by window start, then name.
+   */
+  private async loadExpected(
+    site: { id: string; name: string; timezone: string },
+    date: string,
+    where: Prisma.VisitWhereInput,
+  ): Promise<ExpectedVisit[]> {
     const now = new Date();
-    const date = query.date ?? localDate(now, site.timezone);
     const [earlyMinutes, lateMinutes, autoApprove] = await Promise.all([
       this.config.resolve('invite.arrivalEarlyMinutes', { siteId: site.id }),
       this.config.resolve('invite.arrivalLateMinutes', { siteId: site.id }),
       this.config.resolve('invite.autoApprove', { siteId: site.id }),
     ]);
-    const q = query.q?.trim();
+    const { invite: inviteWhere, ...rest } = where;
     const rows = await this.db.client.visit.findMany({
       where: {
+        ...rest,
         siteId: site.id,
         inviteId: { not: null },
-        status: { notIn: [VisitStatus.CANCELLED, VisitStatus.NO_SHOW] },
         invite: {
+          ...(inviteWhere as Prisma.InviteWhereInput | undefined),
           expectedFrom: { lt: startOfLocalDay(addDays(date, 1), site.timezone) },
           expectedTo: { gt: startOfLocalDay(date, site.timezone) },
         },
-        ...(q
-          ? {
-              OR: [
-                { inviteeName: { contains: q, mode: 'insensitive' as const } },
-                { inviteeMobile: { contains: q } },
-                { inviteeCompany: { contains: q, mode: 'insensitive' as const } },
-                { host: { name: { contains: q, mode: 'insensitive' as const } } },
-              ],
-            }
-          : {}),
       },
       include: EXPECTED_INCLUDE,
       orderBy: [{ invite: { expectedFrom: 'asc' } }, { inviteeName: 'asc' }],
@@ -930,7 +1049,7 @@ export class InvitesService implements OnModuleInit {
         checkInAt: v.checkInAt?.toISOString() ?? null,
       });
     }
-    return { siteId: site.id, date, items };
+    return items;
   }
 
   /**

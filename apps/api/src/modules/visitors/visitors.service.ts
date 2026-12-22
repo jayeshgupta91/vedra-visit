@@ -14,7 +14,9 @@
  * stored. Visitors created under an older identifier type are not matched under a new one.
  *
  * The lookup returns the visitor's name and last answers so the guard needn't retype them;
- * `profile` never holds sensitive (ID number) fields.
+ * `profile` never holds sensitive (ID number) fields. It also returns any invite still waiting
+ * for the person today at the device's site (`invites`, ADR-056), matched on the typed mobile or
+ * the found visitor's stored mobile, so the check-in can offer "Use invite".
  *
  * Contact mobile (ADR-049, ADR-053): masking is done HERE, not in the client. A caller without
  * `visitor.mobile_view` (the guard by default) gets only `mobileMasked` (and a masked MOBILE
@@ -35,6 +37,7 @@ import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
 import { hashIdNumber, maskMobile } from '../../common/privacy/pii.js';
+import { InvitesService } from '../invites/invites.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 
 function mobileRequired(): AppException {
@@ -84,11 +87,13 @@ export class VisitorsService {
    * @param db       - Tenant-scoped Prisma client.
    * @param settings - The tenant's identifier setting.
    * @param env      - ID_HASH_KEY.
+   * @param invites  - Today's invites for a looked-up number (ADR-056).
    */
   constructor(
     private readonly db: TenantPrismaService,
     private readonly settings: SettingsService,
     @Inject(APP_ENV) private readonly env: AppEnv,
+    private readonly invites: InvitesService,
   ) {}
 
   /**
@@ -236,7 +241,14 @@ export class VisitorsService {
     });
     // MOBILE / ID_NUMBER match the typed value; other kinds (and a found visitor in general)
     // are also checked on the visitor's stored contact mobile.
-    const hit = await this.watchlistMatch(id.mobile ?? visitor?.mobile ?? null, id.idNumberHash);
+    const contactMobile = id.mobile ?? visitor?.mobile ?? null;
+    const hit = await this.watchlistMatch(contactMobile, id.idNumberHash);
+    // Today's invite for this number (ADR-056), so the guard can use it without opening the
+    // expected list. Never offered to a blocked visitor (the arrival would be refused anyway).
+    const invites =
+      contactMobile && hit?.action !== 'BLOCK'
+        ? await this.invites.waitingForMobile(contactMobile)
+        : [];
     return {
       visitor: visitor
         ? {
@@ -261,6 +273,7 @@ export class VisitorsService {
           }
         : null,
       watchlist: hit?.action ?? 'NONE',
+      invites,
     };
   }
 }

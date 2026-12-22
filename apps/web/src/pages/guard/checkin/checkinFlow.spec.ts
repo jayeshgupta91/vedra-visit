@@ -64,6 +64,7 @@ const guest: VisitorType = {
 
 const known: VisitorLookupResponse = {
   watchlist: 'NONE',
+  invites: [],
   visitor: {
     id: id(9),
     mobileMasked: '98xxxxxx10',
@@ -99,7 +100,7 @@ describe('check-in step logic', () => {
         at('mobile', {
           identifier: '9876543210',
           mobile: '9876543210',
-          lookup: { visitor: null, watchlist: 'NONE' },
+          lookup: { visitor: null, watchlist: 'NONE', invites: [] },
         }),
         undefined,
       ),
@@ -109,7 +110,7 @@ describe('check-in step logic', () => {
         at('mobile', {
           identifier: '9876543210',
           mobile: '9876543210',
-          lookup: { visitor: null, watchlist: 'ALERT' },
+          lookup: { visitor: null, watchlist: 'ALERT', invites: [] },
         }),
         undefined,
       ),
@@ -119,7 +120,7 @@ describe('check-in step logic', () => {
         at('mobile', {
           identifier: '9876543210',
           mobile: '9876543210',
-          lookup: { visitor: null, watchlist: 'BLOCK' },
+          lookup: { visitor: null, watchlist: 'BLOCK', invites: [] },
         }),
         undefined,
       ),
@@ -226,7 +227,7 @@ describe('check-in step logic', () => {
     expect(canQuickCheckIn(state, [changed])).toBe(true);
     expect(quickNext(state, changed)).toBe('details');
     expect(canQuickCheckIn(prefillFromLookup(at('mobile'), known, [guest]), [guest])).toBe(false);
-    const blocked = { ...known, watchlist: 'BLOCK' as const };
+    const blocked = { ...known, watchlist: 'BLOCK' as const, invites: [] };
     expect(canQuickCheckIn(prefillFromLookup(at('mobile'), blocked, [vendor]), [vendor])).toBe(
       false,
     );
@@ -258,7 +259,7 @@ describe('check-in step logic', () => {
     };
     const email: VisitorIdentifierConfig = { type: 'EMAIL', label: 'Email', uppercase: true };
     const idNo: VisitorIdentifierConfig = { type: 'ID_NUMBER', label: 'ID', uppercase: true };
-    const none = { visitor: null, watchlist: 'NONE' } as const;
+    const none: VisitorLookupResponse = { visitor: null, watchlist: 'NONE', invites: [] };
 
     it('accepts a custom code only when it matches the pattern (case-insensitive when uppercased)', () => {
       expect(
@@ -418,7 +419,7 @@ describe('check-in step logic', () => {
       );
       const none = prefillFromLookup(
         { ...first, identifier: 'EMP0999' },
-        { visitor: null, watchlist: 'NONE' },
+        { visitor: null, watchlist: 'NONE', invites: [] },
         [vendor],
         custom,
       );

@@ -34,7 +34,8 @@ import { CHECKIN_MAX_WIDTH } from './checkin/useCheckinLayout';
 import { FlowRunner } from './checkin/FlowRunner';
 
 /**
- * The check-in page. With `?invite=<visitId>&date=&site=` (from the expected list) it loads that
+ * The check-in page. With `?invite=<visitId>&date=&site=` (from the expected list, or "Use invite"
+ * on the number screen, ADR-056) it loads that
  * invited person and starts the flow pre-filled (ADR-039); the person is kept from the first load,
  * so a list refresh during the check-in cannot pull the flow away.
  */
@@ -48,6 +49,8 @@ export default function CheckInPage() {
     !!inviteId,
   );
   const [snapshot, setSnapshot] = useState<ExpectedVisit | null>(null);
+  // Same page, another URL (Back from an invite opened on the number screen, ADR-056): drop it.
+  if (snapshot && snapshot.visitId !== inviteId) setSnapshot(null);
   const found = expected.data?.items.find((i) => i.visitId === inviteId);
   // Remembered during render (not an effect): the first copy that may arrive is the one we use.
   if (found && found.canArrive && !snapshot) setSnapshot(found);
@@ -119,7 +122,13 @@ export default function CheckInPage() {
           }
         />
       </div>
-      <FlowRunner types={types} cfg={cfg} invite={snapshot ?? undefined} />
+      {/* Keyed: switching between a walk-in and an invite (same page, ADR-056) starts afresh. */}
+      <FlowRunner
+        key={snapshot?.visitId ?? 'walk-in'}
+        types={types}
+        cfg={cfg}
+        invite={snapshot ?? undefined}
+      />
     </>
   );
 }

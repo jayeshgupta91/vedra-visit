@@ -4,7 +4,7 @@
  *
  * Unit tests of the invite contract (Phase 2 Step 8, ADR-038): request schemas (window, people,
  * duplicates, mobile rule shared with the check-in) and the pure helpers both the guard's screen
- * and the API rely on (arrival window, per-person state, invite status).
+ * and the API rely on (arrival window, per-person state, invite status, "created on behalf").
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -13,6 +13,7 @@ import {
   arrivalWindow,
   canArriveIn,
   deriveInviteStatus,
+  inviteCreatedOnBehalf,
   inviteVisitorState,
 } from './invites.js';
 
@@ -135,5 +136,22 @@ describe('invite states', () => {
     expect(deriveInviteStatus('ACTIVE', ['CANCELLED', 'CANCELLED'])).toBe('CANCELLED');
     // A host-cancelled invite stays cancelled whatever happens to its people.
     expect(deriveInviteStatus('CANCELLED', ['ARRIVED'])).toBe('CANCELLED');
+  });
+});
+
+describe('inviteCreatedOnBehalf', () => {
+  // The host is an employee and the creator a user: their ids always differ (the card's old bug).
+  const host = { id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a01', name: 'Asha Rao', department: null };
+  const user = (name: string) => ({ id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a02', name });
+
+  it('is null for the host’s own invite, whatever the ids or letter case', () => {
+    expect(inviteCreatedOnBehalf({ host, createdBy: user('Asha Rao') })).toBeNull();
+    expect(inviteCreatedOnBehalf({ host, createdBy: user(' asha rao ') })).toBeNull();
+    expect(inviteCreatedOnBehalf({ host, createdBy: null })).toBeNull();
+  });
+
+  it('returns the creator when an admin invited on the host’s behalf', () => {
+    const admin = user('Admin User');
+    expect(inviteCreatedOnBehalf({ host, createdBy: admin })).toBe(admin);
   });
 });

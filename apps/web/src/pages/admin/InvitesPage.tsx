@@ -20,7 +20,13 @@ import { FilterBar, PageHeader } from '@/components/PageHeader';
 import { ResponsiveList } from '@/components/ResponsiveList';
 import { InviteCard } from '@/features/invites/InviteCard';
 import { InviteForm } from '@/features/invites/InviteForm';
-import { addDays, fmtWindow, INVITE_STATUS_TAG, localDate } from '@/features/invites/inviteFormat';
+import {
+  addDays,
+  fmtWindow,
+  INVITE_STATUS_TAG,
+  inviteCountsText,
+  localDate,
+} from '@/features/invites/inviteFormat';
 import { useLabels } from '@/i18n/labels';
 import { useDrawerWidth } from '@/lib/useMediaQuery';
 
@@ -54,12 +60,7 @@ export default function InvitesPage() {
       {t(INVITE_STATUS_TAG[s].key)}
     </Tag>
   );
-  const peopleText = (i: Invite) =>
-    t('inv.card.counts', {
-      total: i.counts.total,
-      arrived: i.counts.arrived,
-      invited: i.counts.invited,
-    });
+  const peopleText = (i: Invite) => inviteCountsText(t, i.counts);
 
   /** One line with an ellipsis; the full text is in the tooltip. */
   const clipped = (text: string) => (

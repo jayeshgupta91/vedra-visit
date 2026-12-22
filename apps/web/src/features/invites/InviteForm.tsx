@@ -286,7 +286,7 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
             {t('inv.form.done.title')}
           </Typography.Title>
           <Typography.Text>
-            {t('inv.form.done.text', {
+            {t(saved.counts.total === 1 ? 'inv.form.done.textOne' : 'inv.form.done.text', {
               count: saved.counts.total,
               window: fmtWindow(saved.expectedFrom, saved.expectedTo),
             })}
@@ -340,7 +340,11 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
           </Flex>
         </Card>
         <Card
-          title={t('inv.form.summary.people', { count: people.length })}
+          title={
+            people.length === 1
+              ? t('inv.form.summary.person')
+              : t('inv.form.summary.people', { count: people.length })
+          }
           styles={{ body: { padding: 0 } }}
         >
           {people.map((p, i) => (

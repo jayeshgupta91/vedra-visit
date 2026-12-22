@@ -14,8 +14,21 @@
  *   - tenant isolation; the INVITE_EXPIRY job marks NO_SHOW and expires the invite;
  *   - ADR-053: the guard's expected list carries the invitee's mobile masked only; an arrival
  *     without `mobile` stores the invite's number, a typed number replaces it.
+ *   - ADR-055: the host's day PDF (`GET /invites/mine/day-pdf`): only the caller's invites, full
+ *     numbers for `visitor.mobile_view`, audited with counts only, refused for a guard and when
+ *     `invite.shareDayList` is off.
+ *   - ADR-056: the check-in's number lookup (`GET /visitors/lookup`) offers today's invite for
+ *     that number (masked for the guard, `canArrive`), never a used, removed or blocked one, nor
+ *     another number's; a too-early invite comes with `canArrive: false`.
  */
-import type { ExpectedVisitList, Invite, VisitSummary, VisitorType } from '@entrygate/shared';
+import type {
+  ExpectedVisitList,
+  Invite,
+  VisitSummary,
+  VisitorLookupResponse,
+  VisitorType,
+} from '@entrygate/shared';
+import { inflateSync } from 'node:zlib';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -516,5 +529,209 @@ describe('no-show job', () => {
       .filter((r) => r.entityId === inv.id || r.entityId === visit.id)
       .map((r) => r.action);
     expect(actions).toEqual(expect.arrayContaining(['VISIT.MARKED_NO_SHOW', 'INVITE.EXPIRED']));
+  });
+});
+
+/** Raw response body (supertest does not buffer application/pdf by itself). */
+function binary(res: request.Response, cb: (err: Error | null, body: Buffer) => void): void {
+  const chunks: Buffer[] = [];
+  res.on('data', (c: Buffer) => chunks.push(c));
+  res.on('end', () => cb(null, Buffer.concat(chunks)));
+}
+
+/**
+ * The text a pdfkit PDF prints: every Flate content stream inflated, then its hex strings
+ * (`<4d6565…>`, how pdfkit writes standard-font text) decoded. Enough to assert what is in the file.
+ */
+function pdfText(pdf: Buffer): string {
+  const raw = pdf.toString('latin1');
+  let out = '';
+  for (const m of raw.matchAll(/stream\r?\n/g)) {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = raw.indexOf('endstream', start);
+    try {
+      out += inflateSync(pdf.subarray(start, end)).toString('latin1');
+    } catch {
+      // Not a Flate stream (fonts are built in, so there are none of note).
+    }
+  }
+  return [...out.matchAll(/<([0-9a-fA-F]+)>/g)]
+    .map((h) => Buffer.from(h[1] ?? '', 'hex').toString('latin1'))
+    .join('');
+}
+
+function dayPdf(token: string, date: string) {
+  return request(t.http)
+    .get(api(`/invites/mine/day-pdf?date=${date}`))
+    .set(bearer(token))
+    .buffer(true)
+    .parse(binary);
+}
+
+describe('day PDF to share (ADR-055)', () => {
+  it('a host gets their own invites of the day with full details; audited with counts only', async () => {
+    const own = await createInvite(hostA, [
+      { name: 'Pdf Guest One', mobile: '9811000301', company: 'Pdfco' },
+      { name: 'Pdf Guest Two', mobile: '9811000302' },
+    ]);
+    expect(own.status).toBe(201);
+    const other = await createInvite(host2A, [{ name: 'Other Host Guest', mobile: '9811000303' }]);
+    expect(other.status).toBe(201);
+
+    const res = await dayPdf(hostA, siteDate());
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/pdf');
+    expect(res.headers['content-disposition']).toBe(
+      `attachment; filename="invites_${siteDate()}.pdf"`,
+    );
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    const pdf = res.body as Buffer;
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const text = pdfText(pdf);
+    expect(text).toContain('Pdf Guest One');
+    // The host holds visitor.mobile_view: the full number is printed.
+    expect(text).toContain('9811000301');
+    expect(text).toContain('Pdfco');
+    // Another host's invite of the same day is not in it.
+    expect(text).not.toContain('Other Host Guest');
+
+    const rows = (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) => r.action === 'DATA_ACCESS.INVITE_LIST_EXPORTED',
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.meta).toMatchObject({
+      format: 'pdf',
+      date: siteDate(),
+      fullMobiles: true,
+    });
+    const meta = rows[0]?.meta as { inviteCount: number; peopleCount: number };
+    expect(meta.inviteCount).toBeGreaterThanOrEqual(1);
+    expect(meta.peopleCount).toBeGreaterThanOrEqual(2);
+    const audited = JSON.stringify(rows.map((r) => [r.entityLabel, r.changes, r.meta, r.reason]));
+    expect(audited).not.toContain('Pdf Guest');
+    expect(audited).not.toContain('9811000301');
+  });
+
+  it('makes no PDF (and no audit record) for a day without visitors', async () => {
+    const exports = async () =>
+      (await auditRows(t.prisma, a.tenantId)).filter(
+        (r) => r.action === 'DATA_ACCESS.INVITE_LIST_EXPORTED',
+      ).length;
+    const before = await exports();
+    const res = await request(t.http)
+      .get(api(`/invites/mine/day-pdf?date=${siteDate(20)}`))
+      .set(bearer(host2A));
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ code: 'INVITE_DAY_EMPTY' });
+    expect(await exports()).toBe(before);
+  });
+
+  it('refuses a guard, a bad date, and every host when invite.shareDayList is off', async () => {
+    expect((await dayPdf(guardA, siteDate())).status).toBe(403);
+    expect((await dayPdf(hostA, '22-12-2026')).status).toBe(400);
+    expect((await setConfig('invite.shareDayList', false)).status).toBe(200);
+    try {
+      const off = await request(t.http)
+        .get(api(`/invites/mine/day-pdf?date=${siteDate()}`))
+        .set(bearer(hostA));
+      expect(off.status).toBe(403);
+      expect(off.body).toMatchObject({ code: 'INVITE_SHARE_DISABLED' });
+    } finally {
+      expect((await setConfig('invite.shareDayList', true)).status).toBe(200);
+    }
+  });
+});
+
+describe('invite found by the number typed at check-in (ADR-056)', () => {
+  function lookup(mobile: string, token = guardA) {
+    return request(t.http)
+      .get(api(`/visitors/lookup?identifier=${mobile}`))
+      .set(bearer(token))
+      .set('x-gate-id', a.gateId);
+  }
+
+  it('offers today’s invite for the number, masked for the guard, and only that number’s', async () => {
+    const inv = (
+      await createInvite(hostA, [
+        { name: 'Lookup Guest', mobile: '9811000401', company: 'Lookco' },
+        { name: 'Other Guest', mobile: '9811000402' },
+      ])
+    ).body as Invite;
+    const res = await lookup('9811000401');
+    expect(res.status).toBe(200);
+    const body = res.body as VisitorLookupResponse;
+    expect(body.invites).toHaveLength(1);
+    expect(body.invites[0]).toMatchObject({
+      visitId: inv.visitors.find((v) => v.name === 'Lookup Guest')?.visitId,
+      inviteId: inv.id,
+      name: 'Lookup Guest',
+      mobileMasked: '98xxxxxx01',
+      company: 'Lookco',
+      host: { id: a.host.employeeId },
+      canArrive: true,
+      autoApprove: true,
+    });
+    // ADR-053: the guard never gets the full number back.
+    expect(body.invites[0]).not.toHaveProperty('mobile');
+    // The invite also created a visitor row for the number, so the name is known too.
+    expect(body.visitor?.fullName).toBe('Lookup Guest');
+    expect((await lookup('9811000499')).body).toMatchObject({ invites: [] });
+  });
+
+  it('drops the invite once used or the person is removed', async () => {
+    const inv = (await createInvite(hostA, [{ name: 'Used Guest', mobile: '9811000411' }]))
+      .body as Invite;
+    expect((await arrive(vid(inv, 0), { name: 'Used Guest' })).status).toBe(201);
+    expect(((await lookup('9811000411')).body as VisitorLookupResponse).invites).toEqual([]);
+
+    const removed = (await createInvite(hostA, [{ name: 'Removed Guest', mobile: '9811000412' }]))
+      .body as Invite;
+    const cancel = await request(t.http)
+      .post(api(`/invites/${removed.id}/visitors/${vid(removed, 0)}/cancel`))
+      .set(bearer(hostA))
+      .send({});
+    expect(cancel.status).toBe(200);
+    expect(((await lookup('9811000412')).body as VisitorLookupResponse).invites).toEqual([]);
+  });
+
+  it('offers nothing to a blocked visitor', async () => {
+    await createInvite(hostA, [{ name: 'Blocked Lookup', mobile: '9811000421' }]);
+    await t.prisma.watchlistEntry.create({
+      data: {
+        id: uuidv7(),
+        tenantId: a.tenantId,
+        mobile: '9811000421',
+        name: 'Test',
+        reason: 'test',
+        action: 'BLOCK',
+      },
+    });
+    const body = (await lookup('9811000421')).body as VisitorLookupResponse;
+    expect(body.watchlist).toBe('BLOCK');
+    expect(body.invites).toEqual([]);
+  });
+
+  it('a too-early invite is returned with canArrive false', async () => {
+    expect((await setConfig('invite.arrivalEarlyMinutes', 0)).status).toBe(200);
+    try {
+      const from = at(20);
+      await createInvite(hostA, [{ name: 'Early Guest', mobile: '9811000431' }], {
+        expectedFrom: from,
+        expectedTo: at(40),
+      });
+      const body = (await lookup('9811000431')).body as VisitorLookupResponse;
+      // Near midnight the window can fall on tomorrow, where it is (rightly) not offered today.
+      const sameDay =
+        new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(from)) ===
+        siteDate();
+      if (sameDay) {
+        expect(body.invites).toHaveLength(1);
+        expect(body.invites[0]).toMatchObject({ canArrive: false, arrival: 'TOO_EARLY' });
+      } else {
+        expect(body.invites).toEqual([]);
+      }
+    } finally {
+      expect((await setConfig('invite.arrivalEarlyMinutes', 120)).status).toBe(200);
+    }
   });
 });

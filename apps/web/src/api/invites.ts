@@ -22,6 +22,7 @@ import type {
   InviteStatus,
   UpdateInvite,
 } from '@entrygate/shared';
+import { contentDispositionFilename } from '@/lib/download';
 import { useLivePollMs } from '@/live/liveStatus';
 import { apiRequest } from './client';
 import { gateHeaders } from './gate';
@@ -48,6 +49,25 @@ export interface InviteFilters {
   siteId?: string;
   /** Admin list only: person, company or host name. */
   q?: string;
+}
+
+/**
+ * The host's invites of one day as a PDF (`GET /invites/mine/day-pdf`, ADR-055), to share or
+ * save. Not a query: it is made on demand and never cached (personal data).
+ *
+ * @param date - The day, `YYYY-MM-DD`.
+ * @returns The PDF and the file name the server chose.
+ * @sideeffect The server audits it (`DATA_ACCESS.INVITE_LIST_EXPORTED`).
+ */
+export async function fetchInviteDayPdf(date: string): Promise<{ blob: Blob; fileName: string }> {
+  let disposition: string | null = null;
+  const blob = await apiRequest<Blob>(`/invites/mine/day-pdf${qs({ date })}`, {
+    responseType: 'blob',
+    onHeaders: (h) => {
+      disposition = h.get('Content-Disposition');
+    },
+  });
+  return { blob, fileName: contentDispositionFilename(disposition, `invites_${date}.pdf`) };
 }
 
 /** The host's invites (`GET /invites/mine`): the ones they host or created. */

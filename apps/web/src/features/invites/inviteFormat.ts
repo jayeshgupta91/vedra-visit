@@ -4,14 +4,21 @@
  *
  * Small pure helpers shared by the host, admin and guard invite screens: local dates and times,
  * the window text ("18 Dec, 10:00 am to 12:00 pm"), and the tag colour / label key of an arrival
- * state, a person's state and an invite status. No React, so they are unit tested directly.
+ * state, a person's state and an invite status, and the people-count line ("2 people · 1 arrived").
+ * No React, so they are unit tested directly.
  *
  * Why local dates: the invite window is typed as a date plus times on the user's own device; the
  * server stores instants and answers "today" in the site's time zone. Devices at a site run in the
  * site's zone, so the two agree (ADR-039 notes the limit for a user travelling across zones).
  */
-import type { ArrivalWindowState, InviteStatus, InviteVisitorState } from '@entrygate/shared';
+import type {
+  ArrivalWindowState,
+  Invite,
+  InviteStatus,
+  InviteVisitorState,
+} from '@entrygate/shared';
 import type { LabelKey } from '@/i18n/en';
+import type { LabelVars } from '@/i18n/labels';
 
 const two = (n: number): string => String(n).padStart(2, '0');
 
@@ -102,3 +109,26 @@ export const INVITE_STATUS_TAG: Record<InviteStatus, TagStyle> = {
   EXPIRED: { color: 'default', key: 'inv.status.EXPIRED' },
   CANCELLED: { color: 'default', key: 'inv.status.CANCELLED' },
 };
+
+/**
+ * The people-count line of an invite: "1 person" / "3 people", then only the parts that are not
+ * zero (arrived, waiting, did not come, removed), so an expired invite reads "2 people · 2 did
+ * not come" instead of "0 arrived · 0 waiting".
+ *
+ * @param t      - Label function (`useLabels()`).
+ * @param counts - `invite.counts`.
+ * @returns The text, parts joined by " · ".
+ */
+export function inviteCountsText(
+  t: (key: LabelKey, vars?: LabelVars) => string,
+  counts: Invite['counts'],
+): string {
+  const parts = [
+    counts.total === 1 ? t('inv.count.person') : t('inv.count.people', { n: counts.total }),
+  ];
+  if (counts.arrived > 0) parts.push(t('inv.count.arrived', { n: counts.arrived }));
+  if (counts.invited > 0) parts.push(t('inv.count.waiting', { n: counts.invited }));
+  if (counts.noShow > 0) parts.push(t('inv.count.noShow', { n: counts.noShow }));
+  if (counts.cancelled > 0) parts.push(t('inv.count.removed', { n: counts.cancelled }));
+  return parts.join(' · ');
+}

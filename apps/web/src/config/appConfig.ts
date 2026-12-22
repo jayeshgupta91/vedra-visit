@@ -45,6 +45,8 @@ export interface AppConfig {
   inviteEnabled: boolean;
   /** `invite.autoApprove`: invited visitors skip the host's approval at arrival. */
   inviteAutoApprove: boolean;
+  /** `invite.shareDayList`: hosts may download / share their invites of a day as a PDF (ADR-055). */
+  inviteShareDayList: boolean;
   /** `invite.maxDaysAhead`: how far ahead an invite can be booked. */
   inviteMaxDaysAhead: number;
   /** `invite.maxVisitorsPerInvite`: most people on one invite. */
@@ -77,6 +79,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   maxDurationOverride: null,
   inviteEnabled: true,
   inviteAutoApprove: true,
+  inviteShareDayList: true,
   inviteMaxDaysAhead: 30,
   inviteMaxVisitors: 20,
   badgeSignatureLines: true,
@@ -141,6 +144,7 @@ export function deriveAppConfig(snapshot: ConfigSnapshot | null): AppConfig {
       typeof v['visit.maxDurationMinutes'] === 'number' ? v['visit.maxDurationMinutes'] : null,
     inviteEnabled: bool(v['invite.enabled'], D.inviteEnabled),
     inviteAutoApprove: bool(v['invite.autoApprove'], D.inviteAutoApprove),
+    inviteShareDayList: bool(v['invite.shareDayList'], D.inviteShareDayList),
     inviteMaxDaysAhead: num(v['invite.maxDaysAhead'], D.inviteMaxDaysAhead),
     inviteMaxVisitors: num(v['invite.maxVisitorsPerInvite'], D.inviteMaxVisitors),
     badgeSignatureLines: bool(v['badge.signatureLines'], D.badgeSignatureLines),

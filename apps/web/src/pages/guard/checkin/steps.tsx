@@ -66,6 +66,7 @@ import {
   type HostChoice,
   type KnownMobile,
 } from './checkinFlow';
+import { InviteMatch } from './InviteMatch';
 import { useCheckinLayout } from './useCheckinLayout';
 
 /** Common props of all steps. */
@@ -219,6 +220,9 @@ export function RepeatVisitorCard({
  * MOBILE uses the big number pad; EMAIL / ID_NUMBER / CUSTOM use a large text input. The lookup
  * runs by itself once the value normalises; a known visitor gets the "Same as last time"
  * shortcut, a watchlist ALERT shows a warning and BLOCK stops the check-in.
+ * When the number has an invite today (`lookup.invites`, ADR-056) the invite comes first
+ * ({@link InviteMatch}, "Use invite"); while one can be used, the walk-in cards stay hidden until
+ * the guard chooses "Check in as a walk-in instead", so a quick repeat check-in cannot skip it.
  */
 export function MobileStep({
   state,
@@ -227,7 +231,13 @@ export function MobileStep({
   cfg,
   onQuick,
   onContinue,
-}: StepProps & { onQuick: (next: CheckInState) => void; onContinue: () => void }) {
+  inviteMode = false,
+}: StepProps & {
+  onQuick: (next: CheckInState) => void;
+  onContinue: () => void;
+  /** Already checking in an invited person: no invite matching. */
+  inviteMode?: boolean;
+}) {
   const t = useLabels();
   const normalized = normalizeVisitorIdentifier(cfg, state.identifier);
   const complete = normalized.ok;
@@ -247,6 +257,11 @@ export function MobileStep({
   }, [data, complete]);
 
   const visitor = data?.visitor ?? null;
+  // Invites for this number (never for a blocked visitor; the API sends none then either).
+  const offered = !inviteMode && data && data.watchlist !== 'BLOCK' ? data.invites : [];
+  // Remembered per typed value, so another number starts with the invite check again.
+  const [walkInFor, setWalkInFor] = useState<string | null>(null);
+  const inviteFirst = offered.some((i) => i.canArrive) && walkInFor !== state.identifier;
   const quickReady = !!data && canQuickCheckIn(prefillFromLookup(state, data, types, cfg), types);
   // Desktop / landscape tablet: the number on the left, who it matched on the right, so the result
   // never pushes the input down the screen. Below 992 px they stack as on a phone.
@@ -298,7 +313,13 @@ export function MobileStep({
             style={{ marginBottom: 12 }}
           />
         )}
-        {data && data.watchlist !== 'BLOCK' && visitor && (
+        {offered.length > 0 && <InviteMatch invites={offered} />}
+        {inviteFirst && (
+          <Button type="link" size="large" block onClick={() => setWalkInFor(state.identifier)}>
+            {t('inv.guard.walkinInstead')}
+          </Button>
+        )}
+        {!inviteFirst && data && data.watchlist !== 'BLOCK' && visitor && (
           <RepeatVisitorCard
             visitor={visitor}
             quickReady={quickReady}
@@ -306,7 +327,7 @@ export function MobileStep({
             onContinue={onContinue}
           />
         )}
-        {data && data.watchlist !== 'BLOCK' && !visitor && (
+        {!inviteFirst && data && data.watchlist !== 'BLOCK' && !visitor && (
           <Alert type="info" showIcon title={t('checkin.newVisitor')} />
         )}
       </div>

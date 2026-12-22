@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { VISIT_STATUSES } from '../enums.js';
 import { FormDefinitionSchema, MobileSchema } from './forms.js';
+import { ExpectedVisitSchema } from './invites.js';
 import {
   VISITOR_IDENTIFIER_MAX_LENGTH,
   VisitorIdentifierInfoSchema,
@@ -85,7 +86,8 @@ export type EmployeeSummary = z.infer<typeof EmployeeSummarySchema>;
 
 /**
  * `GET /visitors/lookup?mobile=` (visit.checkin): repeat-visitor auto-fill.
- * Returns `{ visitor: null }` for a first-time visitor.
+ * Returns `{ visitor: null }` for a first-time visitor, plus any invite waiting for the person
+ * today (`invites`, ADR-056).
  *
  * The stored contact mobile is masked by the server for callers without `visitor.mobile_view`
  * (the guard by default, ADR-049, ADR-053): `mobileMasked` always, `mobile` only for holders. A
@@ -118,6 +120,14 @@ export const VisitorLookupResponseSchema = z.object({
     .nullable(),
   /** Set when the mobile number is on the watchlist (ALERT shows a warning; BLOCK refuses entry). */
   watchlist: z.enum(['NONE', 'ALERT', 'BLOCK']),
+  /**
+   * Invites waiting for this person today at the device gate's site (ADR-056): people still
+   * INVITED on an ACTIVE invite whose window overlaps today, matched on the typed mobile (MOBILE
+   * identifier) or the found visitor's stored mobile. The same items as the guard's expected list
+   * (`canArrive`, `arrivalOpensAt`/`ClosesAt`, `autoApprove`, mobile masked for the guard), so
+   * the check-in can offer "Use invite". Empty when there is none (or no site / a BLOCK).
+   */
+  invites: z.array(ExpectedVisitSchema),
 });
 /** Repeat-visitor lookup result. */
 export type VisitorLookupResponse = z.infer<typeof VisitorLookupResponseSchema>;

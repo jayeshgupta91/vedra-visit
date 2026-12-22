@@ -259,6 +259,18 @@ export const CONFIG_REGISTRY = [
     ui: { widget: 'switch' },
   }),
   defineConfig({
+    key: 'invite.shareDayList',
+    category: 'Visits',
+    label: 'Hosts can share a day’s invite list as PDF',
+    description:
+      'On "My invites" a host can make one PDF of who is coming on a chosen day (time, name, mobile, company) and share it, for example on WhatsApp. Full mobile numbers only for users allowed to see them. Every PDF made is recorded in the audit trail. Off = the button is hidden and the server refuses the PDF.',
+    schema: z.boolean(),
+    default: true,
+    // Tenant-wide: one day's list can span several sites.
+    scopes: ['TENANT'],
+    ui: { widget: 'switch' },
+  }),
+  defineConfig({
     key: 'invite.maxDaysAhead',
     category: 'Visits',
     label: 'Invite up to',

@@ -197,6 +197,11 @@ export const DATA_ACCESS_ACTIONS = [
   'DATA_ACCESS.REPORT_EXPORTED',
   /** The audit trail was exported (`meta` = filters, format, row count). */
   'DATA_ACCESS.AUDIT_EXPORTED',
+  /**
+   * A host downloaded the PDF list of their invites for one day, to share it (ADR-055).
+   * `meta` = date, invite and people counts, `fullMobiles`; never a name or number.
+   */
+  'DATA_ACCESS.INVITE_LIST_EXPORTED',
 ] as const;
 
 /** Visit lifecycle events (SYSTEM_DESIGN §11.1 `VISIT`), written by `VisitsService.transition()`. */

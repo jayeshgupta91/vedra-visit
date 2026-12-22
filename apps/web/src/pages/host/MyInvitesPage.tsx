@@ -6,12 +6,15 @@
  * (today onwards) as cards with every person's state, counts, and edit / cancel while ACTIVE; the
  * earlier invites of the last 30 days load only when the host opens "Earlier". Refreshed by the
  * live stream (`invite.updated`) and by polling. Phone first, centred at a readable width on a
- * desktop. Config: `invite.enabled` (the page says so when invites are off).
+ * desktop. "Share day list" opens {@link ShareDayListModal}: one PDF of the host's invites of a
+ * chosen day, to share on WhatsApp (ADR-055).
+ * Config: `invite.enabled` (the page says so when invites are off), `invite.shareDayList` (the
+ * share button; shown even when new invites are off, existing ones can still be shared).
  * Governing permission: invite.create or invite.manage (route).
  */
 import { useState } from 'react';
 import { Alert, Button, Flex, Skeleton, Typography } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { Link } from 'react-router';
 import { useMyInvites } from '@/api/invites';
 import { EmptyState } from '@/components/EmptyState';
@@ -19,14 +22,16 @@ import { ErrorState } from '@/components/ErrorState';
 import { PageHeader, SectionTitle } from '@/components/PageHeader';
 import { useConfig } from '@/config/appConfig';
 import { InviteCard } from '@/features/invites/InviteCard';
+import { ShareDayListModal } from '@/features/invites/ShareDayListModal';
 import { addDays, localDate } from '@/features/invites/inviteFormat';
 import { useLabels } from '@/i18n/labels';
 
 /** The host's invites page. */
 export default function MyInvitesPage() {
   const t = useLabels();
-  const { inviteEnabled } = useConfig();
+  const { inviteEnabled, inviteShareDayList } = useConfig();
   const [showPast, setShowPast] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const today = localDate();
   const upcoming = useMyInvites({ from: today });
   const past = useMyInvites({ from: addDays(today, -30), to: addDays(today, -1) }, showPast);
@@ -37,15 +42,30 @@ export default function MyInvitesPage() {
         title={t('inv.mine.title')}
         marginBottom={4}
         actions={
-          inviteEnabled ? (
-            <Link to="/host/invites/new" style={{ display: 'block', flex: '1 1 auto' }}>
-              <Button type="primary" size="large" icon={<PlusOutlined />} block>
-                {t('inv.mine.new')}
-              </Button>
-            </Link>
+          inviteEnabled || inviteShareDayList ? (
+            <>
+              {inviteShareDayList && (
+                <Button
+                  size="large"
+                  icon={<ShareAltOutlined />}
+                  style={{ flex: '1 1 auto' }}
+                  onClick={() => setSharing(true)}
+                >
+                  {t('inv.share.open')}
+                </Button>
+              )}
+              {inviteEnabled && (
+                <Link to="/host/invites/new" style={{ display: 'block', flex: '1 1 auto' }}>
+                  <Button type="primary" size="large" icon={<PlusOutlined />} block>
+                    {t('inv.mine.new')}
+                  </Button>
+                </Link>
+              )}
+            </>
           ) : undefined
         }
       />
+      {inviteShareDayList && <ShareDayListModal open={sharing} onClose={() => setSharing(false)} />}
       {!inviteEnabled && <Alert type="info" showIcon title={t('inv.form.disabled')} />}
 
       <SectionTitle>{t('inv.mine.upcoming')}</SectionTitle>

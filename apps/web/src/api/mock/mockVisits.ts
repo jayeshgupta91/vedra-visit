@@ -21,6 +21,7 @@ import {
   VisitorIdentifierConfigSchema,
   type AuditIntegrity,
   type AuditLogItem,
+  type ExpectedVisit,
   type FormDefinition,
   type RoleCode,
   type VisitDetail,
@@ -380,6 +381,19 @@ export function detail(s: MockState, x: MockVisit, req: MockRequest): VisitDetai
   };
 }
 
+/** Today's invites for a looked-up number; registered by mockInvites (it imports this file). */
+let lookupInvites: (req: MockRequest, mobile: string) => ExpectedVisit[] = () => [];
+
+/**
+ * Lets mockInvites answer the `invites` part of the visitor lookup (ADR-056) without an import
+ * cycle.
+ *
+ * @param fn - Matches a mobile to the expected items.
+ */
+export function setLookupInvites(fn: (req: MockRequest, mobile: string) => ExpectedVisit[]): void {
+  lookupInvites = fn;
+}
+
 /** Everything a mock handler needs about the request. */
 export interface MockRequest {
   method: string;
@@ -555,12 +569,14 @@ export function handleVisitsApi(req: MockRequest): Response | null {
     const key = normalized.value;
     // The watchlist is the one the supervisor edits (mockWatchlistStore.ts): same source of truth.
     const listed = cfg.type === 'MOBILE' ? matchWatchlist(key) : 'NONE';
-    if (listed !== 'NONE') return json(200, { visitor: null, watchlist: listed });
+    // A blocked visitor is never offered an invite (ADR-056).
+    const invites = cfg.type === 'MOBILE' && listed !== 'BLOCK' ? lookupInvites(req, key) : [];
+    if (listed !== 'NONE') return json(200, { visitor: null, watchlist: listed, invites });
     const past = s.visits
       .filter((x) => (x.identifier ?? x.mobile) === key)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const last = past[0];
-    if (!last) return json(200, { visitor: null, watchlist: 'NONE' });
+    if (!last) return json(200, { visitor: null, watchlist: 'NONE', invites });
     const type = s.types.find((t) => t.id === last.typeId);
     const host = EMPLOYEES.find((e) => e.id === last.hostId);
     const lastCustomData: Record<string, Record<string, unknown>> = type
@@ -594,6 +610,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
         lastHost: host ? { id: host.id, name: host.name } : null,
       },
       watchlist: 'NONE',
+      invites,
     });
   }
 
