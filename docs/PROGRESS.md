@@ -9,7 +9,7 @@
 |---|---|
 | **Build step** | Step 1 of 7: foundation (in progress) |
 | **State** | Step 1 waves 1–3 done. Wave 3 (backend-dev, 2026-12-17): RequestContext, AuditService (hash chain, verify), auth (password/PIN, JWT + rotating refresh cookie, lockout, rate limit), global JWT + permission guards, `/me`, audit integrity endpoints; 85 unit + 28 integration tests green. Next: wave 4 review/verification |
-| **Last updated** | 2026-12-22 (check-in number finds the person's invite, ADR-056; host shares a day's visitor list as PDF, ADR-055; invite card fixes: created-by, drawer spacing, people counts; not committed, not deployed) |
+| **Last updated** | 2026-12-22 (check-in number finds the person's invite, ADR-056; host shares a day's visitor list as PDF, ADR-055, no file for an empty day; invite card fixes: created-by, drawer spacing, people counts. Committed `efee326` (not pushed) and DEPLOYED to https://visit.vedratech.com 2026-12-22 16:32, release 20261222163213, no migration, health ok) |
 | **Goal** | Working MVP demo for the client (SYSTEM_DESIGN §16, step 7) |
 
 ## 🎯 CLIENT DEMO: 2026-12-18 at 13:00. The DEMO TRACK has priority
@@ -122,6 +122,8 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 - When upgrading a dependency that has an install script, update root `allowScripts`, or its native build won't run (ADR-013).
 
 ## Session log (newest first)
+
+- **2026-12-22 16:32: Deployed `efee326` to https://visit.vedratech.com** (owner: "make it live"; `SKIP_TESTS=1`, full unit + int had passed before the empty-day change, its targeted tests after). Release 20261222163213, pdfkit installed on the server, no pending migrations, pre-deploy backup taken, health api 200 (db ok) + web 200; `/invites/mine/day-pdf` answers 401 without login. Not pushed to GitHub. Not click-tested on the live site.
 
 - **2026-12-22: Share day list: no PDF for an empty day (owner: "if the list is empty no need to download"). Not committed, not deployed.** `InvitesService.dayPdf` throws 404 `INVITE_DAY_EMPTY` when no person would be listed (before the audit record: nothing exported); contract code + doc in `contracts/invites.ts`; `ShareDayListModal` shows it as an info notice ("No visitors on this day. Nothing to share.", en + hi), no Share/Download, cleared when the day changes; mock route mirrors. Tests: int "makes no PDF (and no audit record) for a day without visitors" replaces "empty day is still a valid PDF"; modal spec new empty-day case (the first case now uses today, which the mock seeds). Docs: ADR-055 amended, SYSTEM_DESIGN §8, FEATURES H7.
 
