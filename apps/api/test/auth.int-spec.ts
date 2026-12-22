@@ -80,7 +80,7 @@ function sessionId(accessToken: string): string {
   return payload.sid;
 }
 
-/** Pretends a rotated refresh token was rotated `seconds` ago (outside the grace window). */
+/** Pretends a rotated refresh token was rotated `seconds` ago (a late replay, ADR-058). */
 async function rotatedAgo(cookie: string, seconds: number): Promise<void> {
   await t.prisma.refreshToken.update({
     where: { tokenHash: t.app.get(RefreshTokenCrypto).hash(cookie) },
@@ -568,9 +568,15 @@ describe('refresh, reuse detection and logout', () => {
     const newAccess = (refreshed.body as { accessToken: string }).accessToken;
     await request(t.http).get('/api/v1/me').set('Authorization', `Bearer ${newAccess}`).expect(200);
 
-    // Reuse of the rotated token (as a thief would), outside the grace window (ADR-019)
-    // → 401 and the family is revoked.
-    await rotatedAgo(first.cookie, 60);
+    // The legitimate client continues the session with the successor…
+    const third = refreshCookie(
+      await request(t.http)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', cookieHeader(second ?? ''))
+        .expect(200),
+    )?.value;
+    // …then the rotated first token is presented again (as a thief would; its successor is
+    // used, ADR-058) → 401 and the family is revoked.
     const reuse = await request(t.http)
       .post('/api/v1/auth/refresh')
       .set('Cookie', cookieHeader(first.cookie));
@@ -580,7 +586,7 @@ describe('refresh, reuse detection and logout', () => {
     // The legitimate newest token is dead too, and so are access tokens of that session.
     await request(t.http)
       .post('/api/v1/auth/refresh')
-      .set('Cookie', cookieHeader(second ?? ''))
+      .set('Cookie', cookieHeader(third ?? ''))
       .expect(401);
     await request(t.http).get('/api/v1/me').set('Authorization', `Bearer ${newAccess}`).expect(401);
 
@@ -595,7 +601,7 @@ describe('refresh, reuse detection and logout', () => {
   });
 
   // Review #4: a lost refresh response (flaky Wi-Fi) must not log the guard out.
-  it('replaying a just-rotated token within the grace window returns the same successor', async () => {
+  it('replaying a just-rotated token returns the same successor', async () => {
     const first = await login(tenant.admin.email);
     const sid = sessionId(first.accessToken);
     const r1 = await refresh(first.cookie);
@@ -615,7 +621,25 @@ describe('refresh, reuse detection and logout', () => {
     expect(await reuseRows(sid)).toHaveLength(0);
   });
 
-  it('a replay after the successor was used is reuse, even within the grace window', async () => {
+  // ADR-058, production 2026-12-22: a phone on mobile data lost a rotation's response and sent
+  // the old cookie 85 minutes later; the 30 s window of ADR-019 logged it out as "stolen".
+  it('replaying a rotated token hours later still works while its successor is unused', async () => {
+    const first = await login(tenant.admin.email);
+    const sid = sessionId(first.accessToken);
+    const r1 = await refresh(first.cookie);
+    expect(r1.status).toBe(200);
+    const successor = refreshCookie(r1)?.value;
+
+    // The response of r1 never reached the phone; its next refresh comes 85 minutes later.
+    await rotatedAgo(first.cookie, 85 * 60);
+    const late = await refresh(first.cookie);
+    expect(late.status).toBe(200);
+    expect(refreshCookie(late)?.value).toBe(successor);
+    expect((await refresh(successor ?? '')).status).toBe(200);
+    expect(await reuseRows(sid)).toHaveLength(0);
+  });
+
+  it('a replay after the successor was used is reuse, however recent', async () => {
     const first = await login(tenant.admin.email);
     const sid = sessionId(first.accessToken);
     const second = refreshCookie(await refresh(first.cookie))?.value ?? '';
@@ -629,8 +653,9 @@ describe('refresh, reuse detection and logout', () => {
   it('replaying a token of an already revoked session is recorded only once', async () => {
     const first = await login(tenant.admin.email);
     const sid = sessionId(first.accessToken);
-    expect((await refresh(first.cookie)).status).toBe(200);
-    await rotatedAgo(first.cookie, 60);
+    const second = refreshCookie(await refresh(first.cookie))?.value ?? '';
+    // Using the successor makes every later replay of the first token reuse (ADR-058).
+    expect((await refresh(second)).status).toBe(200);
     for (let i = 0; i < 3; i++) expect((await refresh(first.cookie)).status).toBe(401);
     const rows = await reuseRows(sid);
     expect(rows).toHaveLength(1);

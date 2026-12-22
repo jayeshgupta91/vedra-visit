@@ -9,7 +9,7 @@
 |---|---|
 | **Build step** | Step 1 of 7: foundation (in progress) |
 | **State** | Step 1 waves 1–3 done. Wave 3 (backend-dev, 2026-12-17): RequestContext, AuditService (hash chain, verify), auth (password/PIN, JWT + rotating refresh cookie, lockout, rate limit), global JWT + permission guards, `/me`, audit integrity endpoints; 85 unit + 28 integration tests green. Next: wave 4 review/verification |
-| **Last updated** | 2026-12-22 (check-in number finds the person's invite, ADR-056; host shares a day's visitor list as PDF, ADR-055, no file for an empty day; invite card fixes: created-by, drawer spacing, people counts. Committed `efee326` (not pushed) and DEPLOYED to https://visit.vedratech.com 2026-12-22 16:32, release 20261222163213, no migration, health ok) |
+| **Last updated** | 2026-12-22 (phone logouts fixed: lost refresh answer no longer counts as token theft, ADR-058, not deployed; check-in number finds the person's invite, ADR-056; host shares a day's visitor list as PDF, ADR-055, no file for an empty day; invite card fixes: created-by, drawer spacing, people counts. Committed `efee326` (not pushed) and DEPLOYED to https://visit.vedratech.com 2026-12-22 16:32, release 20261222163213, no migration, health ok) |
 | **Goal** | Working MVP demo for the client (SYSTEM_DESIGN §16, step 7) |
 
 ## 🎯 CLIENT DEMO: 2026-12-18 at 13:00. The DEMO TRACK has priority
@@ -122,6 +122,14 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 - When upgrading a dependency that has an install script, update root `allowScripts`, or its native build won't run (ADR-013).
 
 ## Session log (newest first)
+
+- **2026-12-22: Fix "users logged out again and again" on phones (ADR-058). Not committed, not deployed.**
+  - Diagnosis (production audit + nginx log): nobody clicked logout (no host/admin `AUTH.LOGGED_OUT` on the phone). The logouts were `SECURITY.REFRESH_TOKEN_REUSED`. A refresh answer (200) was lost on mobile data, so the phone kept the old cookie and sent it 85 min later. That was outside ADR-019's 30 s grace, so the session was revoked as "stolen" while its successor had never been used.
+  - Fix: `auth.service.ts` `replayRotated` has no time limit any more. While the successor is unrevoked and unexpired, the same successor is returned. Once the successor was used, the old token is still reuse and the session is revoked. `REFRESH_REUSE_GRACE_SECONDS` removed (`auth.constants.ts`); comments in `credentials.ts`.
+  - Tests (`apps/api/test/auth.int-spec.ts`): the theft tests now use the successor first, then replay the old token. New test: a replay 85 min later with an unused successor stays signed in.
+  - Verified: auth + route-audit-coverage + security-hardening int specs, 46 passed. tsc, eslint --quiet and prettier clean on the changed files. Local repro (login → refresh with the answer "lost" → rotation backdated 85 min → refresh with the old cookie): old code 401 + `REFRESH_TOKEN_REUSED`, fixed code 200 with the same successor and the next refresh 200. Full test suite not run.
+  - Docs: ADR-058 (ADR-019 title notes it), SYSTEM_DESIGN §10 + API table, FEATURES.
+  - Next: commit and deploy when the owner says so, then check the production audit for new `SECURITY.REFRESH_TOKEN_REUSED` on phones.
 
 - **2026-12-22 17:17: Deployed `75bfde0` (invite time optional, ADR-057) to https://visit.vedratech.com** (owner: "make it live and commit"; `SKIP_TESTS=1` after targeted unit/int runs). Release 20261222171658, no migrations, backup taken, health api 200 (db ok) + web 200, live InviteForm bundle has the new checkbox. Not pushed. Phones running the installed app pick it up after a reload / reopen.
 

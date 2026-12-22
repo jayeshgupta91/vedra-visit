@@ -459,7 +459,7 @@ employees            id, code, name, phone?, email?, department? (free text, sti
 refresh_tokens       id, user_id, token_hash UNIQUE (HMAC-SHA256 keyed with JWT_REFRESH_SECRET), family_id,
                      session_started_at (login time, copied on rotation; ADR-047), expires_at, revoked_at?,
                      replaced_by_id?, created_ip?, user_agent?, device_id?, created_at   (no updated_at)
-                     ← rotation; reuse of a rotated token revokes the whole family (30 s grace, ADR-019);
+                     ← rotation; reuse of a rotated token revokes the whole family (a rotated token is accepted again while its successor is unused, ADR-019, ADR-058);
                        refresh refused after `auth.sessionMaxDays` since session_started_at
 push_subscriptions   id, user_id (CASCADE), endpoint UNIQUE (https), p256dh, auth, user_agent?, device_id?,
                      last_seen_at, last_ok_at?, failed_count   INDEX(tenant_id, user_id)   (built, Step 5)
@@ -671,7 +671,7 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 | Method | Path | Auth | Request | Success | Errors |
 |---|---|---|---|---|---|
 | POST | /auth/login | public, rate-limited | `{ login, password, tenantSlug? }`: `login` is an email (has "@", lower-cased) or a mobile number (normalised to 10 digits: +91 / 91 / 0, spaces, dashes). The old field `email` is still accepted (ADR-041) | 200 `{ accessToken, expiresIn: 900, user }` + `eg_refresh` cookie | 400 VALIDATION_FAILED, 401 INVALID_CREDENTIALS, 409 TENANT_REQUIRED (the email or mobile exists in several tenants and the password matched one: retry with `tenantSlug`; tenants are never listed; ADR-015, ADR-041), 429 LOGIN_DELAYED (too many wrong passwords in a row: `details.retryAfterSeconds`, `Retry-After`; replaced 423 ACCOUNT_LOCKED, ADR-047), 429 RATE_LIMITED (`details.retryAfterSeconds`, `Retry-After`) |
-| POST | /auth/refresh | public (cookie), rate-limited | cookie `eg_refresh` | as login; the cookie is rotated | 401 UNAUTHENTICATED (missing/unknown/expired/revoked/reused token; the cookie is cleared; a 5xx keeps it), 403 FORBIDDEN_ORIGIN (cross-site, ADR-045), 429. A rotated token replayed within 30 s while its successor is unused gets that same successor (ADR-019) |
+| POST | /auth/refresh | public (cookie), rate-limited | cookie `eg_refresh` | as login; the cookie is rotated | 401 UNAUTHENTICATED (missing/unknown/expired/revoked/reused token; the cookie is cleared; a 5xx keeps it), 403 FORBIDDEN_ORIGIN (cross-site, ADR-045), 429. A rotated token replayed while its successor is unused (any time later) gets that same successor (ADR-019, ADR-058) |
 | POST | /auth/logout | public (cookie), rate-limited | cookie `eg_refresh` | 204, cookie cleared; idempotent | 403 FORBIDDEN_ORIGIN, 429 |
 | GET | /me | bearer | | 200 `user` | 401 UNAUTHENTICATED |
 | GET | /audit/integrity | `audit.view` | | 200 latest checkpoint or `null` | 401, 403 FORBIDDEN |

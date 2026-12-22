@@ -20,15 +20,6 @@ export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const REFRESH_TOKEN_TTL_DAYS = 7;
 
 /**
- * Grace window for presenting an already rotated refresh token again (ADR-019). Inside it, a
- * token whose successor has not been used yet gets that same successor back (lost response on
- * flaky Wi-Fi, two tabs refreshing at once); outside it, or once the successor was used, it is
- * reuse and the session is revoked. Short on purpose: it is the only time a stolen copy of a
- * just-rotated token is not detected immediately.
- */
-export const REFRESH_REUSE_GRACE_SECONDS = 30;
-
-/**
  * Default growing delay after repeated wrong passwords (SECURITY_PLAN A6, ADR-047; lockout.ts):
  * from the 5th wrong password in a row each further try waits 1 s, 2 s, 4 s … up to 5 minutes.
  * The registry keys `auth.lockout.*` use these values as their defaults.

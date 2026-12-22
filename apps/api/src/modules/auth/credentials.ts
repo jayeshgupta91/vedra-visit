@@ -89,9 +89,9 @@ export class RefreshTokenCrypto {
   /**
    * The token that replaces `raw` on rotation. Deterministic (HMAC of the presented token under
    * a key derived from JWT_REFRESH_SECRET) so that a request presenting the same token again
-   * within the grace window (lost response, two tabs refreshing at once) gets the very same
-   * successor instead of a sibling, and every client ends up with one identical cookie
-   * (ADR-019). Only the server can compute it: it needs the secret AND the raw predecessor,
+   * while the successor is unused (lost response, two tabs refreshing at once) gets the very
+   * same successor instead of a sibling, and every client ends up with one identical cookie
+   * (ADR-019, ADR-058). Only the server can compute it: it needs the secret AND the raw predecessor,
    * which is never stored.
    *
    * @param raw - The token being rotated (from the cookie).

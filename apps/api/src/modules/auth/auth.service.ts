@@ -44,7 +44,6 @@ import {
   ACCESS_TOKEN_TTL_SECONDS,
   type LockoutPolicy,
   type LoginMethod,
-  REFRESH_REUSE_GRACE_SECONDS,
 } from './auth.constants.js';
 import { PasswordHasher, RefreshTokenCrypto } from './credentials.js';
 import {
@@ -249,10 +248,10 @@ export class AuthService {
   /**
    * `POST /auth/refresh`: rotates the refresh token and issues a new access token.
    * Presenting a token that was already rotated is treated as theft (the whole family is
-   * revoked and `SECURITY.REFRESH_TOKEN_REUSED` is recorded), except inside the short grace
-   * window of ADR-019: a token rotated less than REFRESH_REUSE_GRACE_SECONDS ago whose
-   * successor is still unused gets that same successor again, so a lost response or two tabs
-   * refreshing at once don't log the user out.
+   * revoked and `SECURITY.REFRESH_TOKEN_REUSED` is recorded), except when the token's successor
+   * was never used (ADR-019, ADR-058): then that same successor is handed out again, however long
+   * ago the rotation was, so a lost response (mobile data) or two tabs refreshing at once don't
+   * log the user out.
    *
    * @param raw - Raw token from the `eg_refresh` cookie.
    * @returns The new session (same family).
@@ -292,7 +291,7 @@ export class AuthService {
       throw sessionExpired();
     }
 
-    // Deterministic successor (ADR-019): a replay inside the grace window returns this same
+    // Deterministic successor (ADR-019): a replay while it is unused returns this same
     // token, so concurrent requests all set one identical cookie.
     const next = this.tokens.successorOf(raw);
     const expiresAt = this.refreshExpiry(limits, now, token.sessionStartedAt);
@@ -334,9 +333,16 @@ export class AuthService {
   }
 
   /**
-   * A token that was already rotated is presented again. Inside the grace window, and only
-   * while its successor is unrevoked (= nobody has refreshed with it yet), the successor is
-   * handed out again: no database write, so nothing to audit. Anything else is reuse.
+   * A token that was already rotated is presented again. While its successor is unrevoked
+   * (= nobody has refreshed with it yet) and unexpired, the successor is handed out again: no
+   * database write, so nothing to audit. Anything else is reuse.
+   *
+   * No time limit (ADR-058, replacing ADR-019's 30 s): on mobile data a rotation's response is
+   * often lost (the phone changes network, Android freezes the app mid-request). The phone keeps
+   * the old cookie and presents it at its next refresh, minutes or hours later. An unused
+   * successor proves nobody else continued the session, so this is not theft. A thief holding the
+   * old token is still caught: as soon as either side refreshes with the successor, the other
+   * side's next refresh presents a used token, and the family is revoked.
    */
   private async replayRotated(
     raw: string,
@@ -348,9 +354,7 @@ export class AuthService {
     },
     now: Date,
   ): Promise<IssuedSession> {
-    const rotatedAgoMs = token.revokedAt ? now.getTime() - token.revokedAt.getTime() : Infinity;
-    // A concurrent loser's `now` can be a few ms before the winner's revokedAt: negative is fine.
-    if (token.replacedById && rotatedAgoMs <= REFRESH_REUSE_GRACE_SECONDS * 1000) {
+    if (token.replacedById) {
       const successor = this.tokens.successorOf(raw);
       const next = await this.db.client.refreshToken.findFirst({
         where: { id: token.replacedById, tokenHash: successor.hash, revokedAt: null },

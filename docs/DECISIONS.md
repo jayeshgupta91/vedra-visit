@@ -123,7 +123,7 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
 - **Decision:** PrismaService opens every connection with `options: '-c TimeZone=UTC'`. AuditService reads the DB clock as epoch milliseconds, independent of the zone.
 - **Consequences:** All app reads/writes of timestamps are UTC (CONVENTIONS §2). Other clients that use Prisma (the seed, scripts) should set the same option; a DB-level `ALTER DATABASE … SET timezone = 'UTC'` in `db-setup.mjs` would make it the default for every client (db-engineer follow-up).
 
-### ADR-019 · 2026-12-17 · Refresh-token grace window with a deterministic successor
+### ADR-019 · 2026-12-17 · Refresh-token grace window with a deterministic successor (30 s limit replaced by ADR-058)
 - **Context:** Strict reuse detection (ADR-017) logged guards out in two normal situations: a refresh response lost on flaky Wi-Fi (the retry presents the already rotated token) and two tabs refreshing with the same cookie at the same moment (review #4, #9; the E2E `two-tabs.spec.ts` lost the session in 4 of 6 rounds).
 - **Decision:**
   - The successor of a refresh token is **derived, not random**: `successor = HMAC(HMAC(JWT_REFRESH_SECRET, "eg.refresh.successor"), presentedToken)`. Login still issues a random token. Only the server can compute a successor (secret + raw predecessor; the raw token is never stored).
@@ -610,3 +610,13 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
 - **Consequences:**
   - A host who really types 00:00–23:59 also gets "Any time" (the same meaning).
   - With the default 120-minute early grace, the guard can check the person in from 22:00 the evening before.
+
+### ADR-058 · 2026-12-22 · A rotated refresh token is accepted again while its successor is unused (no 30 s limit)
+- **Context:** In production, users on Android phones (mobile data) were logged out several times a day. The audit trail showed no `AUTH.LOGGED_OUT`, but showed `SECURITY.REFRESH_TOKEN_REUSED`. Trace of 2026-12-22: the server rotated the token at 14:32:27 IST and answered 200 (nginx log), but the phone never received the answer (its IP changed ~15 times in one session). It kept the old cookie and sent it at 15:57:31. That was 85 minutes after the rotation, far outside the 30 s window of ADR-019, so the session was revoked as stolen. The successor issued at 14:32 had never been used.
+- **Decision:**
+  - `replayRotated` drops the time limit. A rotated token is answered with its (deterministic) successor whenever that successor is still unrevoked (nobody refreshed with it) and unexpired, however long ago the rotation was. `REFRESH_REUSE_GRACE_SECONDS` is removed.
+  - Unchanged: once the successor was used, presenting the older token is reuse. The family is revoked and `SECURITY.REFRESH_TOKEN_REUSED` is recorded. Logout, admin revocation, the sliding `auth.sessionDays` and the absolute `auth.sessionMaxDays` all still end the session.
+- **Alternatives:**
+  - A longer window (e.g. 24 h): still logs out a phone that stays closed longer than the window after a lost answer, and adds a number with no real meaning. "Successor unused" is the signal that matters.
+  - Client-side retry of the refresh: cannot help when the answer is lost, because the browser never sees it.
+- **Consequences:** Theft detection is delayed, not lost. A copy of an old token, taken before the legitimate client used the successor, works until either side refreshes again. The other side's next refresh then presents a used token, and the whole session is revoked and audited. With the 15-minute access token, an active legitimate client refreshes at least every 15 minutes. The cookie stays httpOnly, Secure, SameSite=Strict, so it cannot be read by page scripts.
