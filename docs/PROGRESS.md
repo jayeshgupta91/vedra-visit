@@ -123,6 +123,8 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 
 ## Session log (newest first)
 
+- **2026-12-22 20:44: Deployed `7902c48` (ADR-059: refused saved gate forgotten; refused writes logged) to https://visit.vedratech.com** (owner: "fix it"; `SKIP_TESTS=1` after the full unit + int runs). Release 20261222204423, no migrations, backup taken, health api 200 (db ok) + web 200. The live web bundle (`client-*.js`) has the gate handling and the live API has `refusalLogLine`. The refusal log was not exercised on production (no production credentials used), only locally. Not pushed. Phones running the installed app get the web fix after a reload / reopen. Next: grep `Refused` in `~entrygate/.pm2/logs/entrygate-api-out-0.log` when a guard reports a failed check-in.
+
 - **2026-12-22: Two fixes from the production log review (ADR-059).**
   - Review of the server (pm2, nginx access/error, audit): healthy. 26 days up, RAM/disk fine, no OOM, all restarts are deploys. Minor and left open: about 2 s of 502 at each deploy (single fork process); a `pg` "client.query() while executing" deprecation warning after each start (must be fixed before pg@9); `/.well-known/assetlinks.json` is blocked (only matters for a Play Store app).
   - Fix 1 (web): a saved gate refused with 403 `GATE_NOT_ALLOWED` is forgotten on every screen (`api/client.ts` `onGateRejected`, `api/gate.ts`). Before, a stale id (after the 18 Dec reseed) kept the admin's live stream failing. Test: `api/gate.spec.ts`.
