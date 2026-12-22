@@ -123,7 +123,9 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 
 ## Session log (newest first)
 
-- **2026-12-22: pg deprecation warning fixed (ADR-060); flaky web tests fixed. Not committed, not deployed.**
+- **2026-12-22 22:10: Deployed `6821822` (ADR-060 transaction serialisation; flaky-test fixes) to https://visit.vedratech.com** (owner: "commit and make it live"; `SKIP_TESTS=1` after the full runs). Release 20261222221046, no migrations, backup taken, health api 200 (db ok) + web 200. The live API has `withSerialTransactions`. Clean start: `SYSTEM.APP_STARTED` recorded and the scheduler running. No new pg warning, but no check-in had happened yet when checked. Not pushed. Next: after the first real check-in, `tail ~entrygate/.pm2/logs/entrygate-api-error-0.log` should show no new `DeprecationWarning`.
+
+- **2026-12-22: pg deprecation warning fixed (ADR-060); flaky web tests fixed. Committed `6821822`, deployed (entry above).**
   - Cause of the warning, found with `--trace-deprecation` on a real local check-in (`POST /visits`, Guest + photo): Prisma 7.10.1's query interpreter runs `join`/`concat`/`sum` plan nodes with `Promise.all`. Inside an interactive transaction they share one pg client, so pg 8 queues them and warns; pg 9 will refuse. 7.10.1 is the newest stable Prisma.
   - Fix: `apps/api/src/common/prisma/serial-transactions.ts` wraps the PrismaPg factory (Proxies) so each transaction's `queryRaw`/`executeRaw`/`commit`/`rollback` run one after another. Used in `prisma.service.ts`. Unit test `serial-transactions.spec.ts` (no overlap, order kept, a failure does not block the rollback).
   - Verified: local traced API, 3 check-ins: 0 deprecation warnings, 0 errors (before: the warning on the first check-in). API unit 294 passed. API int 268 passed, 1 skipped, run with `--trace-deprecation`: no pg warning.
