@@ -12,18 +12,20 @@
  *     one opens Users with the search already filled in.
  * Keyboard first: type, Up/Down move, Enter opens, Esc closes. This module is a lazy chunk
  * (AdminLayout loads it on the first Ctrl+K or click), so none of it is in the first download.
- * Governing permission: each entry's own permission (entries and searches are skipped without it).
+ * Governing permission: each entry's own permission (entries and searches are skipped without it);
+ * another area's screens appear only when the area's route would open (`canOpenArea`), and an
+ * entry with `requiresConfig` only while that setting is on.
  * The API enforces the same permissions on every call.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Input, Modal, Typography, type InputRef } from 'antd';
 import { SearchOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
-import type { Permission } from '@entrygate/shared';
 import { useAdminUsers } from '@/api/adminUsers';
 import { useVisitList } from '@/api/visits';
 import { hasPermission, useAuth } from '@/auth/authContext';
-import { areasFor, GUARD_AREA_PERMISSIONS, HOST_AREA_PERMISSIONS } from '@/auth/roles';
+import { canOpenArea, type RoleArea } from '@/auth/roles';
+import { useConfig } from '@/config/appConfig';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabel, useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
@@ -59,16 +61,15 @@ const MIN_SEARCH_CHARS = 2;
 /** Rows shown per searched kind. */
 const PER_KIND = 5;
 
-/** The palette's own areas: label key, the nav list and the permissions that open the area. */
+/** The palette's other areas: the area (opened only when `canOpenArea`), label key and nav list. */
 const OTHER_AREAS: readonly {
-  area: string;
+  area: RoleArea;
   labelKey: LabelKey;
   items: readonly NavItem[];
-  open: readonly Permission[];
 }[] = [
-  { area: 'guard', labelKey: 'palette.area.guard', items: GUARD_NAV, open: GUARD_AREA_PERMISSIONS },
-  { area: 'host', labelKey: 'palette.area.host', items: HOST_NAV, open: HOST_AREA_PERMISSIONS },
-  { area: 'auditor', labelKey: 'palette.area.auditor', items: AUDITOR_NAV, open: ['audit.view'] },
+  { area: 'guard', labelKey: 'palette.area.guard', items: GUARD_NAV },
+  { area: 'host', labelKey: 'palette.area.host', items: HOST_NAV },
+  { area: 'auditor', labelKey: 'palette.area.auditor', items: AUDITOR_NAV },
 ];
 
 /** The command palette modal (screens, visits and people). */
@@ -76,6 +77,7 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
   const t = useLabels();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const config = useConfig();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [visitId, setVisitId] = useState<string | null>(null);
@@ -104,6 +106,8 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
     const screens: Entry[] = [];
     const add = (item: NavItem, area?: { labelKey: LabelKey }) => {
       if (seen.has(item.path) || !hasPermission(user, item.permission ?? [])) return;
+      // Same as the host bottom nav: e.g. Invites is not offered while invites are switched off.
+      if (item.requiresConfig && !config[item.requiresConfig]) return;
       const label = t(item.labelKey);
       const areaText = area ? t(area.labelKey) : undefined;
       if (needle && !`${label} ${areaText ?? ''}`.toLowerCase().includes(needle)) return;
@@ -118,13 +122,10 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
       });
     };
     items.forEach((item) => add(item));
-    // The host screens follow the "Switch screen" rule (areasFor): a user who does not receive
-    // visitors (no linked host record) would only find an empty "My visitors", so they are not offered.
-    const hostOpen = user ? areasFor(user).includes('host') : false;
+    // The same rule as the area's route guard (canOpenArea): e.g. no host screens for a user who
+    // does not receive visitors, whose "My visitors" could only be empty.
     for (const a of OTHER_AREAS) {
-      if (a.area === 'host' ? hostOpen : hasPermission(user, a.open)) {
-        a.items.forEach((item) => add(item, a));
-      }
+      if (user && canOpenArea(user, a.area)) a.items.forEach((item) => add(item, a));
     }
 
     const visitEntries: Entry[] = !ready

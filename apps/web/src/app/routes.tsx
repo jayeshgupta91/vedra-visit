@@ -5,9 +5,11 @@
  * The route table (React Router 8 data router). One area per role under its own layout:
  *   /login            public
  *   /guard/*          tablet layout   (visit.checkin | visit.checkout | visit.view)
- *   /host/*           phone layout    (approval.decide | invite.create)
- *   /admin/*          desktop layout  (any admin permission)
+ *   /host/*           phone layout    (approval.decide | invite.create | invite.manage, AND the
+ *                                      user receives visitors, see canOpenArea)
+ *   /admin/*          desktop layout  (any admin permission, incl. invite.manage)
  *   /auditor/*        audit workspace (audit.view)
+ * A HOST-role login opens /host only (canOpenArea, ADR-041); other areas send it home.
  * Every area and page is a lazy chunk (`lazy()`), so the guard tablet downloads only guard code
  * (CONVENTIONS §7 performance budget). Each page route is also wrapped in `<RequirePermission>`
  * with its own permission; the API enforces the same permissions again.
@@ -15,9 +17,14 @@
 import { createBrowserRouter, createMemoryRouter, Outlet, type RouteObject } from 'react-router';
 import type { ComponentType } from 'react';
 import type { Permission } from '@entrygate/shared';
-import { RequirePermission } from '@/auth/Can';
+import { RequireArea, RequirePermission } from '@/auth/Can';
 import { RememberArea } from '@/auth/RememberArea';
-import { ADMIN_AREA_PERMISSIONS, GUARD_AREA_PERMISSIONS, type RoleArea } from '@/auth/roles';
+import {
+  ADMIN_AREA_PERMISSIONS,
+  GUARD_AREA_PERMISSIONS,
+  HOST_AREA_PERMISSIONS,
+  type RoleArea,
+} from '@/auth/roles';
 import { LazyErrorPage, LazyNotFoundPage } from '@/components/LazyStatusPages';
 import { PageSkeleton } from '@/components/PageSkeleton';
 import { HomeRedirect } from './HomeRedirect';
@@ -79,9 +86,11 @@ function area(
     path,
     element: (
       <RequirePermission permission={permission}>
-        <RememberArea area={path}>
-          <Outlet />
-        </RememberArea>
+        <RequireArea area={path}>
+          <RememberArea area={path}>
+            <Outlet />
+          </RememberArea>
+        </RequireArea>
       </RequirePermission>
     ),
     // Every area except the guard loads the lazy screen labels with its layout (host ring, admin).
@@ -137,7 +146,7 @@ export const routes: RouteObject[] = [
         { path: 'log', ...page(() => import('@/pages/guard/TodayLogPage'), 'visit.view') },
       ]),
 
-      area('host', ['approval.decide', 'invite.create'], () => import('@/layouts/HostLayout'), [
+      area('host', HOST_AREA_PERMISSIONS, () => import('@/layouts/HostLayout'), [
         { index: true as const, ...page(() => import('@/pages/host/MyVisitorsPage')) },
         {
           path: 'approvals',

@@ -162,7 +162,7 @@ Config Studio is one page, `/admin/config` (`pages/admin/ConfigStudioPage.tsx`, 
 | B5 | **PWA** | Installable app ("Install app": login page, Host settings, the header of every signed-in area on a wide screen, and the avatar/account menu, which is where phones find it; `components/InstallButton.tsx`, `useInstallAction.tsx`), service worker (precache, push handler), idle auto-update (applies when backgrounded or idle, never mid-form, ADR-042), offline pages, icons. | `vite-plugin-pwa`, `sw.ts`, `npm run icons -w @entrygate/web` | `pwa.guardAutoUpdateIdleMinutes` (2) | Done | ✔ code |
 | B6 | **Responsive UI** | All screens work at 390 px portrait: sider → drawer, tables → cards. Guard route budget 250 KB gz (currently ~245 KB). | `components/ResponsiveList`, `PageHeader` | – | Done | ✔ code |
 | B7 | **Last-area memory and admin+host default** | App reopens on the last area used on this device; users who are admin and host land in Host. | `auth/lastArea.ts`, `RememberArea.tsx`, `roles.ts` (`homePathFor`, `areaFor`) | – | Done (ADR-044) | ✔ code |
-| B8 | **UX helpers** | Command palette search (admin layout only, `components/CommandPalette.tsx`), first-run tours, shared empty/error states. | `features/tour/*`, `components/CommandPalette.tsx` | – | Done (ADR-033) | ⚠ partial: command palette is admin-only |
+| B8 | **UX helpers** | Command palette search (admin layout only, `components/CommandPalette.tsx`; other areas only when `canOpenArea`, ADR-061), first-run tours, shared empty/error states. | `features/tour/*`, `components/CommandPalette.tsx` | – | Done (ADR-033) | ⚠ partial: command palette is admin-only |
 
 ### 3.9 Live updates and platform services
 

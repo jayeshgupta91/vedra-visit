@@ -4,14 +4,14 @@
  *
  * The permission gate: `<Can>` shows/hides by `user.permissions`, `<RequirePermission>` redirects
  * anonymous users to /login and shows "no access" when the permission is missing, and the role
- * landing logic picks the right area.
+ * landing logic picks the right area. `<RequireArea>` sends a direct link to an unusable area home.
  */
 import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { AuthUser, Permission } from '@entrygate/shared';
-import { Can, RequirePermission } from './Can';
+import { Can, RequireArea, RequirePermission } from './Can';
 import { AuthContext, hasPermission, type AuthContextValue } from './authContext';
 import { areaFor, landingPathFor } from './roles';
 
@@ -148,5 +148,40 @@ describe('role landing', () => {
     expect(areaFor(makeUser('PA', ['approval.decide'], emp))).toBe('host');
     // A guard who also receives visitors lands on the gate, with the host screens a tap away.
     expect(areaFor(makeUser('GUARD', ['visit.checkin', 'approval.decide'], emp))).toBe('guard');
+  });
+});
+
+describe('<RequireArea>', () => {
+  function renderHostLink(user: AuthUser) {
+    return render(
+      withAuth(
+        user,
+        <MemoryRouter initialEntries={['/host/invites/new']}>
+          <Routes>
+            <Route path="/admin" element={<div>admin home</div>} />
+            <Route
+              path="/host/invites/new"
+              element={
+                <RequireArea area="host">
+                  <div>invite form</div>
+                </RequireArea>
+              }
+            />
+          </Routes>
+        </MemoryRouter>,
+      ),
+    );
+  }
+  const ADMIN = ['config.manage', 'approval.decide', 'invite.create'] satisfies Permission[];
+
+  it('sends an admin who does not receive visitors from a host link to their home screen', () => {
+    renderHostLink(makeUser('ADMIN', ADMIN));
+    expect(screen.getByText('admin home')).toBeInTheDocument();
+    expect(screen.queryByText('invite form')).not.toBeInTheDocument();
+  });
+
+  it('opens the host link for an admin who receives visitors', () => {
+    renderHostLink(makeUser('ADMIN', ADMIN, '00000000-0000-4000-8000-0000000000e1'));
+    expect(screen.getByText('invite form')).toBeInTheDocument();
   });
 });

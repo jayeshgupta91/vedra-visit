@@ -6,7 +6,8 @@
  * (desktop) or auditor. The area the user was last in on this device wins (auth/lastArea.ts).
  * The HOST role always gets the host screens only; every other role (system or custom) gets the
  * areas its permissions allow (ADR-041). The host area is added to
- * those only for a user who receives visitors and can act on them.
+ * those only for a user who receives visitors and can act on them. `canOpenArea` is the matching
+ * rule for opening an area by link or palette (the route guard uses it).
  */
 import type { AuthUser, Permission, RoleCode } from '@entrygate/shared';
 import { lastAreaOf } from './lastArea';
@@ -26,6 +27,9 @@ export const ADMIN_AREA_PERMISSIONS: readonly Permission[] = [
   'org.manage',
   'audit.view',
   'watchlist.manage',
+  // Admin → Invites (all invites, on behalf of any host) needs only this; without it here a
+  // custom "Reception" role holding just invite.manage could not open its one screen.
+  'invite.manage',
 ];
 
 /** Permissions that open the guard area. */
@@ -36,7 +40,12 @@ export const GUARD_AREA_PERMISSIONS: readonly Permission[] = [
 ];
 
 /** Permissions that open the host area (approve visitors and/or pre-register them). */
-export const HOST_AREA_PERMISSIONS: readonly Permission[] = ['approval.decide', 'invite.create'];
+export const HOST_AREA_PERMISSIONS: readonly Permission[] = [
+  'approval.decide',
+  'invite.create',
+  // The host invite pages accept invite.manage too (routes.tsx); keep the area in step.
+  'invite.manage',
+];
 
 /** Permissions that open the auditor area. */
 export const AUDITOR_AREA_PERMISSIONS: readonly Permission[] = ['audit.view'];
@@ -80,6 +89,29 @@ export function areasFor(user: AuthUser): RoleArea[] {
     return a !== 'host' || Boolean(user.employeeId);
   });
   return areas.includes('admin') ? areas.filter((a) => a !== 'auditor') : areas;
+}
+
+/**
+ * Whether the user may OPEN an area at all (route guard, Ctrl+K palette). Wider than
+ * {@link areasFor}, which is what "Switch screen" offers:
+ * - Role HOST opens the host area only, even when an admin added other permissions to the role
+ *   (ADR-041: a host login never sees other screens; the API still checks every request).
+ * - The host area needs what areasFor needs (receives visitors + a host permission). Without a
+ *   host record its screens can only be empty or fail ("My visitors", "Approvals", an invite
+ *   with no host), so a direct link is not opened either.
+ * - Guard, admin and auditor need one of their route permissions. This deliberately also lets
+ *   an admin open the auditor screens, and an `audit.view`-only user the admin audit pages, by
+ *   link or palette; those screens work for them.
+ *
+ * @param user - The logged-in user.
+ * @param area - The area of the route.
+ * @returns True when the area's screens are usable for this user.
+ */
+export function canOpenArea(user: AuthUser, area: RoleArea): boolean {
+  if (user.role.code === HOST) return area === 'host';
+  if (area === 'host') return areasFor(user).includes('host');
+  const routePermissions = area === 'admin' ? ADMIN_AREA_PERMISSIONS : AREA_PERMISSIONS[area];
+  return routePermissions.some((p) => user.permissions.includes(p));
 }
 
 /** Landing priority: the first available area wins (differs from the switcher order). */

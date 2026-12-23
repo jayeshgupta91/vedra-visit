@@ -2,7 +2,8 @@
  * @file auth/Can.tsx
  * @module web/auth
  *
- * `<Can>` hides UI the user may not use, and `<RequirePermission>` guards a whole route.
+ * `<Can>` hides UI the user may not use, `<RequirePermission>` guards a whole route, and
+ * `<RequireArea>` sends a user away from an area whose screens they cannot use (auth/roles.ts).
  * Both only improve the experience: the API checks every request again (CONVENTIONS §7).
  */
 import type { ReactNode } from 'react';
@@ -11,6 +12,7 @@ import type { Permission } from '@entrygate/shared';
 import { LazyForbiddenPage } from '@/components/LazyStatusPages';
 import { PageSkeleton } from '@/components/PageSkeleton';
 import { useAuth, useCan } from './authContext';
+import { canOpenArea, homePathFor, type RoleArea } from './roles';
 
 /** Props of {@link Can}. */
 export interface CanProps {
@@ -52,5 +54,25 @@ export function RequirePermission({ permission, children }: RequirePermissionPro
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
   if (!allowed) return <LazyForbiddenPage />;
+  return <>{children}</>;
+}
+
+/** Props of {@link RequireArea}. */
+export interface RequireAreaProps {
+  /** The area of the routes below. */
+  area: RoleArea;
+  children: ReactNode;
+}
+
+/**
+ * Second step of an area's route guard, inside `<RequirePermission>` (logged in, holds an area
+ * permission): when the area is still not usable for this user (`canOpenArea`: e.g. the host
+ * screens for an admin who does not receive visitors, or the gate for a HOST-role login), a
+ * direct link or bookmark goes to the user's home screen instead of an empty or failing page.
+ * Governing permission: the area's permissions plus the rule in `canOpenArea`.
+ */
+export function RequireArea({ area, children }: RequireAreaProps) {
+  const { user } = useAuth();
+  if (user && !canOpenArea(user, area)) return <Navigate to={homePathFor(user)} replace />;
   return <>{children}</>;
 }

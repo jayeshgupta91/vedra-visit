@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AuthUser, Permission } from '@entrygate/shared';
 import { rememberArea } from './lastArea';
-import { areaFor, areasFor, homePathFor } from './roles';
+import { areaFor, areasFor, canOpenArea, homePathFor } from './roles';
 
 /** A minimal signed-in user for these tests. */
 function user(code: string, permissions: Permission[], employeeId?: string): AuthUser {
@@ -55,6 +55,33 @@ describe('areasFor', () => {
   it('hides the auditor area when the admin area is available', () => {
     expect(areasFor(user('AUDITOR', ['audit.view']))).toEqual(['auditor']);
     expect(areasFor(user('X', ['audit.view', 'report.view']))).toEqual(['admin']);
+  });
+});
+
+describe('canOpenArea', () => {
+  it('does not open the host screens for an admin who does not receive visitors', () => {
+    expect(canOpenArea(user('ADMIN', ADMIN_PERMS), 'host')).toBe(false);
+    expect(
+      canOpenArea(user('ADMIN', ADMIN_PERMS, '00000000-0000-4000-8000-0000000000e1'), 'host'),
+    ).toBe(true);
+  });
+
+  it('keeps a HOST-role login in the host area even with extra permissions', () => {
+    const host = user('HOST', ['approval.decide', 'visit.view', 'report.view']);
+    expect(canOpenArea(host, 'host')).toBe(true);
+    expect(canOpenArea(host, 'guard')).toBe(false);
+    expect(canOpenArea(host, 'admin')).toBe(false);
+  });
+
+  it('still opens the auditor screens for an admin and the admin audit pages for an auditor', () => {
+    expect(canOpenArea(user('ADMIN', ADMIN_PERMS), 'auditor')).toBe(true);
+    expect(canOpenArea(user('AUDITOR', ['audit.view']), 'admin')).toBe(true);
+  });
+
+  it('opens the admin area (Invites) for a role that only manages invites', () => {
+    const reception = user('RECEPTION', ['invite.manage']);
+    expect(canOpenArea(reception, 'admin')).toBe(true);
+    expect(areasFor(reception)).toEqual(['admin']);
   });
 });
 
