@@ -29,6 +29,17 @@ describe('CommandPalette', () => {
     expect(within(list).getByText('Visit timeline')).toBeInTheDocument();
   });
 
+  it('offers the host screens only to an admin who receives visitors (same rule as Switch screen)', async () => {
+    const admin = userOf('ADMIN', MOCK_IDS.admin);
+    const { unmount } = renderWithUser(palette(), { ...admin, employeeId: undefined });
+    const list = await screen.findByRole('listbox');
+    expect(within(list).queryByText('My visitors')).toBeNull();
+    unmount();
+
+    renderWithUser(palette(), { ...admin, employeeId: 'emp-admin' });
+    expect(within(await screen.findByRole('listbox')).getByText('My visitors')).toBeInTheDocument();
+  });
+
   it('filters screens and opens one with Enter (keyboard only)', async () => {
     renderWithUser(palette(), userOf('ADMIN', MOCK_IDS.admin));
     const input = await screen.findByRole('combobox');

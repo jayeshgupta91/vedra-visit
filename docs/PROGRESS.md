@@ -123,6 +123,8 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 
 ## Session log (newest first)
 
+- **2026-12-23: Ctrl+K palette offered "My visitors" to an admin with no host record. Fixed. Not committed or deployed.** Owner report: as admin, Ctrl+K opened My visitors, but the profile menu's "Switch screen" had no Host. Cause: `AccountMenu` uses `areasFor` (ADR-041: host area only when `/me` has `employeeId`, i.e. "Receives visitors" on, plus `approval.decide`/`invite.create`), but `CommandPalette` checked only `approval.decide`. Fix: `components/CommandPalette.tsx` now offers the host screens only when `areasFor(user)` includes `host`. Test added in `CommandPalette.spec.tsx`. Palette + AccountMenu specs pass (10/10), web typecheck and eslint clean. Owner action for the admin to get the Host screens: Users → the admin user → turn on "Receives visitors" (pick home site), then log in again.
+
 - **2026-12-22 22:10: Deployed `6821822` (ADR-060 transaction serialisation; flaky-test fixes) to https://visit.vedratech.com** (owner: "commit and make it live"; `SKIP_TESTS=1` after the full runs). Release 20261222221046, no migrations, backup taken, health api 200 (db ok) + web 200. The live API has `withSerialTransactions`. Clean start: `SYSTEM.APP_STARTED` recorded and the scheduler running. No new pg warning, but no check-in had happened yet when checked. Not pushed. Next: after the first real check-in, `tail ~entrygate/.pm2/logs/entrygate-api-error-0.log` should show no new `DeprecationWarning`.
 
 - **2026-12-22: pg deprecation warning fixed (ADR-060); flaky web tests fixed. Committed `6821822`, deployed (entry above).**

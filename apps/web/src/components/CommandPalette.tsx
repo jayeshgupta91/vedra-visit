@@ -23,7 +23,7 @@ import type { Permission } from '@entrygate/shared';
 import { useAdminUsers } from '@/api/adminUsers';
 import { useVisitList } from '@/api/visits';
 import { hasPermission, useAuth } from '@/auth/authContext';
-import { GUARD_AREA_PERMISSIONS } from '@/auth/roles';
+import { areasFor, GUARD_AREA_PERMISSIONS, HOST_AREA_PERMISSIONS } from '@/auth/roles';
 import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabel, useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
@@ -67,7 +67,7 @@ const OTHER_AREAS: readonly {
   open: readonly Permission[];
 }[] = [
   { area: 'guard', labelKey: 'palette.area.guard', items: GUARD_NAV, open: GUARD_AREA_PERMISSIONS },
-  { area: 'host', labelKey: 'palette.area.host', items: HOST_NAV, open: ['approval.decide'] },
+  { area: 'host', labelKey: 'palette.area.host', items: HOST_NAV, open: HOST_AREA_PERMISSIONS },
   { area: 'auditor', labelKey: 'palette.area.auditor', items: AUDITOR_NAV, open: ['audit.view'] },
 ];
 
@@ -118,8 +118,13 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
       });
     };
     items.forEach((item) => add(item));
+    // The host screens follow the "Switch screen" rule (areasFor): a user who does not receive
+    // visitors (no linked host record) would only find an empty "My visitors", so they are not offered.
+    const hostOpen = user ? areasFor(user).includes('host') : false;
     for (const a of OTHER_AREAS) {
-      if (hasPermission(user, a.open)) a.items.forEach((item) => add(item, a));
+      if (a.area === 'host' ? hostOpen : hasPermission(user, a.open)) {
+        a.items.forEach((item) => add(item, a));
+      }
     }
 
     const visitEntries: Entry[] = !ready
