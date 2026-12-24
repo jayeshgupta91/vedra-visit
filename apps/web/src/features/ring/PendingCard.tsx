@@ -2,7 +2,7 @@
  * @file features/ring/PendingCard.tsx
  * @module web/features/ring
  *
- * A row card for one visit in the host's lists: photo, name, type chip, purpose and time. With
+ * A row card for one visit in the host's lists: photo, name, type chip, purpose, day, date and time. With
  * `actions` it also shows Approve / Reject buttons (the approvals list) and a "Who has to approve"
  * toggle that opens the approval chain (steps, due times, decisions); without, a status chip
  * (the decided list). `highlight` marks the card a notification pointed at (`?visit=<id>`) and
@@ -24,7 +24,7 @@ import { VisitorMobile } from '@/components/VisitorMobile';
 import { MarkMetButton } from '@/features/visit/HostMet';
 import { hostMetEnabled } from '@/features/visit/hostMetModel';
 import { useLabels } from '@/i18n/labels';
-import { formatTime } from '@/lib/format';
+import { formatDayDateTime } from '@/lib/format';
 
 /** Props of {@link PendingCard}. */
 export interface PendingCardProps {
@@ -77,9 +77,8 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
                 <StatusTag status={visit.status} />
               ))}
           </Flex>
-          <Typography.Text type="secondary">
-            {visit.purpose} · {formatTime(visit.createdAt)}
-          </Typography.Text>
+          <Typography.Text type="secondary">{visit.purpose}</Typography.Text>
+          <Typography.Text type="secondary">{formatDayDateTime(visit.createdAt)}</Typography.Text>
           {/* ADR-049: hosts see the full number (tap to call); nothing when only masked. */}
           {visit.visitor.mobile && <VisitorMobile visitor={visit.visitor} />}
         </Flex>

@@ -341,12 +341,32 @@ export const OverrideSchema = z.object({ reason: z.string().trim().min(5).max(30
  *   reached the gate (INVITED, CANCELLED, NO_SHOW) are only listed when `status` asks for them
  *   (the guard's list for those is `GET /visits/expected`, contracts/invites.ts).
  * - `GET /visits/pending` (visit.view): PENDING_APPROVAL at the gate (guard countdown + "Call host").
- * - `GET /visits/mine` (approval.decide): the signed-in host's visits created today and in the
- *   previous 7 days (site timezone), newest first.
+ *
+ * `GET /visits/mine` is paged instead, see {@link HostVisitPageSchema}.
  */
 export const VisitListResponseSchema = z.object({ items: z.array(VisitSummarySchema) });
 /** Visit list response. */
 export type VisitListResponse = z.infer<typeof VisitListResponseSchema>;
+
+/**
+ * `GET /visits/mine?cursor=&limit=` (approval.decide): one page of ALL visits the signed-in host
+ * ever received (no date limit, ADR-062), newest first. `nextCursor` is the id of the last visit of
+ * the page; send it back as `cursor` for the older ones. Null = no older visits.
+ */
+export const HostVisitPageSchema = z.object({
+  items: z.array(VisitSummarySchema),
+  nextCursor: Uuid.nullable(),
+});
+/** One page of the host's own visits. */
+export type HostVisitPage = z.infer<typeof HostVisitPageSchema>;
+
+/** Query of `GET /visits/mine`. */
+export const HostVisitQuerySchema = z.object({
+  cursor: Uuid.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+/** Paging of the host's own visits. */
+export type HostVisitQuery = z.infer<typeof HostVisitQuerySchema>;
 
 /** Query of `GET /visits`. */
 export const VisitSearchQuerySchema = z.object({

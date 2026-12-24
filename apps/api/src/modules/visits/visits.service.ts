@@ -57,6 +57,8 @@ import {
   type FormDefinition,
   type FormRuleContext,
   HostMetErrorCode,
+  type HostVisitPage,
+  type HostVisitQuery,
   InviteErrorCode,
   LookupErrorCode,
   OrgAdminErrorCode,
@@ -1799,28 +1801,47 @@ export class VisitsService implements OnModuleInit {
   /* -------------------------------------------------------------------------------- lists -- */
 
   /**
-   * `GET /visits/mine`: the signed-in host's visits created today and in the previous 7 days
-   * (site timezone), newest first. Not site-scoped: a host sees every visit they host.
+   * `GET /visits/mine`: one page of all visits the signed-in host received, newest first
+   * (ADR-062). Not site-scoped: a host sees every visit they host.
    *
-   * @returns Up to 200 visits; empty when the user is not an employee.
+   * @param query - `cursor` (last visit id of the previous page) and `limit`.
+   * @returns The page; empty when the user is not an employee or the cursor is not their visit.
    */
-  async mineAsHost(): Promise<VisitSummary[]> {
+  async mineAsHost(query: HostVisitQuery): Promise<HostVisitPage> {
     const employeeId = await this.myEmployeeId();
-    if (!employeeId) return [];
-    const tz = await this.timezone();
-    const since = startOfLocalDay(addDays(localDate(new Date(), tz), -7), tz);
+    if (!employeeId) return { items: [], nextCursor: null };
+    // Ids alone don't give the order: an invited visit gets a new createdAt on arrival (ADR-038).
+    // So continue after the cursor's (createdAt, id); the id breaks ties of the same millisecond.
+    const after = query.cursor
+      ? await this.db.client.visit.findFirst({
+          where: { id: query.cursor, hostEmployeeId: employeeId },
+          select: { id: true, createdAt: true },
+        })
+      : null;
+    if (query.cursor && !after) return { items: [], nextCursor: null };
     const rows = await this.db.client.visit.findMany({
       where: {
         hostEmployeeId: employeeId,
-        createdAt: { gte: since },
         // Invited people not yet at the gate are on the host's invite screen instead.
         status: { notIn: PRE_ARRIVAL_STATUSES },
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { lt: after.createdAt } },
+                { createdAt: after.createdAt, id: { lt: after.id } },
+              ],
+            }
+          : {}),
       },
       include: SUMMARY_INCLUDE,
-      orderBy: { createdAt: 'desc' },
-      take: SEARCH_LIMIT,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: query.limit + 1, // one extra row tells whether an older page exists
     });
-    return this.toSummaries(rows);
+    const page = rows.slice(0, query.limit);
+    return {
+      items: await this.toSummaries(page),
+      nextCursor: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,
+    };
   }
 
   /** @returns Visitors on the premises now at the user's sites (evacuation list). */

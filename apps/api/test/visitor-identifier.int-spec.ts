@@ -15,8 +15,8 @@
  *     replaces it, and no number at all → 400 MOBILE_REQUIRED.
  */
 import type {
+  HostVisitPage,
   VisitDetail,
-  VisitListResponse,
   VisitSummary,
   VisitorIdentifierConfig,
   VisitorLookupResponse,
@@ -295,10 +295,39 @@ describe('host visits and host phone', () => {
   it('GET /visits/mine lists the host’s recent visits', async () => {
     const res = await request(t.http).get(api('/visits/mine')).set(bearer(host));
     expect(res.status).toBe(200);
-    const items = (res.body as VisitListResponse).items;
+    const items = (res.body as HostVisitPage).items;
     expect(items.length).toBeGreaterThanOrEqual(4);
     expect(items.every((v) => v.host.id === a.host.employeeId)).toBe(true);
     expect((await request(t.http).get(api('/visits/mine')).set(bearer(guard))).status).toBe(403);
+  });
+
+  it('GET /visits/mine pages through all visits, older than 7 days and same-instant ones too', async () => {
+    const mine = (query = '') =>
+      request(t.http)
+        .get(api(`/visits/mine${query}`))
+        .set(bearer(host));
+    const before = (await mine('?limit=100')).body as HostVisitPage;
+    // Two visits of the same old instant: the id must break the tie across pages.
+    const old = new Date('2026-01-05T06:00:00.000Z');
+    const moved = before.items.slice(0, 2).map((v) => v.id);
+    await t.prisma.visit.updateMany({ where: { id: { in: moved } }, data: { createdAt: old } });
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const res = await mine(`?limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(res.status).toBe(200);
+      const page = res.body as HostVisitPage;
+      seen.push(...page.items.map((v) => v.id));
+      cursor = page.nextCursor;
+    } while (cursor && seen.length <= before.items.length);
+    expect(seen).toHaveLength(before.items.length);
+    expect(new Set(seen)).toEqual(new Set(before.items.map((v) => v.id)));
+    expect(new Set(seen.slice(-2))).toEqual(new Set(moved));
+
+    // A cursor that is not the host's visit gives nothing; a malformed one is refused.
+    expect((await mine(`?cursor=${uuidv7()}`)).body).toEqual({ items: [], nextCursor: null });
+    expect((await mine('?cursor=abc')).status).toBe(400);
   });
 
   it('visit detail carries the dialable host phone for gate users', async () => {

@@ -12,7 +12,7 @@
  *   POST /visits/:id/met         the host confirms the meeting        approval.decide** (ADR-050)
  *   GET  /visits/inside          on the premises now                  visit.view
  *   GET  /visits/pending         waiting for approval                 visit.view
- *   GET  /visits/mine            the host's visits, last 7 days        approval.decide
+ *   GET  /visits/mine            all the host's visits, paged         approval.decide
  *   GET  /visits?from&to&status&q today's log / search                visit.view
  *   GET  /visits/:id             detail (audited view)                visit.view
  *   PATCH /visits/:id            supervisor edit / extend stay (reason) visit.edit   (ADR-026)
@@ -46,6 +46,8 @@ import {
   EditVisitSchema,
   type ExpectedVisitList,
   ExpectedVisitQuerySchema,
+  type HostVisitPage,
+  HostVisitQuerySchema,
   OverrideSchema,
   UndoCheckoutSchema,
   type VisitDetail,
@@ -67,6 +69,8 @@ class CreateVisitDto extends createZodDto(CreateVisitSchema) {}
 class OverrideDto extends createZodDto(OverrideSchema) {}
 /** List query. */
 class VisitSearchDto extends createZodDto(VisitSearchQuerySchema) {}
+/** Paging of the host's own visits. */
+class HostVisitQueryDto extends createZodDto(HostVisitQuerySchema) {}
 /** Supervisor edit body. */
 class EditVisitDto extends createZodDto(EditVisitSchema) {}
 /** Undo-checkout body (`{ reason }`). */
@@ -156,11 +160,14 @@ export class VisitsController {
     return { items: await this.visits.inside() };
   }
 
-  /** @returns `{ items }`: the signed-in host's visits, today and the previous 7 days. */
+  /**
+   * @param query - cursor / limit.
+   * @returns One page of the signed-in host's visits, newest first (ADR-062).
+   */
   @Get('mine')
   @RequirePermission('approval.decide')
-  async mine(): Promise<VisitListResponse> {
-    return { items: await this.visits.mineAsHost() };
+  mine(@Query() query: HostVisitQueryDto): Promise<HostVisitPage> {
+    return this.visits.mineAsHost(query);
   }
 
   /**

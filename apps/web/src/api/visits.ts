@@ -26,6 +26,7 @@ import {
   type DashboardToday,
   type EmployeeSummary,
   type FormDefinition,
+  type HostVisitPage,
   type ReportSummary,
   type VisitDetail,
   type VisitorIdentifierConfig,
@@ -321,23 +322,31 @@ export function useApprovalsMine(enabled = true) {
 }
 
 /**
- * The host's visitors (`GET /visits/mine`). `null` when the API does not have the endpoint yet
+ * All of the host's visitors, newest first, loaded page by page as the host scrolls
+ * (`GET /visits/mine`, ADR-062). A `null` page means the API does not have the endpoint yet
  * (404): the host home then falls back to pending + this session's decisions.
  */
 export function useMyVisits(enabled = true) {
   const pollMs = useLivePollMs();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['visits', 'mine'],
-    queryFn: async ({ signal }) => {
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
       try {
-        return (await apiRequest<VisitListResponse>('/visits/mine', { signal })).items;
+        return await apiRequest<HostVisitPage>(
+          `/visits/mine${qs({ cursor: pageParam, limit: 20 })}`,
+          { signal },
+        );
       } catch (error) {
         if (error instanceof ApiRequestError && error.status === 404) return null;
         throw error;
       }
     },
+    getNextPageParam: (last) => last?.nextCursor ?? undefined,
     enabled,
-    refetchInterval: pollMs,
+    // A refetch reloads every loaded page, so poll slowly once the host has scrolled down.
+    refetchInterval: (query) =>
+      (query.state.data?.pages.length ?? 0) > 1 ? Math.max(pollMs, 60_000) : pollMs,
     staleTime: 0,
   });
 }

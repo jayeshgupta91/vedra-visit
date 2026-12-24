@@ -14,6 +14,7 @@ const dateFmt = new Intl.DateTimeFormat('en-IN', {
   year: 'numeric',
   timeZone: TZ,
 });
+const weekdayFmt = new Intl.DateTimeFormat('en-IN', { weekday: 'short', timeZone: TZ });
 const timeFmt = new Intl.DateTimeFormat('en-IN', {
   hour: '2-digit',
   minute: '2-digit',
@@ -34,6 +35,11 @@ export function formatTime(iso: string | null | undefined): string {
 /** `17 Dec 2026, 02:35 pm`. */
 export function formatDateTime(iso: string | null | undefined): string {
   return iso ? `${formatDate(iso)}, ${formatTime(iso)}` : '—';
+}
+
+/** `Thu, 17 Dec 2026, 02:35 pm`: with the day name, for lists that span many days. */
+export function formatDayDateTime(iso: string | null | undefined): string {
+  return iso ? `${weekdayFmt.format(new Date(iso))}, ${formatDateTime(iso)}` : '—';
 }
 
 /**

@@ -777,13 +777,19 @@ export function handleVisitsApi(req: MockRequest): Response | null {
     return json(200, {
       items: s.visits.filter((x) => x.status === 'CHECKED_IN').map((x) => summary(s, x, req)),
     });
-  if (method === 'GET' && path === '/visits/mine')
+  if (method === 'GET' && path === '/visits/mine') {
+    const all = s.visits
+      .filter((x) => x.hostId === account.employeeId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    const limit = Number(query.get('limit') ?? 20);
+    const cursor = query.get('cursor');
+    const start = cursor ? all.findIndex((x) => x.id === cursor) + 1 : 0;
+    const page = all.slice(start, start + limit);
     return json(200, {
-      items: s.visits
-        .filter((x) => x.hostId === account.employeeId)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .map((x) => summary(s, x, req)),
+      items: page.map((x) => summary(s, x, req)),
+      nextCursor: start + limit < all.length ? (page.at(-1)?.id ?? null) : null,
     });
+  }
   if (method === 'GET' && path === '/visits/pending')
     return json(200, {
       items: s.visits.filter((x) => x.status === 'PENDING_APPROVAL').map((x) => summary(s, x, req)),
