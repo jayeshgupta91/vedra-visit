@@ -297,6 +297,7 @@ export default function CheckOutPage() {
                   fileId={done.visitor.photoFileId}
                   name={done.visitor.fullName}
                   size={80}
+                  zoomable
                 />
                 <Flex vertical>
                   <Typography.Text strong style={{ fontSize: 22 }}>
@@ -440,8 +441,9 @@ export default function CheckOutPage() {
                     fileId={v.visitor.photoFileId}
                     name={v.visitor.fullName}
                     size={48}
+                    zoomable
                   />
-                  <Flex vertical flex={1}>
+                  <Flex vertical flex={1} style={{ minWidth: 0, overflowWrap: 'break-word' }}>
                     <strong style={{ fontSize: 18 }}>{v.visitor.fullName}</strong>
                     <Typography.Text type="secondary">{`${v.visitorType.name} · ${v.host.name} · ${visitorMobileText(v.visitor)}${v.badgeNo ? ` · #${v.badgeNo}` : ''}`}</Typography.Text>
                     <div>

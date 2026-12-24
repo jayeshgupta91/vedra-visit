@@ -319,6 +319,7 @@ export default function InsideNowPage() {
                   fileId={v.visitor.photoFileId}
                   name={v.visitor.fullName}
                   size={mobile ? 48 : 64}
+                  zoomable
                 />
                 <Flex vertical flex="1 1 160px" gap={2} style={{ minWidth: 0 }}>
                   <Flex gap={8} align="center" wrap>

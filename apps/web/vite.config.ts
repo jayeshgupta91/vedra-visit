@@ -141,6 +141,14 @@ export default defineConfig(({ command, mode }) => {
                 test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
                 priority: 30,
               },
+              {
+                // Small antd building blocks nearly every screen uses. Without this group each new
+                // lazy antd component (e.g. the photo viewer) cuts them into more, worse
+                // compressed files, which pushed the guard route over its 250 KB budget.
+                name: 'antd-base',
+                test: /@rc-component[\\/](motion|util)[\\/]|antd[\\/]es[\\/](theme|config-provider|_util[\\/]hooks)[\\/]/,
+                priority: 20,
+              },
             ],
           },
         },

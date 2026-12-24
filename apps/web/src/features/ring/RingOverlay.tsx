@@ -85,6 +85,8 @@ export function RingOverlay({ visit, onLater }: RingOverlayProps) {
             fileId={visit.visitor.photoFileId}
             name={visit.visitor.fullName}
             size={mobile ? 150 : 200}
+            zoomable
+            zoomZIndex={2100}
             shape="square"
           />
         </div>

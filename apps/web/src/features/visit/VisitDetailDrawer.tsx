@@ -78,6 +78,7 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
           fileId={v.visitor.photoFileId}
           name={v.visitor.fullName}
           size={96}
+          zoomable
           shape="square"
         />
         <Flex vertical gap={4}>

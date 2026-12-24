@@ -104,6 +104,7 @@ function HistoryBody({ visit }: { visit: VisitSummary }) {
             fileId={visit.visitor.photoFileId}
             name={visit.visitor.fullName}
             size={44}
+            zoomable
           />
         </div>
         <Flex vertical flex={1} gap={2} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -202,6 +203,7 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
               fileId={visit.visitor.photoFileId}
               name={visit.visitor.fullName}
               size={64}
+              zoomable
             />
             <Flex vertical flex={1} gap={2}>
               <Typography.Text strong style={{ fontSize: 18 }}>

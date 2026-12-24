@@ -152,6 +152,7 @@ export const enScreens = {
   'photo.existing': 'Photo on file',
   'photo.fromFile': 'Use camera app',
   'photo.hint': 'Ask the visitor to look at the screen.',
+  'photo.zoom': 'Enlarge the photo of {name}',
   'photo.noCamera':
     'The camera is not available. Allow camera access in the browser, or use the camera app.',
 

@@ -148,6 +148,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'photo.skip': 'फ़ोटो छोड़ें',
   'photo.existing': 'पहले से सेव फ़ोटो',
   'photo.fromFile': 'कैमरा ऐप इस्तेमाल करें',
+  'photo.zoom': '{name} की फ़ोटो बड़ी करें',
   'photo.hint': 'विज़िटर से कहें कि स्क्रीन की ओर देखें।',
   'photo.noCamera': 'कैमरा उपलब्ध नहीं है। ब्राउज़र में कैमरे की अनुमति दें, या कैमरा ऐप इस्तेमाल करें।',
 
