@@ -10,6 +10,7 @@
  */
 import type { BadgeBlock, BadgeDefinition, BadgePaperSize } from '@entrygate/shared';
 import { useLabels } from '@/i18n/labels';
+import { formatDeviceTime } from '@/lib/format';
 import { PAPER_MM, SAMPLE_BADGE, sampleBadgeNumber } from './badgeModel';
 
 /** Props of {@link BadgePreview}. */
@@ -107,7 +108,7 @@ function Block({
     case 'VALID_UNTIL':
       return (
         <div style={{ ...center, fontSize: size }}>
-          {t('studio.badge.validLine', { time: SAMPLE_BADGE.validUntil })}
+          {t('studio.badge.validLine', { time: formatDeviceTime(SAMPLE_BADGE.validUntil) })}
         </div>
       );
     case 'QR':

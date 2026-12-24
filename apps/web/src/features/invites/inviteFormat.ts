@@ -20,6 +20,7 @@ import {
 } from '@entrygate/shared';
 import type { LabelKey } from '@/i18n/en';
 import type { LabelVars } from '@/i18n/labels';
+import { formatDeviceTime } from '@/lib/format';
 
 const two = (n: number): string => String(n).padStart(2, '0');
 
@@ -50,16 +51,15 @@ export function toIso(date: string, time: string): string {
   return new Date(`${date}T${time}:00`).toISOString();
 }
 
-const TIME_FORMAT = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' });
 const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', {
   weekday: 'short',
   day: '2-digit',
   month: 'short',
 });
 
-/** "10:30 am" in the device's time zone. */
+/** "10:30 am" or "10:30" (`i18n.timeFormat`) in the device's time zone. */
 export function fmtTime(iso: string): string {
-  return TIME_FORMAT.format(new Date(iso));
+  return formatDeviceTime(iso);
 }
 
 /** "Fri, 18 Dec" in the device's time zone. */

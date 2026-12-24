@@ -21,6 +21,7 @@ export * from './contracts/org-admin.js';
 // Config Core + forms/flows (ROADMAP Steps 2–3, ADR-032).
 export * from './config/codes.js';
 export * from './config/badge-number.js';
+export * from './config/time-format.js';
 export * from './config/registry.js';
 export * from './config/resolve.js';
 export * from './rules/json-logic.js';

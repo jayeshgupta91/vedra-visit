@@ -837,12 +837,13 @@ export class InvitesService implements OnModuleInit {
       );
     }
     const principal = requirePrincipal();
-    const [invites, me, primaryColor] = await Promise.all([
+    const [invites, me, primaryColor, timeFormat] = await Promise.all([
       this.list({ from: query.date, to: query.date }, false),
       this.db.client.user.findFirst({ where: { id: principal.userId }, select: { name: true } }),
       this.config.resolve('branding.primaryColor', {}),
+      this.config.resolve('i18n.timeFormat', {}),
     ]);
-    const peopleCount = inviteDayRows(invites).length;
+    const peopleCount = inviteDayRows(invites, timeFormat).length;
     // An empty list is not worth a file (owner, 2026-12-22): say so instead of a blank PDF.
     // Nothing is exported, so nothing is audited.
     if (peopleCount === 0) {
@@ -872,6 +873,7 @@ export class InvitesService implements OnModuleInit {
       date: query.date,
       hostName: me?.name ?? '',
       fullMobiles,
+      timeFormat,
       invites,
     });
     return { pdf, fileName: `invites_${query.date}.pdf` };

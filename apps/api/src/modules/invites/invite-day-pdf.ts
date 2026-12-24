@@ -16,7 +16,7 @@
  * any other character (e.g. Devanagari) for "?". Embedding a Unicode font is a later option.
  */
 import PDFDocument from 'pdfkit';
-import { type Invite, isAllDayWindow } from '@entrygate/shared';
+import { type Invite, type TimeFormat, formatClockTime, isAllDayWindow } from '@entrygate/shared';
 
 /** Everything the PDF shows. */
 export interface InviteDayPdfInput {
@@ -28,6 +28,8 @@ export interface InviteDayPdfInput {
   hostName: string;
   /** Whether mobiles are full (`visitor.mobile_view`), stated in the footer note. */
   fullMobiles: boolean;
+  /** `i18n.timeFormat` (ADR-063). */
+  timeFormat: TimeFormat;
   /** The invites of the day, by `expectedFrom`. */
   invites: readonly Invite[];
 }
@@ -53,8 +55,8 @@ const LINE = '#d1d5db';
 
 /** List columns (widths add up to {@link CONTENT_WIDTH}). */
 const COLUMNS: ReadonlyArray<{ key: keyof InviteDayRow; width: number }> = [
-  { key: 'time', width: 100 },
-  { key: 'name', width: 165 },
+  { key: 'time', width: 115 },
+  { key: 'name', width: 150 },
   { key: 'mobile', width: 90 },
   { key: 'company', width: CONTENT_WIDTH - 355 },
 ];
@@ -96,42 +98,41 @@ export function fmtDay(date: string): string {
 }
 
 /**
- * The window in the site's zone: `10:00-12:00`, or with dates when it spans several days.
+ * The window in the site's zone: `10:00 am-12:00 pm` (or `10:00-12:00`), with dates when it spans
+ * several days.
  *
- * @param invite - The invite.
+ * @param invite     - The invite.
+ * @param timeFormat - `i18n.timeFormat`.
  * @returns Printable window text.
  */
 export function fmtInviteWindow(
   invite: Pick<Invite, 'expectedFrom' | 'expectedTo' | 'site'>,
+  timeFormat: TimeFormat,
 ): string {
   const timeZone = invite.site.timezone;
-  const time = new Intl.DateTimeFormat('en-IN', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  const time = (at: Date) => formatClockTime(at, timeFormat, timeZone);
   const dayMonth = new Intl.DateTimeFormat('en-IN', { timeZone, day: '2-digit', month: 'short' });
   const ymd = new Intl.DateTimeFormat('en-CA', { timeZone });
   const from = new Date(invite.expectedFrom);
   const to = new Date(invite.expectedTo);
   if (isAllDayWindow(from, to, timeZone)) return 'Any time';
-  if (ymd.format(from) === ymd.format(to)) return `${time.format(from)}-${time.format(to)}`;
-  return `${dayMonth.format(from)} ${time.format(from)} - ${dayMonth.format(to)} ${time.format(to)}`;
+  if (ymd.format(from) === ymd.format(to)) return `${time(from)}-${time(to)}`;
+  return `${dayMonth.format(from)} ${time(from)} - ${dayMonth.format(to)} ${time(to)}`;
 }
 
 /**
  * The list lines: every person still on an invite (not CANCELLED, invite not CANCELLED), in
  * invite time order, then by name (the order the service loads them in).
  *
- * @param invites - The day's invites, by `expectedFrom`.
+ * @param invites    - The day's invites, by `expectedFrom`.
+ * @param timeFormat - `i18n.timeFormat`.
  * @returns One row per person.
  */
-export function inviteDayRows(invites: readonly Invite[]): InviteDayRow[] {
+export function inviteDayRows(invites: readonly Invite[], timeFormat: TimeFormat): InviteDayRow[] {
   return invites
     .filter((invite) => invite.status !== 'CANCELLED')
     .flatMap((invite) => {
-      const time = fmtInviteWindow(invite);
+      const time = fmtInviteWindow(invite, timeFormat);
       return invite.visitors
         .filter((p) => p.state !== 'CANCELLED')
         .map((p) => ({
@@ -220,7 +221,7 @@ export function buildInviteDayPdf(input: InviteDayPdfInput): Promise<Buffer> {
     doc.y = y + h;
   };
 
-  const rows = inviteDayRows(input.invites);
+  const rows = inviteDayRows(input.invites, input.timeFormat);
   if (rows.length === 0) {
     doc.fillColor(TEXT_MUTED).font('Helvetica').fontSize(11).text('No visitors on this day.');
   } else {

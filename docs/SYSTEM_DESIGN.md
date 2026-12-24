@@ -330,6 +330,7 @@ Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_en
 | `audit.retentionDays` | 365–3650 | 1095 | TENANT |
 | `branding.appName` · `branding.logoUrl` · `branding.primaryColor` | text · same-site image path only (`/brand/x.svg`; no external URLs, ADR-047) · #RRGGBB | Vedra Visit · `/brand/vedra-mark.svg` · `#1d4ed8` | TENANT (colour also SITE) |
 | `i18n.defaultLocale` · `i18n.enabledLocales` | en / hi | en · [en, hi] | TENANT, SITE (+GATE for default) |
+| `i18n.timeFormat` | 12h / 24h: every time on screen, the badge, the Excel register and the invite PDF (ADR-063) | 12h | TENANT |
 | `pwa.guardAutoUpdateIdleMinutes` | 0–60 | 2 | TENANT |
 | `integrations.webhookSigningSecret` | secret (encrypted, never returned) | null | TENANT |
 | `visit.checkoutUndoSeconds` | 0–600 (0 = no undo) | 120 | TENANT, SITE, GATE |
@@ -707,7 +708,7 @@ Schemas: `packages/shared/src/contracts/visits.ts` + `forms.ts` (source of truth
 | POST | /visits/checkout | `visit.checkout` | `{qrToken}` or `{visitId}`; clears the QR (reuse → 404 VISIT_NOT_FOUND); 409 INVALID_STATE if not checked in | `VISIT.CHECKED_OUT` (`meta.method` QR/MANUAL, duration) |
 | POST | /visits/:id/override | `visit.override` | `{reason}` ≥ 5 chars; PENDING → CHECKED_IN | `VISIT.OVERRIDDEN` (reason) + `VISIT.CHECKED_IN` (`via: OVERRIDE`) |
 | GET | /visits/inside · /visits/pending · /visits?from&to&status&q | `visit.view` | `{ items }`; `/visits` defaults to today (site tz) unless `q` is given; ≤ 200. Every `VisitSummary` has `visitor.mobileMasked`; `visitor.mobile` (full) only for `visitor.mobile_view` holders (ADR-049; applies to every visit list, detail and write response) | |
-| GET | /visits/mine?cursor=&limit= | `approval.decide` | All visits the host received, newest first, no date limit, `{ items, nextCursor }`; `limit` ≤ 100, default 20 (ADR-062) | |
+| GET | /visits/mine?q=&status=&from=&to=&cursor=&limit= | `approval.decide` | All visits the host received, newest first, no date limit unless `from`/`to` is given, `{ items, nextCursor }`; `q` = name or mobile; `limit` ≤ 100, default 20 (ADR-062) | |
 | POST | /visits/:id/met | `approval.decide` + only the visit's own host | "Met host" (ADR-050). No body. Only the employee linked to the caller is the visit's host (admins and other hosts: 403 NOT_YOUR_VISIT); `visit.hostConfirmsMeeting` on at the visit's site (403 HOST_MEET_DISABLED); CHECKED_IN only (409 INVALID_STATE). Idempotent: already marked → 200 with the unchanged visit, no second audit row. Not site-scoped (like `/visits/mine`). Returns `VisitSummary`; SSE `visit.updated`. Every `VisitSummary` carries `hostMetAt` (null = not yet) only where the setting is on at the visit's site; absent = off | `VISIT.HOST_MET` (`meta.minutesAfterCheckIn`) |
 | GET | /visits/:id | `visit.view` | Detail with answers + their form version; `hostPhone` (dialable) only for `visit.checkin` users | `DATA_ACCESS.VISIT_VIEWED` (batched) |
 | GET | /approvals/mine | `approval.decide` | Pending visits hosted by the user's employee | |

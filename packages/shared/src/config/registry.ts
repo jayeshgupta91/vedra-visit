@@ -24,6 +24,7 @@ import {
 } from '../contracts/visitor-identifier.js';
 import { DEFAULT_BADGE_NUMBER_FORMAT, badgeNumberFormatProblem } from './badge-number.js';
 import { CONFIG_KEY_PATTERN, type ConfigScopeType } from './codes.js';
+import { TIME_FORMATS, type TimeFormat } from './time-format.js';
 
 /** Group headings of the generated settings pages. */
 export const CONFIG_CATEGORIES = [
@@ -608,6 +609,24 @@ export const CONFIG_REGISTRY = [
       options: [
         { value: 'en', label: 'English' },
         { value: 'hi', label: 'हिन्दी (Hindi)' },
+      ],
+    },
+  }),
+  defineConfig<'i18n.timeFormat', TimeFormat>({
+    key: 'i18n.timeFormat',
+    category: 'Language',
+    label: 'Time format',
+    description:
+      'How times are shown on every screen, on the badge, in the Excel visitor register and in the invite PDF.',
+    schema: z.enum(TIME_FORMATS),
+    default: '12h',
+    // Organisation-wide on purpose: one common format, also in files that cover several sites.
+    scopes: ['TENANT'],
+    ui: {
+      widget: 'select',
+      options: [
+        { value: '12h', label: '12-hour (02:35 pm)' },
+        { value: '24h', label: '24-hour (14:35)' },
       ],
     },
   }),

@@ -6,7 +6,7 @@
  * visitor has met them, and the gate sees it.
  *   - {@link HostMetTag}: "Met host · 11:42" (green) or "Not met yet" (orange) for the guard's
  *     Inside now rows, check-out search and visit details.
- *   - {@link MarkMetButton}: the host's big "Mark as met" button on their own visitor's card in
+ *   - {@link MarkMetButton}: the host's one-tap "Mark as met" button on their own visitor's card in
  *     My visitors; afterwards "Met at 11:42".
  * The rules (is it on, should check-out warn) are in hostMetModel.ts.
  * The feature is off for a visit when the API leaves `hostMetAt` out (setting off at the visit's
@@ -53,6 +53,7 @@ export function HostMetTag({ visit }: { visit: MetVisit }) {
  * The host's one-tap "Mark as met" (no note, no confirm: it is harmless and the API makes a
  * repeat a no-op). Shown while the visitor is inside and not yet confirmed; afterwards the
  * confirmed time. Nothing when the feature is off or the visitor never got in.
+ * Sits at the end of the card's last row, so it lays itself out as a flex item.
  */
 export function MarkMetButton({ visit }: { visit: MetVisit }) {
   const t = useLabels();
@@ -64,7 +65,7 @@ export function MarkMetButton({ visit }: { visit: MetVisit }) {
   const at = visit.hostMetAt ?? metAt;
   if (at) {
     return (
-      <Typography.Text strong style={{ color: token.colorSuccess, fontSize: 16 }}>
+      <Typography.Text strong style={{ color: token.colorSuccess, marginInlineStart: 'auto' }}>
         <CheckCircleFilled /> {t('met.markedAt', { time: formatTime(at) })}
       </Typography.Text>
     );
@@ -74,11 +75,9 @@ export function MarkMetButton({ visit }: { visit: MetVisit }) {
     <>
       <Button
         type="primary"
-        size="large"
-        block
         icon={<CheckOutlined />}
         loading={mark.isPending}
-        style={{ minHeight: 56, fontSize: 18 }}
+        style={{ minHeight: 44, marginInlineStart: 'auto' }}
         onClick={() => mark.mutate(visit.id, { onSuccess: (v) => setMetAt(v.hostMetAt ?? null) })}
       >
         {t('met.mark')}
@@ -88,7 +87,7 @@ export function MarkMetButton({ visit }: { visit: MetVisit }) {
           type="error"
           showIcon
           role="alert"
-          style={{ marginTop: 8 }}
+          style={{ width: '100%' }}
           title={t(errorLabelKey(mark.error))}
         />
       )}

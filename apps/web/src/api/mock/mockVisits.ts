@@ -780,6 +780,16 @@ export function handleVisitsApi(req: MockRequest): Response | null {
   if (method === 'GET' && path === '/visits/mine') {
     const all = s.visits
       .filter((x) => x.hostId === account.employeeId)
+      .filter((x) => {
+        const q = (query.get('q') ?? '').toLowerCase();
+        const day = new Date(x.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        return (
+          (!q || `${x.fullName} ${x.mobile}`.toLowerCase().includes(q)) &&
+          (!query.get('status') || x.status === query.get('status')) &&
+          day >= (query.get('from') ?? '') &&
+          day <= (query.get('to') ?? '9999')
+        );
+      })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     const limit = Number(query.get('limit') ?? 20);
     const cursor = query.get('cursor');

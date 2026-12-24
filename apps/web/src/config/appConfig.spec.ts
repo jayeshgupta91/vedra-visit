@@ -47,6 +47,7 @@ describe('DEFAULT_APP_CONFIG', () => {
       defaultOf('pwa.guardAutoUpdateIdleMinutes'),
     );
     expect(DEFAULT_APP_CONFIG.defaultLocale).toBe(defaultOf('i18n.defaultLocale'));
+    expect(DEFAULT_APP_CONFIG.timeFormat).toBe(defaultOf('i18n.timeFormat'));
     expect([...DEFAULT_APP_CONFIG.enabledLocales]).toEqual(defaultOf('i18n.enabledLocales'));
     expect(DEFAULT_APP_CONFIG.photoRequiredOverride).toBe(defaultOf('visit.photoRequired'));
     expect(DEFAULT_APP_CONFIG.requiresApprovalOverride).toBe(defaultOf('visit.requiresApproval'));
@@ -69,6 +70,7 @@ describe('deriveAppConfig', () => {
         'live.sseEnabled': false,
         'i18n.defaultLocale': 'hi',
         'i18n.enabledLocales': ['hi'],
+        'i18n.timeFormat': '24h',
         'visit.photoRequired': true,
         'branding.appName': 'Acme Gate',
       }),
@@ -78,6 +80,7 @@ describe('deriveAppConfig', () => {
     expect(config.sseEnabled).toBe(false);
     expect(config.defaultLocale).toBe('hi');
     expect(config.enabledLocales).toEqual(['hi']);
+    expect(config.timeFormat).toBe('24h');
     expect(config.photoRequiredOverride).toBe(true);
     expect(config.brandAppName).toBe('Acme Gate');
   });

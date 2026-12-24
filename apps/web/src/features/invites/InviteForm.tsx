@@ -43,6 +43,7 @@ import { useAuth } from '@/auth/authContext';
 import { ErrorState } from '@/components/ErrorState';
 import { useConfig } from '@/config/appConfig';
 import { PurposePicker } from '@/pages/guard/checkin/steps';
+import { TimeField } from '@/components/TimeField';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { EmployeePicker } from './EmployeePicker';
@@ -473,30 +474,26 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
           <div
             style={{
               display: anyTime ? 'none' : 'grid',
-              gridTemplateColumns: '1fr 1fr',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
               gap: 12,
             }}
           >
             <div>
               {label(t('inv.form.from'), 'inv-from')}
-              <Input
+              <TimeField
                 id="inv-from"
-                type="time"
-                size="large"
                 value={from}
                 status={showErrors && errors.window ? 'error' : undefined}
-                onChange={(e) => setFrom(e.target.value)}
+                onChange={setFrom}
               />
             </div>
             <div>
               {label(t('inv.form.to'), 'inv-to')}
-              <Input
+              <TimeField
                 id="inv-to"
-                type="time"
-                size="large"
                 value={to}
                 status={showErrors && errors.window ? 'error' : undefined}
-                onChange={(e) => setTo(e.target.value)}
+                onChange={setTo}
               />
             </div>
           </div>

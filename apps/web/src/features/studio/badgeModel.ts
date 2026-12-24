@@ -34,7 +34,8 @@ export const SAMPLE_BADGE = {
   typeName: 'Visitor',
   typeColor: '#1d4ed8',
   orgName: 'Vedra Visit',
-  validUntil: '18:00',
+  /** 6 pm on the device's clock. */
+  validUntil: new Date(2026, 0, 1, 18, 0),
 } as const;
 
 /** A new block of a type with sensible defaults. */

@@ -37,6 +37,7 @@ import { errorLabelKey } from '@/api/errors';
 import { useGates } from '@/api/gate';
 import { useCancelInvite, useCancelInviteVisitor, useUpdateInvite } from '@/api/invites';
 import { PurposePicker } from '@/pages/guard/checkin/steps';
+import { TimeField } from '@/components/TimeField';
 import { useLabels } from '@/i18n/labels';
 import {
   fmtWindow,
@@ -141,27 +142,19 @@ function EditInviteModal({ invite, onClose }: { invite: Invite; onClose: () => v
           </Checkbox>
         )}
         <div
-          style={{ display: anyTime ? 'none' : 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}
+          style={{
+            display: anyTime ? 'none' : 'grid',
+            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+            gap: 12,
+          }}
         >
           <div>
             {lab(t('inv.form.from'), 'ie-from')}
-            <Input
-              id="ie-from"
-              type="time"
-              size="large"
-              value={fromTime}
-              onChange={(e) => setFromTime(e.target.value)}
-            />
+            <TimeField id="ie-from" value={fromTime} onChange={setFromTime} />
           </div>
           <div>
             {lab(t('inv.form.to'), 'ie-to')}
-            <Input
-              id="ie-to"
-              type="time"
-              size="large"
-              value={toTime}
-              onChange={(e) => setToTime(e.target.value)}
-            />
+            <TimeField id="ie-to" value={toTime} onChange={setToTime} />
           </div>
         </div>
         {!valid && Date.parse(expectedTo) <= Date.parse(expectedFrom) && (

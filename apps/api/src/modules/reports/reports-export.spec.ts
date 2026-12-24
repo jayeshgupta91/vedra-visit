@@ -77,7 +77,9 @@ describe('ReportsService.exportXlsx (streamed)', () => {
     } as unknown as TenantPrismaService;
     const recordOutcome = vi.fn(() => Promise.resolve(1n));
     const audit = { recordOutcome } as unknown as AuditService;
-    const service = new ReportsService(db, audit, {} as ConfigService);
+    const service = new ReportsService(db, audit, {
+      resolve: () => Promise.resolve('12h'),
+    } as unknown as ConfigService);
 
     const sink = new PassThrough();
     const chunks: Buffer[] = [];

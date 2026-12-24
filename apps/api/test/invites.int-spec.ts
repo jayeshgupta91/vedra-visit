@@ -269,10 +269,11 @@ describe('create and the expected list', () => {
         .body as ExpectedVisitList;
       expect(found.items.map((i) => i.name)).toEqual(['Meera Iyer']);
     }
-    // Tomorrow's list does not include today's window.
-    const tomorrow = (await expected(guardA, `?siteId=${a.siteId}&date=${siteDate(1)}`))
+    // A later day does not include today's window. Not tomorrow: the window ends 2 hours from now,
+    // which is already tomorrow when this runs after 22:00.
+    const later = (await expected(guardA, `?siteId=${a.siteId}&date=${siteDate(2)}`))
       .body as ExpectedVisitList;
-    expect(tomorrow.items.some((i) => i.inviteId === invite.id)).toBe(false);
+    expect(later.items.some((i) => i.inviteId === invite.id)).toBe(false);
   });
 
   it('arrival with auto-approve → CHECKED_IN; all arrived → invite COMPLETED', async () => {

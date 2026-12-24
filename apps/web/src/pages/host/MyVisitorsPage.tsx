@@ -4,22 +4,32 @@
  *
  * Host home: the one-time "Enable alerts" tap (browser autoplay policy: sound only plays after a
  * user gesture; the choice is remembered), the visitors waiting for me, and all my
- * visitors, newest first, with older ones loading as I scroll (`GET /visits/mine`, ADR-062). When the API does not have that endpoint
+ * visitors, newest first, with older ones loading as I scroll, plus search and
+ * filters (`GET /visits/mine`, ADR-062). When the API does not have that endpoint
  * yet (404) only this session's decisions show. A visitor who is inside gets the one-tap
  * "Mark as met" button on their card ("Met host", ADR-050, see PendingCard / HostMet).
  * Governing permission: none beyond the host area; deciding needs approval.decide.
  */
+import { useState } from 'react';
 import { Button, Card, Flex, Typography, theme } from 'antd';
 import { BellFilled, BellOutlined } from '@ant-design/icons';
-import { useApprovalsMine, useDecidedVisits, useMyVisits } from '@/api/visits';
+import {
+  type MyVisitFilters,
+  isFiltered,
+  useApprovalsMine,
+  useDecidedVisits,
+  useMyVisits,
+} from '@/api/visits';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadMoreOnScroll } from '@/components/LoadMoreOnScroll';
 import { ErrorState } from '@/components/ErrorState';
 import { PageHeader, SectionTitle } from '@/components/PageHeader';
 import { PendingCard } from '@/features/ring/PendingCard';
 import { setAlertsEnabled, useAlertsEnabled } from '@/features/ring/alertsStore';
+import { MyVisitsFilter } from '@/features/visit/MyVisitsFilter';
 import { useLabels } from '@/i18n/labels';
 import { playTone, unlockAudio } from '@/lib/sound';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
 /** Host home page. */
 export default function MyVisitorsPage() {
@@ -30,7 +40,9 @@ export default function MyVisitorsPage() {
   const decided = useDecidedVisits();
   // `GET /visits/mine`: null while the API does not have it (older server), then only this
   // session's decisions are shown.
-  const mine = useMyVisits();
+  const [filters, setFilters] = useState<MyVisitFilters>({});
+  const mine = useMyVisits(useDebouncedValue(filters));
+  const filtered = isFiltered(filters);
   const missing = mine.data?.pages[0] === null;
   const earlier = (mine.data?.pages ?? [])
     .flatMap((page) => page?.items ?? [])
@@ -102,12 +114,18 @@ export default function MyVisitorsPage() {
           onRetry={() => void mine.refetch()}
         />
       )}
-      {(earlier.length > 0 || mine.hasNextPage) && (
+      {!missing && (earlier.length > 0 || mine.hasNextPage || filtered) && (
         <>
-          <SectionTitle>{t('host.mine')}</SectionTitle>
-          {earlier.map((v) => (
-            <PendingCard key={v.id} visit={v} />
-          ))}
+          <MyVisitsFilter title={t('host.mine')} value={filters} onChange={setFilters} />
+          {filtered && earlier.length === 0 && mine.isSuccess && !mine.isFetching && (
+            <EmptyState title={t('host.mine.none')} description={t('host.mine.none.hint')} />
+          )}
+          {/* History cards are compact and sit closer than the cards that need an answer. */}
+          <Flex vertical gap={8}>
+            {earlier.map((v) => (
+              <PendingCard key={v.id} visit={v} />
+            ))}
+          </Flex>
           {mine.hasNextPage && (
             <LoadMoreOnScroll
               label={t('host.mine.loadMore')}
@@ -122,9 +140,11 @@ export default function MyVisitorsPage() {
       {missing && decided.length > 0 && (
         <>
           <SectionTitle>{t('host.decided')}</SectionTitle>
-          {decided.map((v) => (
-            <PendingCard key={v.id} visit={v} />
-          ))}
+          <Flex vertical gap={8}>
+            {decided.map((v) => (
+              <PendingCard key={v.id} visit={v} />
+            ))}
+          </Flex>
         </>
       )}
     </Flex>

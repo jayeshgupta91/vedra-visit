@@ -2,10 +2,16 @@
  * @file lib/format.ts
  * @module web/lib
  *
- * Indian-style date, time and duration formatting for the visitor screens (DEMO_PLAN §4:
- * "Indian date format"): 17 Dec 2026, 02:35 pm, in the site's time zone (Asia/Kolkata until the
+ * The date, time and duration formatting of every screen (DEMO_PLAN §4: "Indian date format"):
+ * 17 Dec 2026, 02:35 pm (or 14:35 when `i18n.timeFormat` is `24h`, ADR-063), in the site's time zone (Asia/Kolkata until the
  * per-site time zone setting exists, TODO(step-2)).
+ *
+ * The time format is read from the config snapshot at each call. A screen shows a changed setting at
+ * once because `useLabels()` re-renders it on that change (see LabelProvider).
  */
+import { formatClockTime, formatHour, type TimeFormat } from '@entrygate/shared';
+import { getSnapshotState } from '@/config/snapshotStore';
+
 const TZ = 'Asia/Kolkata';
 
 const dateFmt = new Intl.DateTimeFormat('en-IN', {
@@ -15,21 +21,30 @@ const dateFmt = new Intl.DateTimeFormat('en-IN', {
   timeZone: TZ,
 });
 const weekdayFmt = new Intl.DateTimeFormat('en-IN', { weekday: 'short', timeZone: TZ });
-const timeFmt = new Intl.DateTimeFormat('en-IN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: true,
-  timeZone: TZ,
-});
+
+/** The tenant's time format; 12-hour before the first snapshot. */
+function timeFormat(): TimeFormat {
+  return getSnapshotState().snapshot?.values['i18n.timeFormat'] === '24h' ? '24h' : '12h';
+}
 
 /** `17 Dec 2026`, or an em dash for null. */
 export function formatDate(iso: string | null | undefined): string {
   return iso ? dateFmt.format(new Date(iso)) : '—';
 }
 
-/** `02:35 pm`, or an em dash for null. */
+/** `02:35 pm` or `14:35`, or an em dash for null. */
 export function formatTime(iso: string | null | undefined): string {
-  return iso ? timeFmt.format(new Date(iso)).toLowerCase() : '—';
+  return iso ? formatClockTime(iso, timeFormat(), TZ) : '—';
+}
+
+/** `02:35 pm` or `14:35` in the DEVICE's zone, for times typed on the device (invites). */
+export function formatDeviceTime(at: string | Date): string {
+  return formatClockTime(at, timeFormat());
+}
+
+/** `2 pm` or `14`: an hour of the day on a chart axis. */
+export function formatHourOfDay(hour: number): string {
+  return formatHour(hour, timeFormat());
 }
 
 /** `17 Dec 2026, 02:35 pm`. */
@@ -37,9 +52,14 @@ export function formatDateTime(iso: string | null | undefined): string {
   return iso ? `${formatDate(iso)}, ${formatTime(iso)}` : '—';
 }
 
-/** `Thu, 17 Dec 2026, 02:35 pm`: with the day name, for lists that span many days. */
+/** `Thu, 17 Dec 2026`: with the day name, for lists that span many days. */
+export function formatDayDate(iso: string | null | undefined): string {
+  return iso ? `${weekdayFmt.format(new Date(iso))}, ${formatDate(iso)}` : '—';
+}
+
+/** `Thu, 17 Dec 2026, 02:35 pm`. */
 export function formatDayDateTime(iso: string | null | undefined): string {
-  return iso ? `${weekdayFmt.format(new Date(iso))}, ${formatDateTime(iso)}` : '—';
+  return iso ? `${formatDayDate(iso)}, ${formatTime(iso)}` : '—';
 }
 
 /**

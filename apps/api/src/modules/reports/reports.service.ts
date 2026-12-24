@@ -20,7 +20,7 @@
  * SECURITY_PLAN A3). The "Met host" column is the time the host confirmed the meeting (ADR-050).
  */
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
-import type { DashboardToday, ReportSummary } from '@entrygate/shared';
+import { type DashboardToday, type ReportSummary, formatClockTime } from '@entrygate/shared';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -240,6 +240,7 @@ export class ReportsService {
    */
   async exportXlsx(query: { from?: string; to?: string }, target: Response): Promise<void> {
     const r = await this.range(query);
+    const timeFormat = await this.config.resolve('i18n.timeFormat', {});
     const now = new Date();
     const end = r.end < now ? r.end : now;
     const where: Prisma.VisitWhereInput = { ...siteWhere(), checkInAt: { gte: r.start, lt: end } };
@@ -267,12 +268,7 @@ export class ReportsService {
       month: '2-digit',
       year: 'numeric',
     });
-    const fmtTime = new Intl.DateTimeFormat('en-IN', {
-      timeZone: r.tz,
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
+    const time = (at: Date | null) => (at ? formatClockTime(at, timeFormat, r.tz) : '');
     target.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -295,8 +291,8 @@ export class ReportsService {
     sheet.columns = [
       { header: 'Badge no.', key: 'badge', width: 18 },
       { header: 'Date', key: 'date', width: 12 },
-      { header: 'In', key: 'in', width: 8 },
-      { header: 'Out', key: 'out', width: 8 },
+      { header: 'In', key: 'in', width: 10 },
+      { header: 'Out', key: 'out', width: 10 },
       { header: 'Minutes', key: 'minutes', width: 9 },
       { header: 'Visitor', key: 'visitor', width: 24 },
       { header: 'Mobile', key: 'mobile', width: 13 },
@@ -320,8 +316,8 @@ export class ReportsService {
             .addRow({
               badge: v.badgeNo ?? '',
               date: v.checkInAt ? fmtDate.format(v.checkInAt) : '',
-              in: v.checkInAt ? fmtTime.format(v.checkInAt) : '',
-              out: v.checkOutAt ? fmtTime.format(v.checkOutAt) : '',
+              in: time(v.checkInAt),
+              out: time(v.checkOutAt),
               minutes:
                 v.checkInAt && v.checkOutAt
                   ? Math.round((v.checkOutAt.getTime() - v.checkInAt.getTime()) / 60_000)
@@ -335,7 +331,7 @@ export class ReportsService {
               status: v.status,
               gateIn: v.checkInGate?.name ?? '',
               gateOut: v.checkOutGate?.name ?? '',
-              metHost: v.hostMetAt ? fmtTime.format(v.hostMetAt) : '',
+              metHost: time(v.hostMetAt),
             })
             .commit();
         }

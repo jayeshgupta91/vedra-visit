@@ -349,8 +349,9 @@ export const VisitListResponseSchema = z.object({ items: z.array(VisitSummarySch
 export type VisitListResponse = z.infer<typeof VisitListResponseSchema>;
 
 /**
- * `GET /visits/mine?cursor=&limit=` (approval.decide): one page of ALL visits the signed-in host
- * ever received (no date limit, ADR-062), newest first. `nextCursor` is the id of the last visit of
+ * `GET /visits/mine?q=&status=&from=&to=&cursor=&limit=` (approval.decide): one page of ALL visits
+ * the signed-in host ever received (no date limit unless asked, ADR-062), newest first. `q` matches
+ * the visitor's name or mobile number; `from`/`to` are local dates, both included. `nextCursor` is the id of the last visit of
  * the page; send it back as `cursor` for the older ones. Null = no older visits.
  */
 export const HostVisitPageSchema = z.object({
@@ -360,12 +361,16 @@ export const HostVisitPageSchema = z.object({
 /** One page of the host's own visits. */
 export type HostVisitPage = z.infer<typeof HostVisitPageSchema>;
 
-/** Query of `GET /visits/mine`. */
+/** Query of `GET /visits/mine`. Keep the filters the same while paging. */
 export const HostVisitQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(VISIT_STATUSES).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
   cursor: Uuid.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
-/** Paging of the host's own visits. */
+/** Filters and paging of the host's own visits. */
 export type HostVisitQuery = z.infer<typeof HostVisitQuerySchema>;
 
 /** Query of `GET /visits`. */

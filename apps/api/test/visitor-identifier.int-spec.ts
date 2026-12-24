@@ -330,6 +330,31 @@ describe('host visits and host phone', () => {
     expect((await mine('?cursor=abc')).status).toBe(400);
   });
 
+  it('GET /visits/mine searches by name or number and filters by status and date', async () => {
+    const mine = async (query: string): Promise<HostVisitPage['items']> => {
+      const res = await request(t.http)
+        .get(api(`/visits/mine?limit=100${query}`))
+        .set(bearer(host));
+      expect(res.status).toBe(200);
+      return (res.body as HostVisitPage).items;
+    };
+    const all = await mine('');
+    expect(await mine('&q=priya')).toHaveLength(all.length);
+    expect(await mine('&q=nobody')).toHaveLength(0);
+    const byNumber = await mine('&q=9000000004');
+    expect(byNumber).toHaveLength(1);
+    // The same number as people type it.
+    expect(await mine(`&q=${encodeURIComponent('+91 90000 00004')}`)).toEqual(byNumber);
+    // One visitor was blocked, the others are inside; two visits were moved to 5 Jan 2026 by the test above.
+    expect(await mine('&status=CHECKED_IN')).toHaveLength(all.length - 1);
+    expect(await mine('&status=BLOCKED')).toHaveLength(1);
+    expect(await mine('&status=CHECKED_OUT')).toHaveLength(0);
+    expect(await mine('&status=INVITED')).toHaveLength(0);
+    expect(await mine('&from=2026-01-05&to=2026-01-05')).toHaveLength(2);
+    expect(await mine('&to=2026-01-04')).toHaveLength(0);
+    expect(await mine('&from=2026-01-06')).toHaveLength(all.length - 2);
+  });
+
   it('visit detail carries the dialable host phone for gate users', async () => {
     await t.prisma.employee.update({
       where: { id: a.host.employeeId },

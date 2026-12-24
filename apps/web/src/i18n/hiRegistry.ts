@@ -40,6 +40,7 @@ export const hiRegistry: Readonly<Record<string, string>> = {
   'config.branding.backgroundColor.label': 'ऐप शुरू होने की स्क्रीन का रंग',
   'config.i18n.defaultLocale.label': 'डिफ़ॉल्ट भाषा',
   'config.i18n.enabledLocales.label': 'उपलब्ध भाषाएँ',
+  'config.i18n.timeFormat.label': 'समय का फ़ॉर्मैट',
   'config.pwa.guardAutoUpdateIdleMinutes.label': 'निष्क्रिय होने पर ऐप का ऑटो-अपडेट',
   'config.maintenance.nightlyHour.label': 'रात के रखरखाव का समय',
   'config.integrations.webhookSigningSecret.label': 'वेबहुक साइनिंग सीक्रेट',

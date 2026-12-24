@@ -45,6 +45,7 @@ import { errorLabelKey } from '@/api/errors';
 import { useRoleList } from '@/api/orgAdmin';
 import { useCan } from '@/auth/authContext';
 import { ResponsiveList } from '@/components/ResponsiveList';
+import { TimeField } from '@/components/TimeField';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { useDrawerWidth } from '@/lib/useMediaQuery';
@@ -372,27 +373,15 @@ function RuleEditor({ rule, availability, onClose, onSaved }: RuleEditorProps) {
           <Typography.Text type="secondary">{t('a7.rule.quietHelp')}</Typography.Text>
           {draft.quietOn && (
             <Flex gap={12} wrap>
-              <label>
+              <label style={{ width: 160 }}>
                 <Typography.Text>{t('a7.rule.quietFrom')}</Typography.Text>
                 <br />
-                <Input
-                  size="large"
-                  type="time"
-                  style={{ width: 150 }}
-                  value={draft.quietFrom}
-                  onChange={(e) => patch({ quietFrom: e.target.value })}
-                />
+                <TimeField value={draft.quietFrom} onChange={(quietFrom) => patch({ quietFrom })} />
               </label>
-              <label>
+              <label style={{ width: 160 }}>
                 <Typography.Text>{t('a7.rule.quietTo')}</Typography.Text>
                 <br />
-                <Input
-                  size="large"
-                  type="time"
-                  style={{ width: 150 }}
-                  value={draft.quietTo}
-                  onChange={(e) => patch({ quietTo: e.target.value })}
-                />
+                <TimeField value={draft.quietTo} onChange={(quietTo) => patch({ quietTo })} />
               </label>
             </Flex>
           )}

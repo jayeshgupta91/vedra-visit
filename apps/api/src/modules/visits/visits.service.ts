@@ -1804,7 +1804,8 @@ export class VisitsService implements OnModuleInit {
    * `GET /visits/mine`: one page of all visits the signed-in host received, newest first
    * (ADR-062). Not site-scoped: a host sees every visit they host.
    *
-   * @param query - `cursor` (last visit id of the previous page) and `limit`.
+   * @param query - `q` (name or mobile), `status`, `from`/`to` (local dates), `cursor` (last visit
+   *                id of the previous page) and `limit`.
    * @returns The page; empty when the user is not an employee or the cursor is not their visit.
    */
   async mineAsHost(query: HostVisitQuery): Promise<HostVisitPage> {
@@ -1823,7 +1824,11 @@ export class VisitsService implements OnModuleInit {
       where: {
         hostEmployeeId: employeeId,
         // Invited people not yet at the gate are on the host's invite screen instead.
-        status: { notIn: PRE_ARRIVAL_STATUSES },
+        status: {
+          notIn: PRE_ARRIVAL_STATUSES,
+          ...(query.status ? { equals: query.status } : {}),
+        },
+        AND: await this.hostVisitFilter(query),
         ...(after
           ? {
               OR: [
@@ -1842,6 +1847,32 @@ export class VisitsService implements OnModuleInit {
       items: await this.toSummaries(page),
       nextCursor: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,
     };
+  }
+
+  /** The search text and date range of `GET /visits/mine` as conditions. */
+  private async hostVisitFilter(query: HostVisitQuery): Promise<Prisma.VisitWhereInput[]> {
+    const and: Prisma.VisitWhereInput[] = [];
+    if (query.from || query.to) {
+      const tz = await this.timezone();
+      and.push({
+        createdAt: {
+          ...(query.from ? { gte: startOfLocalDay(query.from, tz) } : {}),
+          ...(query.to ? { lt: startOfLocalDay(addDays(query.to, 1), tz) } : {}),
+        },
+      });
+    }
+    if (query.q) {
+      // Numbers are stored as 10 digits: "+91 98200 11002" must find 9820011002.
+      const digits = /^[+\d\s()-]+$/.test(query.q) ? query.q.replace(/\D/g, '') : '';
+      const number = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+      and.push({
+        OR: [
+          { visitor: { fullName: { contains: query.q, mode: 'insensitive' as const } } },
+          ...(number ? [{ visitor: { mobile: { contains: number } } }] : []),
+        ],
+      });
+    }
+    return and;
   }
 
   /** @returns Visitors on the premises now at the user's sites (evacuation list). */

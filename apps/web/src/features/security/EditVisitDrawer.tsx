@@ -23,6 +23,7 @@ import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
 import { useEditVisit } from '@/api/security';
 import { DynamicForm } from '@/components/DynamicForm';
+import { TimeField } from '@/components/TimeField';
 import { Field } from '@/features/admin/users/fields';
 import type { LabelKey } from '@/i18n/en';
 import { useLabels } from '@/i18n/labels';
@@ -73,6 +74,7 @@ function EditVisitForm({ visit, onClose, onSaved }: Omit<EditVisitDrawerProps, '
   const definition = editableDefinition(visit.formDefinition);
   const hasFixedFields = definition.fields.length < visit.formDefinition.fields.length;
   const extendable = canExtendStay(visit.status);
+  const [outDate = '', outTime = ''] = values.expectedOutLocal.split('T');
 
   const set = <K extends keyof EditVisitValues>(key: K, value: EditVisitValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
@@ -164,14 +166,35 @@ function EditVisitForm({ visit, onClose, onSaved }: Omit<EditVisitDrawerProps, '
             error={errors.expectedOut}
             hint={t('editVisit.extend.hint')}
           >
-            <Input
-              id="ev-expected"
-              type="datetime-local"
-              size="large"
-              value={values.expectedOutLocal}
-              status={errors.expectedOut ? 'error' : undefined}
-              onChange={(e) => set('expectedOutLocal', e.target.value)}
-            />
+            {/* Two inputs, not `datetime-local`: that one ignores the app's time format. */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 165px), 1fr))',
+                gap: 12,
+              }}
+            >
+              <Input
+                id="ev-expected"
+                type="date"
+                size="large"
+                value={outDate}
+                status={errors.expectedOut ? 'error' : undefined}
+                onChange={(e) =>
+                  set(
+                    'expectedOutLocal',
+                    e.target.value ? `${e.target.value}T${outTime || '18:00'}` : '',
+                  )
+                }
+              />
+              <TimeField
+                aria-label={t('editVisit.extend.newTime')}
+                value={outTime}
+                disabled={!outDate}
+                status={errors.expectedOut ? 'error' : undefined}
+                onChange={(time) => set('expectedOutLocal', `${outDate}T${time}`)}
+              />
+            </div>
           </Field>
         </>
       )}

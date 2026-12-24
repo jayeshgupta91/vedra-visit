@@ -18,7 +18,7 @@ import { ErrorState } from '@/components/ErrorState';
 import { downloadReportExport, useReportSummary } from '@/api/visits';
 import { BarChart, HBarList } from '@/components/charts';
 import { useLabels } from '@/i18n/labels';
-import { daysAgoIso, todayIso } from '@/lib/format';
+import { daysAgoIso, formatHourOfDay, todayIso } from '@/lib/format';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { SavedReportsBar } from '@/features/admin7/SavedReportsBar';
 
@@ -192,7 +192,7 @@ export default function ReportsPage() {
               <Card title={t('reports.byHour')}>
                 <BarChart
                   ariaLabel={t('reports.byHour')}
-                  data={r.byHour.map((x) => ({ label: String(x.hour), value: x.visits }))}
+                  data={r.byHour.map((x) => ({ label: formatHourOfDay(x.hour), value: x.visits }))}
                 />
               </Card>
             </Col>

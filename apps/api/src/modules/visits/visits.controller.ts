@@ -69,7 +69,7 @@ class CreateVisitDto extends createZodDto(CreateVisitSchema) {}
 class OverrideDto extends createZodDto(OverrideSchema) {}
 /** List query. */
 class VisitSearchDto extends createZodDto(VisitSearchQuerySchema) {}
-/** Paging of the host's own visits. */
+/** Filters and paging of the host's own visits. */
 class HostVisitQueryDto extends createZodDto(HostVisitQuerySchema) {}
 /** Supervisor edit body. */
 class EditVisitDto extends createZodDto(EditVisitSchema) {}
@@ -161,7 +161,7 @@ export class VisitsController {
   }
 
   /**
-   * @param query - cursor / limit.
+   * @param query - q / status / from / to, cursor / limit.
    * @returns One page of the signed-in host's visits, newest first (ADR-062).
    */
   @Get('mine')

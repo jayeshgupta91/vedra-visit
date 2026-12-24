@@ -10,7 +10,8 @@
  *
  * From the config snapshot (config/snapshotStore.ts): `labels[locale]` become the overrides that
  * win over the built-in dictionaries, `i18n.enabledLocales` limits the language switcher and
- * `i18n.defaultLocale` is the language of a device that never chose one.
+ * `i18n.defaultLocale` is the language of a device that never chose one. A changed
+ * `i18n.timeFormat` also gives consumers a new value, so every time on screen is written again.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
@@ -85,11 +86,12 @@ export function LabelProvider({ children }: { children: ReactNode }) {
     };
   }, [language]);
 
-  // `loaded` is a dependency on purpose: a new context value makes consumers resolve labels again.
+  // `loaded` and `timeFormat` are dependencies on purpose: a new context value makes consumers
+  // resolve labels and format times (lib/format.ts reads the snapshot) again.
   const value = useMemo(
     () => ({ language, setLanguage, overrides, enabledLanguages }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [language, setLanguage, overrides, enabledLanguages, loaded],
+    [language, setLanguage, overrides, enabledLanguages, loaded, config.timeFormat],
   );
   return <LabelContext value={value}>{children}</LabelContext>;
 }

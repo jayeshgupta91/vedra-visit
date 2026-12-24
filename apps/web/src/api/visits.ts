@@ -321,20 +321,35 @@ export function useApprovalsMine(enabled = true) {
   });
 }
 
+/** Search and filters of the host's visitors; empty = all. */
+export interface MyVisitFilters {
+  /** Name or mobile number. */
+  q?: string;
+  status?: string;
+  /** Local dates (`YYYY-MM-DD`), both included. */
+  from?: string;
+  to?: string;
+}
+
+/** Whether anything limits the host's list. */
+export function isFiltered(f: MyVisitFilters): boolean {
+  return Boolean(f.q?.trim() || f.status || f.from || f.to);
+}
+
 /**
- * All of the host's visitors, newest first, loaded page by page as the host scrolls
+ * All of the host's visitors (or those matching `filters`), newest first, loaded page by page as the host scrolls
  * (`GET /visits/mine`, ADR-062). A `null` page means the API does not have the endpoint yet
  * (404): the host home then falls back to pending + this session's decisions.
  */
-export function useMyVisits(enabled = true) {
+export function useMyVisits(filters: MyVisitFilters = {}) {
   const pollMs = useLivePollMs();
   return useInfiniteQuery({
-    queryKey: ['visits', 'mine'],
+    queryKey: ['visits', 'mine', filters],
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       try {
         return await apiRequest<HostVisitPage>(
-          `/visits/mine${qs({ cursor: pageParam, limit: 20 })}`,
+          `/visits/mine${qs({ ...filters, cursor: pageParam, limit: 20 })}`,
           { signal },
         );
       } catch (error) {
@@ -343,7 +358,8 @@ export function useMyVisits(enabled = true) {
       }
     },
     getNextPageParam: (last) => last?.nextCursor ?? undefined,
-    enabled,
+    // The old list stays while a new search loads, so the screen does not jump.
+    placeholderData: keepPreviousData,
     // A refetch reloads every loaded page, so poll slowly once the host has scrolled down.
     refetchInterval: (query) =>
       (query.state.data?.pages.length ?? 0) > 1 ? Math.max(pollMs, 60_000) : pollMs,

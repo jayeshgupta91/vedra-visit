@@ -37,6 +37,16 @@ html[data-theme='contrast'] :focus-visible {
   outline-offset: 3px;
 }
 
+/* Text for screen readers only (e.g. which time of a visit is "In" and which "Out"). */
+.eg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .eg-skip-link {
   position: absolute;
   left: -9999px;

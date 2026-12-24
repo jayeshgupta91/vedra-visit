@@ -12,7 +12,7 @@
  * the few defaults are repeated here and the spec keeps them honest.
  */
 import { createContext, useContext, useMemo } from 'react';
-import type { ConfigSnapshot } from '@entrygate/shared';
+import type { ConfigSnapshot, TimeFormat } from '@entrygate/shared';
 import { useSnapshot } from './snapshotStore';
 
 /** The behaviour flags and limits the screens use. */
@@ -35,6 +35,8 @@ export interface AppConfig {
   defaultLocale: 'en' | 'hi';
   /** `i18n.enabledLocales`: languages users may switch to. */
   enabledLocales: readonly ('en' | 'hi')[];
+  /** `i18n.timeFormat`: 12-hour or 24-hour times (lib/format.ts reads it too, ADR-063). */
+  timeFormat: TimeFormat;
   /** `visit.photoRequired`: tenant/site/gate override; null = the visitor type decides. */
   photoRequiredOverride: boolean | null;
   /** `visit.requiresApproval`: override; null = the visitor type decides. */
@@ -74,6 +76,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   sseEnabled: true,
   defaultLocale: 'en',
   enabledLocales: ['en', 'hi'],
+  timeFormat: '12h',
   photoRequiredOverride: null,
   requiresApprovalOverride: null,
   maxDurationOverride: null,
@@ -138,6 +141,7 @@ export function deriveAppConfig(snapshot: ConfigSnapshot | null): AppConfig {
     sseEnabled: bool(v['live.sseEnabled'], D.sseEnabled),
     defaultLocale: locale(v['i18n.defaultLocale'], D.defaultLocale),
     enabledLocales: locales.length > 0 ? locales : D.enabledLocales,
+    timeFormat: v['i18n.timeFormat'] === '24h' ? '24h' : D.timeFormat,
     photoRequiredOverride: triState(v['visit.photoRequired']),
     requiresApprovalOverride: triState(v['visit.requiresApproval']),
     maxDurationOverride:

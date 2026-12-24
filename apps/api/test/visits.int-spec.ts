@@ -807,7 +807,8 @@ describe('met host (ADR-050)', () => {
     expect((await markMet(visit.id, hostA)).status).toBe(200);
   });
 
-  it('puts the met time in the register export', async () => {
+  /** The "Met host" column of the exported register. */
+  const metTimes = async (): Promise<string[]> => {
     const res = await request(t.http)
       .get(api('/reports/export?format=xlsx'))
       .set(bearer(adminA))
@@ -828,7 +829,18 @@ describe('met host (ADR-050)', () => {
     sheet?.eachRow((row, n) => {
       if (n > 1) times.push(row.getCell(idx).text);
     });
-    expect(times.some((x) => /^\d{2}:\d{2}$/.test(x))).toBe(true);
+    return times;
+  };
+
+  it('puts the met time in the register export, in the configured time format (ADR-063)', async () => {
+    const times = await metTimes();
+    expect(times.some((x) => /^\d{2}:\d{2} [ap]m$/.test(x))).toBe(true);
     expect(times.some((x) => x === '')).toBe(true);
+    const set = await request(t.http)
+      .put(api('/admin/config/i18n.timeFormat'))
+      .set(bearer(adminA))
+      .send({ scopeType: 'TENANT', value: '24h' });
+    expect(set.status).toBe(200);
+    expect((await metTimes()).some((x) => /^\d{2}:\d{2}$/.test(x))).toBe(true);
   });
 });
