@@ -230,6 +230,11 @@ export const VISIT_ACTIONS = [
    * ADR-050). `meta.minutesAfterCheckIn` only; no names or numbers.
    */
   'VISIT.HOST_MET',
+  /**
+   * A PDF of the visitor pass was made at the gate, to share it (ADR-064). The app that receives
+   * it is chosen in the device's share sheet and is not known to the system.
+   */
+  'VISIT.BADGE_PDF_CREATED',
 ] as const;
 
 /**

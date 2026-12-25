@@ -183,6 +183,16 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'badge.signVisitor': 'विज़िटर के हस्ताक्षर',
   'badge.signEmployee': 'कर्मचारी के हस्ताक्षर',
   'badge.print': 'बैज प्रिंट करें',
+  'badge.share': 'PDF शेयर करें',
+  'badge.share.title': 'विज़िटर पास शेयर करें',
+  'badge.share.making': 'PDF बन रहा है…',
+  'badge.share.ready': '{name} तैयार है।',
+  'badge.share.send': 'शेयर करें (WhatsApp, Telegram, …)',
+  'badge.share.download': 'डाउनलोड करें',
+  'badge.share.saved': 'PDF आपके डाउनलोड में सेव हो गया।',
+  'badge.share.failed': 'PDF नहीं बन सका। फिर से कोशिश करें या बैज प्रिंट करें।',
+  'badge.share.privacy':
+    'इसमें विज़िटर की फ़ोटो और चेक-आउट QR कोड है। इसे केवल विज़िटर या ज़रूरी व्यक्ति को भेजें।',
   'badge.next': 'अगला विज़िटर',
   'badge.done': 'गेट होम पर वापस',
 

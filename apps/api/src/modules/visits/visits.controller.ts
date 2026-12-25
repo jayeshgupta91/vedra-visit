@@ -10,6 +10,7 @@
  *   POST /visits/:id/override    admit without approval (reason)      visit.override | visit.checkin*
  *   POST /visits/:id/checkout/undo  reopen a just-closed visit (reason) visit.checkout (ADR-034)
  *   POST /visits/:id/met         the host confirms the meeting        approval.decide** (ADR-050)
+ *   POST /visits/:id/badge/pdf   allow + record a PDF of the pass     visit.checkin (ADR-064)
  *   GET  /visits/inside          on the premises now                  visit.view
  *   GET  /visits/pending         waiting for approval                 visit.view
  *   GET  /visits/mine            all the host's visits, paged         approval.decide
@@ -151,6 +152,18 @@ export class VisitsController {
   @RequirePermission('approval.decide')
   markHostMet(@Param('id', UuidParam) id: string): Promise<VisitSummary> {
     return this.visits.markHostMet(id);
+  }
+
+  /**
+   * Asked before the web app makes a PDF of the visitor pass to share.
+   * @param id - Visit id.
+   * @returns Nothing (204). Audited `VISIT.BADGE_PDF_CREATED`.
+   */
+  @Post(':id/badge/pdf')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('visit.checkin')
+  recordBadgePdf(@Param('id', UuidParam) id: string): Promise<void> {
+    return this.visits.recordBadgePdf(id);
   }
 
   /** @returns `{ items }`: visitors inside now. */

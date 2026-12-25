@@ -175,6 +175,8 @@ const WRITE_ROUTE_AUDIT: Record<string, Expectation> = {
   'POST /visits/:id/checkout/undo': { actions: ['VISIT.CHECKOUT_UNDONE'] },
   // ADR-050. Behaviour proven in visits.int-spec.ts ("met host").
   'POST /visits/:id/met': { actions: ['VISIT.HOST_MET'] },
+  // ADR-064. Behaviour proven in visits.int-spec.ts ("share the visitor pass").
+  'POST /visits/:id/badge/pdf': { actions: ['VISIT.BADGE_PDF_CREATED'] },
   'POST /admin/approval-policies': { actions: ['CONFIG.POLICY_CREATED'] },
   'PUT /admin/approval-policies/:id': { actions: ['CONFIG.POLICY_PUBLISHED'] },
   'POST /admin/approval-policies/:id/status': {

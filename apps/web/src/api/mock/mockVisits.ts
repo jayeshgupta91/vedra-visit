@@ -719,6 +719,29 @@ export function handleVisitsApi(req: MockRequest): Response | null {
     return json(200, summary(s, x, req));
   }
 
+  // Pass PDF (ADR-064): allowed only with the setting on and the visitor inside.
+  const badgePdf = m(/^\/visits\/([\w-]+)\/badge\/pdf$/);
+  if (method === 'POST' && badgePdf) {
+    const x = s.visits.find((y) => y.id === badgePdf[1]);
+    if (!x) return err(404, 'VISIT_NOT_FOUND', 'Not found');
+    if (mockSettingValue('badge.shareEnabled') !== true)
+      return err(403, 'BADGE_SHARE_DISABLED', 'Switched off');
+    if (x.status !== 'CHECKED_IN') return err(409, 'INVALID_STATE', 'Not inside');
+    addAudit(
+      s,
+      {
+        action: 'VISIT.BADGE_PDF_CREATED',
+        entity: 'visit',
+        entityId: x.id,
+        entityLabel: x.badgeNo ? `Visit ${x.badgeNo}` : 'Visit',
+        changes: null,
+      },
+      req,
+    );
+    save(s);
+    return new Response(null, { status: 204 });
+  }
+
   // "Met host" (ADR-050): only the visit's own host, only while inside, once (idempotent).
   const met = m(/^\/visits\/([\w-]+)\/met$/);
   if (method === 'POST' && met) {

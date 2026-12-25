@@ -139,4 +139,5 @@ export const hiLive: Readonly<Record<keyof typeof enLive, string>> = {
     'यह अनुरोध अब आपके जवाब का इंतज़ार नहीं कर रहा। हो सकता है किसी और ने जवाब दे दिया हो।',
   'error.NOT_YOUR_VISIT': 'मुलाक़ात की पुष्टि सिर्फ़ वही होस्ट कर सकते हैं जिनसे विज़िटर मिलने आया है।',
   'error.HOST_MEET_DISABLED': 'इस साइट पर मुलाक़ात की पुष्टि बंद है।',
+  'error.BADGE_SHARE_DISABLED': 'इस साइट पर विज़िटर पास शेयर करना बंद है।',
 };

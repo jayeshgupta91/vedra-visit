@@ -141,7 +141,7 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'BUNDLE_REFERENCE_MISSING':
     case 'PRESET_NOT_FOUND':
       return `error.${error.code}` as LabelKey;
-    // Approvals, check-out undo and push (ADR-036); "Met host" (ADR-050).
+    // Approvals, check-out undo and push (ADR-036); "Met host" (ADR-050); pass PDF (ADR-064).
     case 'UNDO_WINDOW_PASSED':
     case 'PUSH_ENDPOINT_NOT_ALLOWED':
     case 'PUSH_NOT_CONFIGURED':
@@ -150,6 +150,7 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'APPROVAL_NOT_YOURS':
     case 'NOT_YOUR_VISIT':
     case 'HOST_MEET_DISABLED':
+    case 'BADGE_SHARE_DISABLED':
       return `error.${error.code}` as LabelKey;
     case 'FORM_OUTDATED':
       return 'error.FORM_OUTDATED';

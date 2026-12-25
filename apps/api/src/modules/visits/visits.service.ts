@@ -57,6 +57,7 @@ import {
   type FormDefinition,
   type FormRuleContext,
   HostMetErrorCode,
+  BadgeShareErrorCode,
   type HostVisitPage,
   type HostVisitQuery,
   InviteErrorCode,
@@ -1074,6 +1075,41 @@ export class VisitsService implements OnModuleInit {
     });
     this.notify(visit, VisitStatus.CHECKED_IN);
     return this.summary(visit.id);
+  }
+
+  /* ---------------------------------------------------------------------------- pass PDF -- */
+
+  /**
+   * `POST /visits/:id/badge/pdf` (ADR-064): allows and records a PDF of the visitor pass that the
+   * guard is about to share. The web app draws the file; nothing is stored here.
+   *
+   * @param id - Visit id.
+   * @throws AppException 404 VISIT_NOT_FOUND, 403 BADGE_SHARE_DISABLED (`badge.shareEnabled` off at
+   *         the visit's site), 409 INVALID_STATE (not inside: the QR code no longer works).
+   * @sideeffect Audit `VISIT.BADGE_PDF_CREATED`, written before the file is made.
+   */
+  async recordBadgePdf(id: string): Promise<void> {
+    const visit = await this.db.client.visit.findFirst({
+      where: { id, ...siteWhere() },
+      select: { id: true, status: true, badgeNo: true, siteId: true },
+    });
+    if (!visit) throw visitNotFound();
+    if (!(await this.config.resolve('badge.shareEnabled', { siteId: visit.siteId }))) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        BadgeShareErrorCode.BADGE_SHARE_DISABLED,
+        'Sharing the visitor pass is switched off for this site.',
+      );
+    }
+    if (visit.status !== VisitStatus.CHECKED_IN)
+      throw invalidState('The pass can only be shared while the visitor is inside.');
+    // No business row changes, so there is no transaction to join.
+    await this.audit.recordOutcome({
+      action: 'VISIT.BADGE_PDF_CREATED',
+      entity: 'Visit',
+      entityId: visit.id,
+      entityLabel: visitAuditLabel(visit.badgeNo),
+    });
   }
 
   /* ----------------------------------------------------------------------------- met host -- */

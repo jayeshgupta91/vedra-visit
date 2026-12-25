@@ -187,6 +187,16 @@ export const enScreens = {
   'badge.signVisitor': "Visitor's signature",
   'badge.signEmployee': "Employee's signature",
   'badge.print': 'Print badge',
+  'badge.share': 'Share PDF',
+  'badge.share.title': 'Share visitor pass',
+  'badge.share.making': 'Making the PDF…',
+  'badge.share.ready': '{name} is ready.',
+  'badge.share.send': 'Share (WhatsApp, Telegram, …)',
+  'badge.share.download': 'Download',
+  'badge.share.saved': 'PDF saved to your downloads.',
+  'badge.share.failed': 'The PDF could not be made. Try again, or print the badge.',
+  'badge.share.privacy':
+    "It has the visitor's photo and check-out QR code. Send it only to the visitor or someone who needs it.",
   'badge.next': 'Next visitor',
   'badge.done': 'Back to gate home',
 

@@ -213,6 +213,17 @@ export function fetchFileBlob(id: string, signal?: AbortSignal): Promise<Blob> {
   return apiRequest<Blob>(`/files/${id}`, { responseType: 'blob', signal });
 }
 
+/**
+ * Asks the server before a PDF of the visitor pass is made (ADR-064).
+ *
+ * @param id - Visit id.
+ * @throws ApiRequestError 403 BADGE_SHARE_DISABLED, 404 VISIT_NOT_FOUND, 409 INVALID_STATE.
+ * @sideeffect The server audits it (`VISIT.BADGE_PDF_CREATED`).
+ */
+export function recordBadgePdf(id: string): Promise<void> {
+  return apiRequest<void>(`/visits/${encodeURIComponent(id)}/badge/pdf`, { method: 'POST' });
+}
+
 /* -------------------------------------------------------------------------------- visits -- */
 
 /** Check-in. Sends the selected gate; the result is CHECKED_IN or PENDING_APPROVAL. */

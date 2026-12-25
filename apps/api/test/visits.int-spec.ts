@@ -18,7 +18,9 @@
  *     route (check-in/out, inside, pending, log, detail, lookup) or SSE payload carries one;
  *   - "Met host" (ADR-050): only the visit's own host marks it, only while CHECKED_IN, once
  *     (idempotent), audited VISIT.HOST_MET + SSE; the guard sees `hostMetAt`; the setting off
- *     hides the field and refuses the call; the register export has the "Met host" column.
+ *     hides the field and refuses the call; the register export has the "Met host" column;
+ *   - sharing the visitor pass (ADR-064): refused until `badge.shareEnabled` is on, then only for
+ *     a visitor inside, only at the user's own tenant and with visit.checkin; audited each time.
  */
 import type { AuditLogPage, VisitSummary, VisitorType } from '@entrygate/shared';
 import ExcelJS from 'exceljs';
@@ -653,6 +655,63 @@ describe('dashboard, reports and audit viewer', () => {
     ).toBe(true);
     const guard = await request(t.http).get(api('/audit/logs')).set(bearer(guardA));
     expect(guard.status).toBe(403);
+  });
+});
+
+describe('share the visitor pass (ADR-064)', () => {
+  const makePdf = (id: string, token: string) =>
+    request(t.http)
+      .post(api(`/visits/${id}/badge/pdf`))
+      .set(bearer(token));
+  const pdfRows = async (visitId: string) =>
+    (await auditRows(t.prisma, a.tenantId)).filter(
+      (r) => r.action === 'VISIT.BADGE_PDF_CREATED' && r.entityId === visitId,
+    );
+
+  it('is off by default; when on, allowed for a visitor inside and audited', async () => {
+    const checkedIn = await checkIn(visitBody(guest, '9123456781', {}));
+    expect(checkedIn.body.status).toBe('CHECKED_IN');
+    const id = checkedIn.body.id as string;
+
+    const off = await makePdf(id, guardA);
+    expect([off.status, off.body.code]).toEqual([403, 'BADGE_SHARE_DISABLED']);
+    expect(await pdfRows(id)).toHaveLength(0);
+
+    const scope = { scopeType: 'SITE', scopeId: a.siteId };
+    const set = await request(t.http)
+      .put(api('/admin/config/badge.shareEnabled'))
+      .set(bearer(adminA))
+      .send({ ...scope, value: true, reason: 'Client asked for it' });
+    expect(set.status).toBe(200);
+    try {
+      expect((await makePdf(id, guardA)).status).toBe(204);
+      const rows = await pdfRows(id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.actorUserId).toBe(a.guard.id);
+      const recorded = JSON.stringify([rows[0]?.changes, rows[0]?.meta, rows[0]?.entityLabel]);
+      expect(recorded).not.toContain('Ravi');
+      expect(recorded).not.toContain('9123456781');
+
+      // No visit.checkin (host), another tenant's guard.
+      expect((await makePdf(id, hostA)).status).toBe(403);
+      expect((await makePdf(id, guardB)).status).toBe(404);
+
+      const out = await request(t.http)
+        .post(api('/visits/checkout'))
+        .set(bearer(guardA))
+        .set('x-gate-id', a.gateId)
+        .send({ visitId: id });
+      expect(out.status).toBe(200);
+      const late = await makePdf(id, guardA);
+      expect([late.status, late.body.code]).toEqual([409, 'INVALID_STATE']);
+      expect(await pdfRows(id)).toHaveLength(1);
+    } finally {
+      const reset = await request(t.http)
+        .post(api('/admin/config/badge.shareEnabled/reset'))
+        .set(bearer(adminA))
+        .send(scope);
+      expect(reset.status).toBe(200);
+    }
   });
 });
 

@@ -328,6 +328,18 @@ export const HostMetErrorCode = {
 } as const;
 
 /**
+ * `POST /visits/:id/badge/pdf` (visit.checkin; ADR-064), no body, answers 204: permission to make a
+ * PDF of the visitor pass, and the audit record of it (`VISIT.BADGE_PDF_CREATED`). The web app calls
+ * it first and then draws the PDF itself. Only while the visit is CHECKED_IN and with
+ * `badge.shareEnabled` on at the visit's site.
+ * Errors: 404 VISIT_NOT_FOUND (also outside the user's sites), 403 BADGE_SHARE_DISABLED (setting
+ * off), 409 INVALID_STATE (not inside).
+ */
+export const BadgeShareErrorCode = {
+  BADGE_SHARE_DISABLED: 'BADGE_SHARE_DISABLED',
+} as const;
+
+/**
  * `POST /visits/:id/override` (visit.override): admit a PENDING_APPROVAL visit without the
  * host's answer. A reason is mandatory (audited `VISIT.OVERRIDDEN`). Returns `VisitSummary`.
  */

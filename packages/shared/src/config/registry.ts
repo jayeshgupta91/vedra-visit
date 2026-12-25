@@ -402,6 +402,18 @@ export const CONFIG_REGISTRY = [
     scopes: ['TENANT', 'SITE'],
     ui: { widget: 'switch' },
   }),
+  defineConfig({
+    key: 'badge.shareEnabled',
+    category: 'Badges',
+    label: 'Share the visitor pass as PDF',
+    description:
+      'Shows a "Share PDF" button beside "Print badge", so the guard can send the pass on WhatsApp, Telegram, e-mail or any app on the device. The PDF has the same details as the printed pass, including the photo and the check-out QR code. Every PDF made is recorded in the audit trail. Off = the button is hidden.',
+    schema: z.boolean(),
+    // Off by default: a shared file leaves the organisation, so an admin decides (ADR-064).
+    default: false,
+    scopes: ['TENANT', 'SITE'],
+    ui: { widget: 'switch' },
+  }),
   /* ---------------------------------------------------------------------- Live updates -- */
   defineConfig({
     key: 'live.sseEnabled',

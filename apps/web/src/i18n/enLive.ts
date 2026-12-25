@@ -151,4 +151,5 @@ export const enLive = {
     'This request is not waiting for you any more. Someone else may have answered it.',
   'error.NOT_YOUR_VISIT': 'Only the host this visitor came to see can confirm the meeting.',
   'error.HOST_MEET_DISABLED': 'Confirming meetings is switched off for this site.',
+  'error.BADGE_SHARE_DISABLED': 'Sharing the visitor pass is switched off for this site.',
 } as const;

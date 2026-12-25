@@ -11,7 +11,8 @@
  *     raises `approval.callHost`, and an Override button that asks for a reason: always with
  *     `visit.override`, and with `visit.checkin` once the chain's final timeout was GUARD_OVERRIDE
  *     (`ApprovalChain.guardMayAdmit`, ADR-034);
- *   - approved: a green confirmation, then the printable badge with its Print button;
+ *   - approved: a green confirmation, then the printable badge with its Print button and, with
+ *     `badge.shareEnabled` on and the visitor inside, "Share PDF" (ADR-064);
  *   - REJECTED / BLOCKED: a red screen with the host's remarks and who answered.
  * Reload-proof: everything comes from the server state of the visit.
  * Governing permission: visit.checkin (route); the Override button needs visit.override, or
@@ -43,6 +44,7 @@ import {
   waitingDeadline,
 } from '@/features/approvals/approvalChainModel';
 import { BadgeCard } from '@/features/visit/BadgeCard';
+import { ShareBadge } from '@/features/visit/ShareBadge';
 import { useLabels } from '@/i18n/labels';
 import { useCallHostRequested } from '@/live/gatePrompts';
 import { formatClock } from '@/lib/format';
@@ -275,6 +277,7 @@ export default function VisitStatusPage() {
   const { visitId } = useParams();
   const t = useLabels();
   const { user } = useAuth();
+  const { badgeShareEnabled } = useConfig();
   const visitQuery = useVisit(visitId, true);
   const visit = visitQuery.data;
   const status = visit?.status;
@@ -350,6 +353,10 @@ export default function VisitStatusPage() {
         >
           {t('badge.print')}
         </Button>
+        {/* Only while inside: after check-out the pass and its QR code are no longer valid. */}
+        {badgeShareEnabled && visit.status === 'CHECKED_IN' && (
+          <ShareBadge visit={visit} orgName={user?.tenant.name ?? ''} />
+        )}
         <Link to="/guard/check-in">
           <Button
             size="large"
