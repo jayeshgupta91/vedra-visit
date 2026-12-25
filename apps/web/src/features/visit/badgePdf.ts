@@ -3,7 +3,8 @@
  * @module web/features/visit
  *
  * Draws the visitor pass on a canvas and returns it as a one-page PDF to share (ADR-064). It shows
- * the same details as the printed pass (BadgeCard.tsx): keep the two in step. Drawn in the browser
+ * the same pass in the same place as "Print badge" does on A4: photo on the left, on the top half of
+ * the sheet (BadgeCard.tsx + the print rules in features/badge.css): keep them in step. Drawn in the browser
  * so that names in any script look right and the photo never has to be sent anywhere again.
  * Loaded only when the guard taps "Share PDF". The mobile number is always masked (ADR-049).
  */
@@ -36,15 +37,23 @@ export interface BadgePdfInput {
   labels: BadgePdfLabels;
 }
 
-/** Layout width, the same as the pass on screen. */
-const WIDTH = 380;
-/** Canvas pixels per layout pixel: about 275 dpi on the A6-wide page. */
-const SCALE = 3;
-/** Drawing height; the page is cut to what was used. */
-const MAX_HEIGHT = 1400;
+/** CSS pixels per millimetre: the drawing uses the pixel sizes of the printed pass. */
+const MM = 96 / 25.4;
+/** Printed pass width (97 mm, badge.css), and how much A4 paper enlarges it (`zoom` there). */
+const WIDTH_MM = 97;
+const A4_ZOOM = 1.2;
+const WIDTH = WIDTH_MM * MM;
+/** The `@page` margin of the printed pass. */
+const PAGE_MARGIN_MM = 4;
+/** Down to the middle of the sheet: a pass with very long names still stays on the top half. */
+const MAX_HEIGHT_MM = 297 / 2 - PAGE_MARGIN_MM;
+/** Canvas pixels per layout pixel: about 320 dpi on paper. */
+const SCALE = 4;
+/** Drawing height; the picture is cut to what was used. */
+const MAX_HEIGHT = 1200;
 const PAD = 16;
-const PAGE_WIDTH_MM = 105;
-const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Devanagari', sans-serif";
+/** Line height of the pass. */
+const LINE = 1.25;
 const DARK = '#111';
 const MUTED = '#444';
 
@@ -121,8 +130,10 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
       : null,
   ]);
 
+  // The app's own font, so the PDF and the printed pass look alike.
+  const font = getComputedStyle(document.body).fontFamily || 'sans-serif';
   const canvas = document.createElement('canvas');
-  canvas.width = WIDTH * SCALE;
+  canvas.width = Math.round(WIDTH * SCALE);
   canvas.height = MAX_HEIGHT * SCALE;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No canvas');
@@ -144,12 +155,12 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
       align = 'center',
     }: { x?: number; max?: number; align?: CanvasTextAlign } = {},
   ) => {
-    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.font = `${weight} ${size}px ${font}`;
     ctx.fillStyle = color;
     ctx.textAlign = align;
     for (const line of wrap(ctx, value, max)) {
       ctx.fillText(line, x, y);
-      y += size * 1.3;
+      y += size * LINE;
     }
   };
   const rule = (x1: number, x2: number, color: string, width = 1, dash: number[] = []) => {
@@ -165,18 +176,22 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
 
   // Type band. Measured first, because its height depends on how the type name wraps.
   const type = visit.visitorType.name.toUpperCase();
-  ctx.font = `800 28px ${FONT}`;
-  const bandHeight = wrap(ctx, type, WIDTH - 2 * PAD).length * 28 * 1.3 + 22;
+  ctx.letterSpacing = '2px';
+  ctx.font = `800 28px ${font}`;
+  const bandHeight = wrap(ctx, type, WIDTH - 2 * PAD).length * 28 * LINE + 24;
   ctx.fillStyle = visit.visitorType.color;
   ctx.fillRect(0, 0, WIDTH, bandHeight);
   y = 12;
+  // Glyphs sit high in their line box, so start a little lower to look centred.
+  y += 3;
   text(type, 28, 800, '#fff');
+  ctx.letterSpacing = '0px';
   y = bandHeight + 1.5;
   rule(0, WIDTH, DARK, 3);
   y += 9;
 
   if (logo) {
-    ctx.font = `600 12px ${FONT}`;
+    ctx.font = `600 12px ${font}`;
     const left = (WIDTH - ctx.measureText(input.appName).width - 24) / 2;
     ctx.drawImage(logo, left, y, 18, 18);
     y += 2;
@@ -184,9 +199,11 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
     y += 6;
   }
 
-  // Photo, cropped to a square from the middle.
-  const size = 176;
-  const px = (WIDTH - size) / 2;
+  // Photo on the left, cropped to a square from the middle.
+  y += 3 * MM;
+  const size = 34 * MM;
+  const px = 3 * MM;
+  const heroTop = y;
   if (photo) {
     const side = Math.min(photo.naturalWidth, photo.naturalHeight);
     const sx = (photo.naturalWidth - side) / 2;
@@ -195,38 +212,51 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
   } else {
     ctx.fillStyle = '#bbb';
     ctx.fillRect(px, y, size, size);
-    const top = y;
-    y += size / 2 - 32;
-    text(initials(visit.visitor.fullName), 56, 700, '#fff', { max: size });
-    y = top;
+    y += size / 2 - 26;
+    text(initials(visit.visitor.fullName), 44, 700, '#fff', { x: px + size / 2, max: size });
+    y = heroTop;
   }
   ctx.strokeStyle = DARK;
   ctx.lineWidth = 2;
   ctx.strokeRect(px, y, size, size);
-  y += size + 10;
 
-  text(visit.visitor.fullName, 26, 800, DARK);
-  text(visit.visitor.mobileMasked, 14, 400, MUTED);
-  y += 6;
-  rule(PAD, WIDTH - PAD, '#bbb');
-  y += 7;
-  text(labels.host.toUpperCase(), 12, 400, MUTED);
-  text(visit.host.name, 18, 700, DARK);
-  if (visit.host.department) text(visit.host.department, 14, 400, MUTED);
-  y += 12;
-
-  // Facts on the left, QR code on the right.
-  const top = y;
-  const qrSize = 140;
-  const factsWidth = WIDTH - 2 * PAD - qrSize - 12;
-  const fact = (label: string, value: string) => {
-    text(label.toUpperCase(), 12, 400, MUTED, { x: PAD, max: factsWidth, align: 'left' });
-    text(value, 16, 700, DARK, { x: PAD, max: factsWidth, align: 'left' });
-    y += 5;
+  // Name and host on the right, centred against the photo. Drawn twice: the first pass measures.
+  const nameX = px + size + 3 * MM;
+  const beside = { x: nameX, max: WIDTH - 3 * MM - nameX, align: 'left' as const };
+  const person = () => {
+    text(visit.visitor.fullName, 26, 800, DARK, beside);
+    text(visit.visitor.mobileMasked, 14, 400, MUTED, beside);
+    y += 6;
+    rule(nameX, WIDTH - 3 * MM, '#bbb');
+    y += 7;
+    text(labels.host.toUpperCase(), 12, 400, MUTED, beside);
+    text(visit.host.name, 18, 700, DARK, beside);
+    if (visit.host.department) text(visit.host.department, 14, 400, MUTED, beside);
   };
-  fact(labels.date, formatDate(visit.checkInAt));
-  fact(labels.inTime, formatTime(visit.checkInAt));
+  person();
+  const personHeight = y - heroTop;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(nameX - 2, heroTop, WIDTH - nameX + 2, personHeight + 10);
+  y = heroTop + Math.max(0, (size - personHeight) / 2);
+  person();
+  y = heroTop + Math.max(size, personHeight) + 2 * MM + 12;
+
+  // Facts on the left (date and time side by side), QR code on the right.
+  const top = y;
+  const qrSize = 30 * MM;
+  const factsWidth = WIDTH - 2 * PAD - qrSize - 12;
+  const half = (factsWidth - 12) / 2;
+  const fact = (label: string, value: string, x = PAD, max = factsWidth) => {
+    text(label.toUpperCase(), 12, 400, MUTED, { x, max, align: 'left' });
+    text(value, 16, 700, DARK, { x, max, align: 'left' });
+  };
+  fact(labels.date, formatDate(visit.checkInAt), PAD, half);
+  const dateEnd = y;
+  y = top;
+  fact(labels.inTime, formatTime(visit.checkInAt), PAD + half + 12, half);
+  y = Math.max(y, dateEnd) + 8;
   fact(labels.validUntil, formatDateTime(visit.expectedOutAt));
+  y += 8;
   fact(labels.badgeNo, visit.badgeNo ?? '—');
   if (qr) {
     // Whole canvas pixels and no smoothing keep the code sharp for the scanner.
@@ -265,7 +295,18 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
   page.height = Math.min(canvas.height, Math.ceil(y * SCALE));
   const pageCtx = page.getContext('2d');
   if (!pageCtx) throw new Error('No canvas');
+  pageCtx.fillStyle = '#fff';
+  pageCtx.fillRect(0, 0, page.width, page.height);
+  // The thin rounded outline of the printed pass; half of the line falls outside, hence the inset.
+  pageCtx.beginPath();
+  pageCtx.roundRect(SCALE / 2, SCALE / 2, page.width - SCALE, page.height - SCALE, 3 * MM * SCALE);
+  pageCtx.save();
+  pageCtx.clip();
   pageCtx.drawImage(canvas, 0, 0);
+  pageCtx.restore();
+  pageCtx.strokeStyle = '#000';
+  pageCtx.lineWidth = SCALE;
+  pageCtx.stroke();
   const jpeg = await new Promise<Blob | null>((resolve) =>
     page.toBlob(resolve, 'image/jpeg', 0.92),
   );
@@ -274,6 +315,8 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
     jpeg: new Uint8Array(await jpeg.arrayBuffer()),
     widthPx: page.width,
     heightPx: page.height,
-    pageWidthMm: PAGE_WIDTH_MM,
+    widthMm: WIDTH_MM * A4_ZOOM,
+    maxHeightMm: MAX_HEIGHT_MM,
+    topMm: PAGE_MARGIN_MM,
   });
 }

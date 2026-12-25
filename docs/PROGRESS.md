@@ -123,6 +123,8 @@ Step 1 **wave 5 (review fixes) was stopped mid-way** because the usage limit was
 
 ## Session log (newest first)
 
+- **2026-12-25: The shared pass PDF looks like the print. Not committed, not deployed.** Owner: the shared PDF filled the whole sheet, the print half a page. `badgePdf.ts` now draws the print layout (photo left, rounded outline, app font) and `lib/imagePdf.ts` puts it on the top half of an A4 page. Compared side by side with the browser's A4 print output (English, Hindi, long name). Web only. Not tried: a real printer or phone.
+
 - **2026-12-25: Share the visitor pass as PDF (client request, ADR-064). LIVE (release 20261225145321, git `dc48849`, no migration, health api + web 200; not pushed).** The setting is still off on the live site: an admin switches it on. New setting Config Studio > Settings > Badges > "Share the visitor pass as PDF" (`badge.shareEnabled`, default OFF, TENANT/SITE). When on, "Share PDF" sits beside "Print badge" on `/guard/visit/:id` while the visitor is inside. API `POST /visits/:id/badge/pdf` (204, audited `VISIT.BADGE_PDF_CREATED`); web `ShareBadge.tsx`, `badgePdf.ts`, `lib/imagePdf.ts`. No migration, no new package.
   - Checks: typecheck, eslint (changed files), web unit 598, int 271 + 1 skipped, guard route 249.7 of 250 KB. api+shared unit 387/388: `health.controller.spec.ts` timed out while three suites ran together, passes alone. Local browser run: setting on, PDF made and downloaded, English and Hindi passes looked at. Not run: Playwright e2e suite, a real phone's share sheet.
   - Dev DB: the setting was switched on and reset during the check (config history and audit rows remain).

@@ -2,7 +2,7 @@
  * @file lib/imagePdf.ts
  * @module web/lib
  *
- * Wraps one JPEG picture in a one-page PDF. Used for the shared visitor pass (ADR-064), which the
+ * Puts one JPEG picture on an A4 page as a PDF. Used for the shared visitor pass (ADR-064), which the
  * browser draws itself so that every script (Hindi names) prints correctly. A PDF can carry a JPEG
  * as it is, so this needs a few lines instead of a PDF library in the guard's download.
  */
@@ -10,24 +10,32 @@
 /** PDF points per millimetre. */
 const PT_PER_MM = 72 / 25.4;
 
-/** The picture and the page it fills. */
+/** A4 paper in millimetres. */
+const A4 = { width: 210, height: 297 };
+
+/** The picture and its place on the page. */
 export interface ImagePdfInput {
   /** Baseline RGB JPEG bytes (what `canvas.toBlob('image/jpeg')` makes). */
   jpeg: Uint8Array;
   /** Picture size in pixels. */
   widthPx: number;
   heightPx: number;
-  /** Page width in millimetres; the height follows the picture's shape. */
-  pageWidthMm: number;
+  /** Printed width of the picture in millimetres; the height follows its shape. */
+  widthMm: number;
+  /** A taller picture is made smaller to fit this height. */
+  maxHeightMm: number;
+  /** Space above the picture, which is centred from left to right. */
+  topMm: number;
 }
 
 /**
  * Builds the PDF.
  *
- * @param input - Picture and page width.
+ * @param input - Picture, printed size and position.
  * @returns The PDF file.
  */
-export function imageToPdf({ jpeg, widthPx, heightPx, pageWidthMm }: ImagePdfInput): Blob {
+export function imageToPdf(input: ImagePdfInput): Blob {
+  const { jpeg, widthPx, heightPx, widthMm, maxHeightMm, topMm } = input;
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -43,15 +51,19 @@ export function imageToPdf({ jpeg, widthPx, heightPx, pageWidthMm }: ImagePdfInp
     add(`${offsets.length} 0 obj\n${body}`);
   };
 
-  const w = (pageWidthMm * PT_PER_MM).toFixed(2);
-  const h = ((pageWidthMm * PT_PER_MM * heightPx) / widthPx).toFixed(2);
-  const draw = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+  const pt = (mm: number) => (mm * PT_PER_MM).toFixed(2);
+  const width = Math.min(widthMm, (maxHeightMm * widthPx) / heightPx);
+  const height = (width * heightPx) / widthPx;
+  // PDF positions are measured from the bottom left corner of the page.
+  const left = pt((A4.width - width) / 2);
+  const bottom = pt(A4.height - topMm - height);
+  const draw = `q ${pt(width)} 0 0 ${pt(height)} ${left} ${bottom} cm /Im0 Do Q`;
 
   add('%PDF-1.4\n');
   object('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
   object('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
   object(
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] ` +
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pt(A4.width)} ${pt(A4.height)}] ` +
       '/Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>\nendobj\n',
   );
   object(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream\nendobj\n`);
