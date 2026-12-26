@@ -386,6 +386,7 @@ function existingItems(s: State, section: BundleSection): Record<string, unknown
         requiresApproval: t.requiresApproval,
         photoRequired: t.photoRequired,
         maxDurationMinutes: t.maxDurationMinutes,
+        maxStayEnabled: t.maxStayEnabled,
         isActive: t.isActive,
         sortOrder: t.sortOrder,
         form: null,

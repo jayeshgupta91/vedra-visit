@@ -7,13 +7,13 @@
  * sheet: WhatsApp, Telegram, e-mail…) and "Download". Sharing is a second tap on purpose: browsers
  * open the share sheet only straight from a tap, not after the wait of making the file.
  * The PDF is kept in memory only while the dialog is open (personal data, never cached).
- * Props: `visit` (CHECKED_IN, with a qrToken), `orgName`. Config: `badge.shareEnabled` (the page
+ * Props: `visit` (CHECKED_IN, with a qrToken), `orgName`, `template`. Config: `badge.shareEnabled` (the page
  * leaves this out when off), `badge.signatureLines`. Governing permission: visit.checkin.
  */
 import { useRef, useState } from 'react';
 import { Alert, Button, Flex, Modal, Typography, message } from 'antd';
 import { DownloadOutlined, ShareAltOutlined } from '@ant-design/icons';
-import type { VisitSummary } from '@entrygate/shared';
+import type { PrintBadgeTemplate } from '@entrygate/shared';
 import { ApiRequestError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
 import { useFileUrl } from '@/api/useFileUrl';
@@ -23,10 +23,13 @@ import { useLabels } from '@/i18n/labels';
 import { saveBlob } from '@/lib/download';
 import { canShareFile, shareOrSaveFile } from '@/lib/shareFile';
 import { useBranding } from '@/theme/branding';
+import type { PassVisit } from './BadgeCard';
 
 /** Props of {@link ShareBadge}. */
 export interface ShareBadgeProps {
-  visit: VisitSummary;
+  visit: PassVisit;
+  /** The badge design, the same one the pass on the page uses. */
+  template: PrintBadgeTemplate;
   /** Organisation name printed at the bottom of the pass. */
   orgName: string;
 }
@@ -38,7 +41,7 @@ interface MadePdf {
 }
 
 /** The button and its dialog. */
-export function ShareBadge({ visit, orgName }: ShareBadgeProps) {
+export function ShareBadge({ visit, orgName, template }: ShareBadgeProps) {
   const t = useLabels();
   const { appName, logoUrl } = useBranding();
   const { badgeSignatureLines: signatureLines } = useConfig();
@@ -61,6 +64,7 @@ export function ShareBadge({ visit, orgName }: ShareBadgeProps) {
       const { badgePdfName, makeBadgePdf } = await import('./badgePdf');
       const blob = await makeBadgePdf({
         visit,
+        template,
         orgName,
         appName,
         logoUrl,
@@ -75,6 +79,8 @@ export function ShareBadge({ visit, orgName }: ShareBadgeProps) {
           returnNote: t('badge.returnNote'),
           signVisitor: t('badge.signVisitor'),
           signEmployee: t('badge.signEmployee'),
+          yes: t('common.yes'),
+          no: t('common.no'),
         },
       });
       if (run.current === mine) setMade({ blob, fileName: badgePdfName(visit) });

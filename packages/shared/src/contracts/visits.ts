@@ -37,6 +37,8 @@ export const VisitorTypeSchema = z.object({
   photoRequired: z.boolean(),
   /** Maximum visit length; after it the visit is flagged as overstay. */
   maxDurationMinutes: z.number().int(),
+  /** False: no maximum stay; visits get no `expectedOutAt` and are never flagged as overstay. */
+  maxStayEnabled: z.boolean(),
   isActive: z.boolean(),
   sortOrder: z.number().int(),
   form: z.object({ versionId: Uuid, version: z.number().int(), definition: FormDefinitionSchema }),
@@ -55,6 +57,8 @@ export const VisitorTypeUpsertSchema = z.object({
   requiresApproval: z.boolean(),
   photoRequired: z.boolean(),
   maxDurationMinutes: z.number().int().min(15).max(1440),
+  /** Maximum stay on/off; the minutes are kept while it is off. */
+  maxStayEnabled: z.boolean().default(true),
   isActive: z.boolean(),
   sortOrder: z.number().int().min(0).max(999),
 });

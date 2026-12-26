@@ -11,7 +11,8 @@
  *     raises `approval.callHost`, and an Override button that asks for a reason: always with
  *     `visit.override`, and with `visit.checkin` once the chain's final timeout was GUARD_OVERRIDE
  *     (`ApprovalChain.guardMayAdmit`, ADR-034);
- *   - approved: a green confirmation, then the printable badge with its Print button and, with
+ *   - approved: a green confirmation, then the printable badge (drawn from the badge template of the
+ *     visitor type, ADR-066; the standard pass if that cannot be loaded) with its Print button and, with
  *     `badge.shareEnabled` on and the visitor inside, "Share PDF" (ADR-064);
  *   - REJECTED / BLOCKED: a red screen with the host's remarks and who answered.
  * Reload-proof: everything comes from the server state of the visit.
@@ -32,6 +33,7 @@ import { Link, useParams } from 'react-router';
 import type { VisitDetail } from '@entrygate/shared';
 import { useAuth, useCan } from '@/auth/authContext';
 import { useApprovalChain } from '@/api/approvals';
+import { usePrintTemplate } from '@/api/badgeTemplate';
 import { errorLabelKey } from '@/api/errors';
 import { ErrorState } from '@/components/ErrorState';
 import { useConfig } from '@/config/appConfig';
@@ -45,6 +47,7 @@ import {
 } from '@/features/approvals/approvalChainModel';
 import { BadgeCard } from '@/features/visit/BadgeCard';
 import { ShareBadge } from '@/features/visit/ShareBadge';
+import { FALLBACK_TEMPLATE } from '@/features/visit/passLayout';
 import { useLabels } from '@/i18n/labels';
 import { useCallHostRequested } from '@/live/gatePrompts';
 import { formatClock } from '@/lib/format';
@@ -281,6 +284,9 @@ export default function VisitStatusPage() {
   const visitQuery = useVisit(visitId, true);
   const visit = visitQuery.data;
   const status = visit?.status;
+  const templateQuery = usePrintTemplate(visit?.visitorType.id);
+  // Nothing to print until the design is known: a pass in the wrong design would be handed out.
+  const template = templateQuery.data ?? (templateQuery.isError ? FALLBACK_TEMPLATE : null);
   const sawPending = useRef(false);
   const [flash, setFlash] = useState(false);
 
@@ -342,20 +348,25 @@ export default function VisitStatusPage() {
           {visit.status === 'CHECKED_IN' ? t('badge.ready') : t('badge.left')}
         </Typography.Title>
       </Flex>
-      <BadgeCard visit={visit} orgName={user?.tenant.name ?? ''} />
+      {template ? (
+        <BadgeCard visit={visit} orgName={user?.tenant.name ?? ''} template={template} />
+      ) : (
+        <Skeleton active paragraph={{ rows: 6 }} style={{ maxWidth: 380 }} />
+      )}
       <Flex gap={12} wrap justify="center" className="eg-no-print">
         <Button
           type="primary"
           size="large"
           icon={<PrinterOutlined />}
           style={{ minHeight: 72, minWidth: 220, fontSize: 22 }}
+          disabled={!template}
           onClick={() => window.print()}
         >
           {t('badge.print')}
         </Button>
         {/* Only while inside: after check-out the pass and its QR code are no longer valid. */}
-        {badgeShareEnabled && visit.status === 'CHECKED_IN' && (
-          <ShareBadge visit={visit} orgName={user?.tenant.name ?? ''} />
+        {badgeShareEnabled && template && visit.status === 'CHECKED_IN' && (
+          <ShareBadge visit={visit} orgName={user?.tenant.name ?? ''} template={template} />
         )}
         <Link to="/guard/check-in">
           <Button

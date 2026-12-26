@@ -142,7 +142,9 @@ function EditVisitForm({ visit, onClose, onSaved }: Omit<EditVisitDrawerProps, '
         <>
           <Typography.Title level={5}>{t('editVisit.extend.title')}</Typography.Title>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-            {t('editVisit.extend.current', { time: formatDateTime(visit.expectedOutAt) })}
+            {t('editVisit.extend.current', {
+              time: visit.expectedOutAt ? formatDateTime(visit.expectedOutAt) : t('badge.noLimit'),
+            })}
           </Typography.Paragraph>
           <Flex gap={8} wrap style={{ marginBottom: 12 }}>
             {EXTEND_MINUTES.map((minutes) => (

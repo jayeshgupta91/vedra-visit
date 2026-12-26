@@ -113,16 +113,17 @@ function codeOf(label: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
-/** The badge BadgeCard.tsx prints today, as template blocks. */
+/** The standard pass; same blocks as DEFAULT_BADGE_DEFINITION in packages/shared. */
 const STANDARD_BADGE = {
   blocks: [
     { type: 'TYPE_BAND' },
+    { type: 'LOGO' },
     { type: 'PHOTO' },
     { type: 'NAME' },
     { type: 'COMPANY', field: 'company' },
     { type: 'HOST' },
-    { type: 'BADGE_NO' },
     { type: 'VALID_UNTIL' },
+    { type: 'BADGE_NO' },
     { type: 'QR' },
     { type: 'ORG_NAME' },
   ],

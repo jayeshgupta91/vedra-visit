@@ -85,6 +85,15 @@ const def = (fields: FormDefinition['fields']): FormDefinition => ({
   consentText: CONSENT,
 });
 
+/** Expected check-out of a visitor admitted now; null when the type has no maximum stay. */
+export function expectedOut(
+  type: Pick<VisitorType, 'maxStayEnabled' | 'maxDurationMinutes'>,
+): string | null {
+  return type.maxStayEnabled
+    ? new Date(Date.now() + type.maxDurationMinutes * 60_000).toISOString()
+    : null;
+}
+
 function seedTypes(): VisitorType[] {
   const mk = (
     n: number,
@@ -102,6 +111,7 @@ function seedTypes(): VisitorType[] {
     requiresApproval,
     photoRequired: true,
     maxDurationMinutes,
+    maxStayEnabled: true,
     isActive: true,
     sortOrder: n * 10,
     form: { versionId: uuid(600 + n), version: 1, definition: def(fields) },
@@ -668,7 +678,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       createdAt: now,
       checkInAt: pending ? null : now,
       checkOutAt: null,
-      expectedOutAt: pending ? null : iso(new Date(Date.now() + type.maxDurationMinutes * 60_000)),
+      expectedOutAt: pending ? null : expectedOut(type),
       approvalRequestedAt: pending ? now : null,
       customData: b.customData,
       formVersionId: b.formVersionId,
@@ -778,7 +788,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
     x.checkInAt = iso(new Date());
     x.badgeNo = `B-${s.nextBadge++}`;
     x.qrToken = token();
-    x.expectedOutAt = iso(new Date(Date.now() + type.maxDurationMinutes * 60_000));
+    x.expectedOutAt = expectedOut(type);
     x.overrideReason = (body as { reason: string }).reason;
     addAudit(
       s,
@@ -865,7 +875,7 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       x.checkInAt = now;
       x.badgeNo = `B-${s.nextBadge++}`;
       x.qrToken = token();
-      x.expectedOutAt = iso(new Date(Date.now() + type.maxDurationMinutes * 60_000));
+      x.expectedOutAt = expectedOut(type);
     } else x.status = 'REJECTED';
     x.approvals = [
       {

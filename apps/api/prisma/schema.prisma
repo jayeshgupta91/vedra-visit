@@ -432,6 +432,8 @@ model VisitorType {
   photoRequired          Boolean  @default(true) @map("photo_required")
   /// Maximum visit length; `visits.expected_out_at` = check-in + this. Past it = overstay.
   maxDurationMinutes     Int      @default(240) @map("max_duration_minutes")
+  /// False: no maximum stay; visits get no `expected_out_at` and never overstay (ADR-065).
+  maxStayEnabled         Boolean  @default(true) @map("max_stay_enabled")
   isActive               Boolean  @default(true) @map("is_active")
   sortOrder              Int      @default(0) @map("sort_order")
   /// The form version shown at check-in. NULL only while the type is being created.
@@ -620,6 +622,7 @@ model Visit {
   inviteeCompany      String?   @map("invitee_company")
   inviteeEmail        String?   @map("invitee_email")
   /// check_in_at + visitor type max duration. Past it while CHECKED_IN = overstay.
+  /// NULL on an admitted visit = no time limit (visitor type maximum stay off, ADR-065).
   expectedOutAt       DateTime? @map("expected_out_at") @db.Timestamptz(3)
   checkInAt           DateTime? @map("check_in_at") @db.Timestamptz(3)
   checkInGateId       String?   @map("check_in_gate_id") @db.Uuid

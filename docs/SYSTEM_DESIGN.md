@@ -479,7 +479,7 @@ config_history       id, entity (ConfigEntry|Form|CheckinFlow|BadgeTemplate|Appr
                      changed_by?, changed_by_name?, reason? (≥5 chars for ROLLED_BACK), request_id?,
                      rollback_of_id?, at     APPEND-ONLY (trigger + app role INSERT/SELECT only)
 visitor_types        code (UPPER_SNAKE, CHECK), name, color (#RRGGBB, CHECK), requires_approval,
-                     photo_required, max_duration_minutes (15–1440), is_active, sort_order,
+                     photo_required, max_duration_minutes (15–1440), max_stay_enabled (ADR-065), is_active, sort_order,
                      published_form_version_id? UNIQUE (the live form), badge_template_id? (NULL =
                      tenant default), approval_policy_id?        UNIQUE(tenant_id, code)
 forms                id, visitor_type_id UNIQUE (1:1), name, draft_definition?, draft_updated_by?,
@@ -723,7 +723,7 @@ Schemas: `packages/shared/src/contracts/visits.ts` + `forms.ts` (source of truth
 | PATCH | /visits/:id | `visit.edit` | ADR-026. `EditVisit`: `purpose`, `customData` (partial, merged over the stored answers and validated against the visit's OWN form version; a sensitive ID equal to the stored masked value = unchanged, a new one is masked + HMAC'd), `expectedOutAt` (CHECKED_IN only, after check-in, else 400 INVALID_EXPECTED_OUT), mandatory `reason`. Only PENDING_APPROVAL / CHECKED_IN (409 INVALID_STATE). Site-scoped. No-op when nothing changed. Returns `VisitDetail` | `VISIT.EDITED` (entity `Visit`, reason; `changes`: `purpose` / `customData.<key>` as `"[changed]"`, `expectedOutAt` from→to) |
 | GET | /audit/export?from&to&category&action&q&format=csv\|xlsx | `audit.export` | ADR-026. Same filters as `/audit/logs`; ≤ 366 days (400 INVALID_RANGE), ≤ 100 000 rows (413 EXPORT_TOO_LARGE); ordered by seq, frozen at the chain head read before counting; every hashed column + `time_local`, `changes`/`meta` as canonical JSON. CSV: UTF-8 BOM, CRLF, RFC 4180 quoting, formula triggers prefixed `'`. `Content-Disposition: attachment; filename="vedra-visit-audit-<from>-<to>.<ext>"`, `Cache-Control: no-store`; streamed in batches | `DATA_ACCESS.AUDIT_EXPORTED` (format, filters, `hasQuery`, rowCount), written before streaming |
 
-- Every visit status change goes through `VisitsService.transition()` (state machine in `modules/visits/visit-state.ts`, optimistic `WHERE status = <from>`, audit in the same transaction). Overstay is derived: CHECKED_IN and now > `expected_out_at` (= check-in + type max duration).
+- Every visit status change goes through `VisitsService.transition()` (state machine in `modules/visits/visit-state.ts`, optimistic `WHERE status = <from>`, audit in the same transaction). Overstay is derived: CHECKED_IN and now > `expected_out_at` (= check-in + type max duration; NULL = no limit when the type's `max_stay_enabled` is false, ADR-065).
 - Sensitive form fields (`sensitive: 'id_number'`): `custom_data` and `visits.id_number_masked` hold only `XXXX…1234`; `id_number_hash` = HMAC-SHA256(ID_HASH_KEY, upper-cased, spaces/dashes removed).
 - `@RequireAnyPermission(a, b)` (common/auth) is the "any of" variant of `@RequirePermission`.
 
@@ -812,7 +812,7 @@ Contracts: `packages/shared/src/contracts/config.ts`, `rules.ts`, `flows.ts`, `b
 | GET | /checkin-flow?visitorTypeId= | `visit.checkin` | The flow for the device's gate/site (built-in default when none) | |
 | GET · POST · PUT | /admin/badge-templates · /:id | `config.manage` | List, create (first = default), save (version+1). 409 BADGE_TEMPLATE_NAME_TAKEN / UNCHANGED | `CONFIG.BADGE_TEMPLATE_CREATED` / `UPDATED` |
 | POST | /admin/badge-templates/:id/default · /:id/status | `config.manage` | Make default; (de)activate. 409 BADGE_TEMPLATE_IS_DEFAULT / INACTIVE | `CONFIG.BADGE_TEMPLATE_DEFAULT_CHANGED` / `ACTIVATED` / `DEACTIVATED` |
-| GET | /badge-template?visitorTypeId= | `visit.checkin` or `visit.view` | Type template → tenant default → built-in | |
+| GET | /badge-template?visitorTypeId= | `visit.checkin` or `visit.view` | Type template → tenant default → built-in. Read by the pass screen for print and PDF (ADR-066) | |
 | GET · POST · PUT | /admin/lookups · /:id · /:id/items · /:id/items/:itemId | `config.manage` | Lists and items (codes fixed, no delete; system lists stay active). 409 LOOKUP_CODE_TAKEN / LOOKUP_ITEM_CODE_TAKEN / LOOKUP_IS_SYSTEM / LOOKUP_UNCHANGED | `CONFIG.LOOKUP_LIST_CREATED` / `UPDATED`, `CONFIG.LOOKUP_ITEM_CREATED` / `UPDATED` |
 | GET · PUT · DELETE | /admin/labels?locale= · /admin/labels · /admin/labels/:locale/:key | `config.manage` | Label overrides per locale. 409 LABEL_UNCHANGED, 404 LABEL_NOT_FOUND | `CONFIG.LABEL_SET` / `LABEL_RESET` |
 

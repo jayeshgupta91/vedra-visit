@@ -3,7 +3,7 @@
  * @module web/features/admin
  *
  * Settings form of one visitor type (`VisitorTypeUpsertSchema`): code, name, colour, whether
- * approval and a photo are required, maximum stay, active flag and sort order. Validated with the
+ * approval and a photo are required, maximum stay (on/off + minutes), active flag and sort order. Validated with the
  * shared schema before saving (`POST` for a new type, `PUT /admin/visitor-types/:id`); every save
  * is audited as CONFIG by the server. Governing permission: config.manage (route).
  * Props: `type` (undefined = new type), `onSaved`.
@@ -32,6 +32,7 @@ const DEFAULTS: VisitorTypeUpsert = {
   requiresApproval: false,
   photoRequired: true,
   maxDurationMinutes: 240,
+  maxStayEnabled: true,
   isActive: true,
   sortOrder: 10,
 };
@@ -58,6 +59,7 @@ export function VisitorTypeSettings({ type, onSaved }: VisitorTypeSettingsProps)
           requiresApproval: type.requiresApproval,
           photoRequired: type.photoRequired,
           maxDurationMinutes: type.maxDurationMinutes,
+          maxStayEnabled: type.maxStayEnabled,
           isActive: type.isActive,
           sortOrder: type.sortOrder,
         }
@@ -111,16 +113,27 @@ export function VisitorTypeSettings({ type, onSaved }: VisitorTypeSettingsProps)
           onChange={(v) => set({ photoRequired: v })}
         />
       </Row>
-      <Row label={t('vt.maxDuration')}>
-        <InputNumber
-          min={15}
-          max={1440}
-          step={15}
-          value={value.maxDurationMinutes}
-          aria-label={t('vt.maxDuration')}
-          onChange={(v) => set({ maxDurationMinutes: v ?? 15 })}
+      <Row label={t('vt.maxStay')}>
+        <Switch
+          checked={value.maxStayEnabled}
+          aria-label={t('vt.maxStay')}
+          onChange={(v) => set({ maxStayEnabled: v })}
         />
       </Row>
+      {value.maxStayEnabled ? (
+        <Row label={t('vt.maxDuration')}>
+          <InputNumber
+            min={15}
+            max={1440}
+            step={15}
+            value={value.maxDurationMinutes}
+            aria-label={t('vt.maxDuration')}
+            onChange={(v) => set({ maxDurationMinutes: v ?? 15 })}
+          />
+        </Row>
+      ) : (
+        <Typography.Text type="secondary">{t('vt.maxStayOff')}</Typography.Text>
+      )}
       <Row label={t('vt.sortOrder')}>
         <InputNumber
           min={0}

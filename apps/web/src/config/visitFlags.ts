@@ -13,25 +13,32 @@ import type { AppConfig } from './appConfig';
 export interface EffectiveVisitFlags {
   requiresApproval: boolean;
   photoRequired: boolean;
-  maxDurationMinutes: number;
+  /** Null = no maximum stay (switched off on the visitor type). */
+  maxDurationMinutes: number | null;
 }
 
 /**
  * The visitor type's flags with the tenant/site/gate overrides on top, the same rule the API
  * applies when it creates the visit (`visitFlags` in visits.service.ts): an override that is not
- * null wins over the type's own column. (`visit.*` keys have no VISITOR_TYPE scope, so the
+ * null wins over the type's own column, except that a type with its maximum stay switched off has
+ * no limit at all. (`visit.*` keys have no VISITOR_TYPE scope, so the
  * snapshot's per-type values do not matter here.)
  *
  * @param type - The chosen visitor type.
  * @param config - From {@link useConfig}.
  */
 export function effectiveVisitFlags(
-  type: Pick<VisitorType, 'requiresApproval' | 'photoRequired' | 'maxDurationMinutes'>,
+  type: Pick<
+    VisitorType,
+    'requiresApproval' | 'photoRequired' | 'maxDurationMinutes' | 'maxStayEnabled'
+  >,
   config: AppConfig,
 ): EffectiveVisitFlags {
   return {
     requiresApproval: config.requiresApprovalOverride ?? type.requiresApproval,
     photoRequired: config.photoRequiredOverride ?? type.photoRequired,
-    maxDurationMinutes: config.maxDurationOverride ?? type.maxDurationMinutes,
+    maxDurationMinutes: type.maxStayEnabled
+      ? (config.maxDurationOverride ?? type.maxDurationMinutes)
+      : null,
   };
 }

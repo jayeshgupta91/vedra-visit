@@ -5,7 +5,7 @@
  * Config Studio "Badge designer" tab (SYSTEM_DESIGN §5.7): design what the printed badge shows.
  * Pick or create a template, choose paper (thermal 58 / 80 mm, A6, A4) and copies, add / reorder /
  * remove blocks (type band, logo, photo, name, company, host, badge number, valid until, QR,
- * organisation, free text) with a size, set colours, and watch a live preview with a sample
+ * organisation, free text) with a size, set colours, and watch a live preview (the real pass, ADR-066) with a sample
  * visitor and a badge number made by the tenant's `badge.numberFormat` (changed on the Settings
  * tab). Saving a template makes a new version; one template is the default; a template that is
  * switched off is not offered. Governing permission: config.manage (route).
@@ -111,6 +111,15 @@ function BadgeEditor({
         {template && !template.isActive && <Tag color="red">{t('config.inactive')}</Tag>}
         {dirty && <Tag color="gold">{t('builder.unsaved')}</Tag>}
       </Flex>
+      {/* The usual reason why "my design does not print". */}
+      {template && !template.isDefault && (
+        <Alert
+          style={{ marginBottom: 12 }}
+          type="info"
+          showIcon
+          title={t('studio.badge.notDefault')}
+        />
+      )}
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={14}>
           <Flex vertical gap={12}>

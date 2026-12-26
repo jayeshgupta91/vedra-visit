@@ -36,6 +36,7 @@ import { localDate } from '@/features/invites/inviteFormat';
 import { MOCK_SITES } from './mockData';
 import {
   EMPLOYEES,
+  expectedOut,
   GATES,
   handleVisitsApi,
   load,
@@ -427,10 +428,12 @@ export function handleInvitesApi(req: MockRequest): Response | null {
       visit.checkInAt = now;
       visit.approvalRequestedAt = null;
       visit.approvals = [];
-      visit.expectedOutAt = new Date(
-        Date.now() +
-          (fresh.types.find((t) => t.id === visit.typeId)?.maxDurationMinutes ?? 240) * 60_000,
-      ).toISOString();
+      visit.expectedOutAt = expectedOut(
+        fresh.types.find((t) => t.id === visit.typeId) ?? {
+          maxStayEnabled: true,
+          maxDurationMinutes: 240,
+        },
+      );
       fresh.nextBadge += 1;
     }
     save(fresh);

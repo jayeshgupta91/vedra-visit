@@ -252,13 +252,19 @@ export class VisitsService implements OnModuleInit {
 
   /**
    * The visit flags of a type at a site/gate: config overrides (null = no override) win over the
-   * visitor-type columns.
+   * visitor-type columns. A type with its maximum stay switched off has no limit (null), whatever
+   * `visit.maxDurationMinutes` says: the override only changes the length (ADR-065).
    */
   private async visitFlags(
-    type: { requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number },
+    type: {
+      requiresApproval: boolean;
+      photoRequired: boolean;
+      maxDurationMinutes: number;
+      maxStayEnabled: boolean;
+    },
     siteId: string,
     gateId: string | null,
-  ): Promise<{ requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number }> {
+  ): Promise<{ requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number | null }> {
     const scope = { siteId, gateId };
     const [requiresApproval, photoRequired, maxDurationMinutes] = await Promise.all([
       this.config.resolve('visit.requiresApproval', scope),
@@ -268,7 +274,9 @@ export class VisitsService implements OnModuleInit {
     return {
       requiresApproval: requiresApproval ?? type.requiresApproval,
       photoRequired: photoRequired ?? type.photoRequired,
-      maxDurationMinutes: maxDurationMinutes ?? type.maxDurationMinutes,
+      maxDurationMinutes: type.maxStayEnabled
+        ? (maxDurationMinutes ?? type.maxDurationMinutes)
+        : null,
     };
   }
 
@@ -833,22 +841,23 @@ export class VisitsService implements OnModuleInit {
    * The columns set when a visitor is admitted: badge number, QR token, times.
    *
    * @param site               - Visit site (code + timezone for the badge number).
-   * @param maxDurationMinutes - Visitor type limit (expected check-out).
+   * @param maxDurationMinutes - Maximum stay (expected check-out); null = no limit.
    * @param now                - Check-in time.
    * @returns Column values for the visit.
    */
   private async admissionData(
     tx: Tx,
     site: SiteInfo,
-    maxDurationMinutes: number,
+    maxDurationMinutes: number | null,
     now: Date,
-  ): Promise<{ badgeNo: string; qrToken: string; checkInAt: Date; expectedOutAt: Date }> {
+  ): Promise<{ badgeNo: string; qrToken: string; checkInAt: Date; expectedOutAt: Date | null }> {
     const badgeNo = await this.nextBadgeNo(tx, site, now);
     return {
       badgeNo,
       qrToken: newQrToken(),
       checkInAt: now,
-      expectedOutAt: new Date(now.getTime() + maxDurationMinutes * 60_000),
+      expectedOutAt:
+        maxDurationMinutes === null ? null : new Date(now.getTime() + maxDurationMinutes * 60_000),
     };
   }
 

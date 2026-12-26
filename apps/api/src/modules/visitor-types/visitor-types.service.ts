@@ -55,6 +55,7 @@ function settingsOf(row: {
   requiresApproval: boolean;
   photoRequired: boolean;
   maxDurationMinutes: number;
+  maxStayEnabled: boolean;
   isActive: boolean;
   sortOrder: number;
 }): Record<string, unknown> {
@@ -65,6 +66,7 @@ function settingsOf(row: {
     requiresApproval: row.requiresApproval,
     photoRequired: row.photoRequired,
     maxDurationMinutes: row.maxDurationMinutes,
+    maxStayEnabled: row.maxStayEnabled,
     isActive: row.isActive,
     sortOrder: row.sortOrder,
   };
@@ -99,6 +101,7 @@ export function toVisitorType(row: TypeRow): VisitorType {
     requiresApproval: row.requiresApproval,
     photoRequired: row.photoRequired,
     maxDurationMinutes: row.maxDurationMinutes,
+    maxStayEnabled: row.maxStayEnabled,
     isActive: row.isActive,
     sortOrder: row.sortOrder,
     form: {

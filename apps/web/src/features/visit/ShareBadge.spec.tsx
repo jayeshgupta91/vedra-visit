@@ -13,6 +13,7 @@ import type { VisitSummary } from '@entrygate/shared';
 import '@/i18n/screens';
 import { MOCK_IDS, renderWithUser, resetTestApi, userOf } from '@/test/renderWithUser';
 import { makeBadgePdf } from './badgePdf';
+import { FALLBACK_TEMPLATE } from './passLayout';
 import { ShareBadge } from './ShareBadge';
 
 vi.mock('./badgePdf', async (original) => ({
@@ -44,7 +45,7 @@ const VISIT: VisitSummary = {
 function renderShare(answer: () => Response) {
   const calls: string[] = [];
   renderWithUser(
-    <ShareBadge visit={VISIT} orgName="Demo Corp" />,
+    <ShareBadge visit={VISIT} orgName="Demo Corp" template={FALLBACK_TEMPLATE} />,
     userOf('GUARD', MOCK_IDS.guard),
     '/',
     (mock) => (input, init) => {
@@ -72,6 +73,8 @@ describe('ShareBadge', () => {
     await userEvent.click(await screen.findByRole('button', { name: /WhatsApp, Telegram/ }));
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain(`/visits/${VISIT.id}/badge/pdf`);
+    // The file is drawn from the badge template, like the printed pass.
+    expect(vi.mocked(makeBadgePdf).mock.calls[0]?.[0].template).toBe(FALLBACK_TEMPLATE);
     const file = share.mock.calls[0]?.[0].files?.[0];
     // The badge number only: a file name must not carry the visitor's name.
     expect(file?.name).toBe('visitor-pass_HQ-261219-0007.pdf');

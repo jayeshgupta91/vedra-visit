@@ -105,7 +105,12 @@ describe('deriveAppConfig', () => {
 });
 
 describe('effectiveVisitFlags', () => {
-  const type = { requiresApproval: false, photoRequired: true, maxDurationMinutes: 120 };
+  const type = {
+    requiresApproval: false,
+    photoRequired: true,
+    maxDurationMinutes: 120,
+    maxStayEnabled: true,
+  };
   it('uses the visitor type unless a tenant, site or gate override forces a value', () => {
     expect(effectiveVisitFlags(type, DEFAULT_APP_CONFIG)).toMatchObject({
       requiresApproval: false,
@@ -120,5 +125,14 @@ describe('effectiveVisitFlags', () => {
         maxDurationOverride: 30,
       }),
     ).toMatchObject({ requiresApproval: true, photoRequired: false, maxDurationMinutes: 30 });
+  });
+
+  it('has no limit when the type switched its maximum stay off, even with an override', () => {
+    const off = { ...type, maxStayEnabled: false };
+    expect(effectiveVisitFlags(off, DEFAULT_APP_CONFIG).maxDurationMinutes).toBeNull();
+    expect(
+      effectiveVisitFlags(off, { ...DEFAULT_APP_CONFIG, maxDurationOverride: 30 })
+        .maxDurationMinutes,
+    ).toBeNull();
   });
 });

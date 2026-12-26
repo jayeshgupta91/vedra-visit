@@ -4,8 +4,7 @@
  *
  * The pure model behind the badge designer (SYSTEM_DESIGN §5.7): editing the ordered blocks of a
  * badge template (add / move / remove / change), validating the whole template with the shared
- * `BadgeTemplateUpsertSchema` (what the API accepts), the paper sizes' preview proportions and the
- * sample visitor used by the live preview. Unit tested in badgeModel.spec.ts.
+ * `BadgeTemplateUpsertSchema` (what the API accepts) and the sample visitor of the live preview. Unit tested in badgeModel.spec.ts.
  */
 import {
   BadgeTemplateUpsertSchema,
@@ -14,29 +13,48 @@ import {
   formatBadgeNumber,
   type BadgeBlock,
   type BadgeBlockType,
-  type BadgePaperSize,
+  type BadgeDefinition,
   type BadgeTemplateUpsert,
 } from '@entrygate/shared';
+import type { PassVisit } from '@/features/visit/BadgeCard';
 
-/** Width and height of a paper size in millimetres (preview proportions only). */
-export const PAPER_MM: Record<BadgePaperSize, { w: number; h: number }> = {
-  THERMAL_58: { w: 58, h: 90 },
-  THERMAL_80: { w: 80, h: 110 },
-  A6: { w: 105, h: 148 },
-  A4: { w: 210, h: 297 },
-};
-
-/** The visitor the preview uses (no real person). */
-export const SAMPLE_BADGE = {
-  name: 'Asha Verma',
-  company: 'Northwind Traders',
-  host: 'Rohan Mehta',
-  typeName: 'Visitor',
-  typeColor: '#1d4ed8',
-  orgName: 'Vedra Visit',
-  /** 6 pm on the device's clock. */
-  validUntil: new Date(2026, 0, 1, 18, 0),
-} as const;
+/**
+ * The visitor of the preview (no real person): inside since 10:00 today, expected out at 18:00.
+ *
+ * @param definition - The template: the form field of each company block gets the sample company.
+ * @param badgeNo - Sample badge number.
+ */
+export function sampleVisit(definition: BadgeDefinition, badgeNo: string): PassVisit {
+  const at = (hour: number) => new Date(new Date().setHours(hour, 0, 0, 0)).toISOString();
+  return {
+    id: 'sample',
+    status: 'CHECKED_IN',
+    badgeNo,
+    qrToken: 'SAMPLE',
+    visitor: {
+      id: 'sample',
+      fullName: 'Asha Verma',
+      mobileMasked: '98xxxxxx21',
+      photoFileId: null,
+    },
+    visitorType: { id: 'sample', code: 'VISITOR', name: 'Visitor', color: '#1d4ed8' },
+    host: { id: 'sample', name: 'Rohan Mehta', department: 'Engineering' },
+    purpose: 'Meeting',
+    gateIn: null,
+    gateOut: null,
+    createdAt: at(10),
+    checkInAt: at(10),
+    checkOutAt: null,
+    expectedOutAt: at(18),
+    overstay: false,
+    approvalRequestedAt: null,
+    customData: Object.fromEntries(
+      definition.blocks
+        .filter((b) => b.type === 'COMPANY')
+        .map((b) => [b.field ?? 'company', 'Northwind Traders']),
+    ),
+  };
+}
 
 /** A new block of a type with sensible defaults. */
 export function newBlock(type: BadgeBlockType): BadgeBlock {

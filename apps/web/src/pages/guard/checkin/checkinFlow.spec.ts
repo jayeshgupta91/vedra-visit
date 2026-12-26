@@ -41,6 +41,7 @@ const vendor: VisitorType = {
   requiresApproval: true,
   photoRequired: true,
   maxDurationMinutes: 240,
+  maxStayEnabled: true,
   isActive: true,
   sortOrder: 10,
   form: {

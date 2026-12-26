@@ -29,8 +29,8 @@ describe('badge blocks', () => {
     const blocks = DEFAULT_BADGE_DEFINITION.blocks;
     expect(addBlock(blocks, 'TEXT').at(-1)).toEqual({ type: 'TEXT', text: 'Text', size: 'M' });
     expect(moveBlock(blocks, 0, -1)).toEqual(blocks);
-    expect(moveBlock(blocks, 0, 1)[0]?.type).toBe('PHOTO');
-    expect(removeBlock(blocks, 0)[0]?.type).toBe('PHOTO');
+    expect(moveBlock(blocks, 0, 1)[0]?.type).toBe('LOGO');
+    expect(removeBlock(blocks, 0)[0]?.type).toBe('LOGO');
   });
 
   it('drops options that do not belong to the block type', () => {

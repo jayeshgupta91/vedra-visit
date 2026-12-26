@@ -69,6 +69,8 @@ export const BundleVisitorTypeSchema = z.object({
   requiresApproval: z.boolean().default(false),
   photoRequired: z.boolean().default(true),
   maxDurationMinutes: z.number().int().min(15).max(1440).default(240),
+  /** Missing in bundles exported before ADR-065: the maximum stay applied. */
+  maxStayEnabled: z.boolean().default(true),
   isActive: z.boolean().default(true),
   sortOrder: z.number().int().min(0).max(999).default(0),
   /** Published form; null = keep the existing form (or an empty form for a new type). */

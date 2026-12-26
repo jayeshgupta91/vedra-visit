@@ -2,39 +2,52 @@
  * @file features/visit/BadgeCard.tsx
  * @module web/features/visit
  *
- * The printable visitor pass (DEMO_PLAN scene 4), laid out to be read at a glance by security:
- * type-coloured header band (the visitor type name in text as well, so it still reads on a
- * black-and-white printer), a thin brand strip (logo + app name), a large visitor photo with the
- * name, masked mobile and the host ("Meeting"), the date / check-in ("in") time / valid-until /
- * badge-number facts (the badge number is only a register reference, so it is not a headline) beside a QR code of the visit's `qrToken` (scanned at
- * check-out) and, when `badge.signatureLines` is on (default), blank lines for the visitor's and
- * the employee's handwritten signatures, then a footer (organisation, app, return note).
- * On screen the hero is a centred column; on paper (`@media print`, features/badge.css) only
- * this card prints, the hero becomes photo-left and sizes switch to mm so the whole pass fits one
- * A6 page or an 80 mm roll. The `qrcode` library is imported lazily, so it is only downloaded on
- * this screen.
- * Props: `visit` (VisitSummary with a qrToken), `orgName`. Governing permission: visit.checkin
- * (only check-in users receive the qrToken). Config: `badge.signatureLines`, branding.
+ * The visitor pass, drawn from the badge template designed in Config Studio (ADR-066). The template
+ * decides which blocks are shown, their order, size and colours, the paper and the number of
+ * copies; `planPass` (passLayout.ts) turns it into sections, which the shared PDF (badgePdf.ts)
+ * draws as well: keep the two in step. The visitor type name is always text on the coloured band,
+ * so it still reads on a black-and-white printer; the QR code is the visit's `qrToken`, scanned at
+ * check-out; with `badge.signatureLines` there are blank lines to sign by hand.
+ * On screen the photo is a centred column; on paper (features/badge.css) only the pass prints, the
+ * photo moves to the left and sizes are in mm. `asPrinted` shows the paper look on screen (the
+ * designer's preview). The `qrcode` library is loaded only here.
+ * Governing permission: visit.checkin (only check-in users receive the qrToken).
+ * Config: badge template, `badge.signatureLines`, branding.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { Skeleton } from 'antd';
-import type { VisitSummary } from '@entrygate/shared';
+import type { PrintBadgeTemplate, VisitSummary } from '@entrygate/shared';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useConfig } from '@/config/appConfig';
 import { useLabels } from '@/i18n/labels';
 import { useBranding } from '@/theme/branding';
 import { formatDate, formatDateTime, formatTime } from '@/lib/format';
+import {
+  PASS_MARGIN_MM,
+  PASS_PAPERS,
+  answerReader,
+  passColors,
+  planPass,
+  type PassColors,
+  type PassFact,
+  type PassLine,
+  type PassSection,
+} from './passLayout';
 import '../badge.css';
+
+/** What the pass needs of a visit; the form answers fill the company block. */
+export type PassVisit = VisitSummary & { customData?: Record<string, unknown> };
 
 /** Props of {@link BadgeCard}. */
 export interface BadgeCardProps {
-  visit: VisitSummary;
+  visit: PassVisit;
   /** Organisation name printed at the bottom. */
   orgName: string;
+  /** The design to print (`usePrintTemplate`). */
+  template: Pick<PrintBadgeTemplate, 'paper' | 'copies' | 'definition'>;
+  /** Shows one pass with the paper layout, for the designer's preview; it never prints. */
+  asPrinted?: boolean;
 }
-
-/** Muted label colour: dark enough to stay legible on a black-and-white printer. */
-const LABEL_COLOR = '#444';
 
 /** Renders `token` as a QR data URL (lazy-loaded `qrcode`). */
 function useQrDataUrl(token: string | null): string | null {
@@ -58,66 +71,165 @@ function useQrDataUrl(token: string | null): string | null {
   return url;
 }
 
+/** A CSS custom property that enlarges the photo or QR code (badge.css). */
+const scaled = (scale: number) => ({ '--eg-scale': scale }) as CSSProperties;
+
+/** Everything the parts of the pass share. */
+interface PartProps {
+  visit: PassVisit;
+  colors: PassColors;
+}
+
+/** One line of text: name (with the masked mobile), company, host or free text. */
+function Line({
+  line,
+  divider,
+  visit,
+  colors,
+}: PartProps & {
+  line: PassLine;
+  /** A thin rule above the host, when something stands above it beside the photo. */
+  divider?: boolean;
+}) {
+  const t = useLabels();
+  const px = (size: number) => size * line.scale;
+  if (line.kind === 'name') {
+    return (
+      <>
+        <div
+          style={{ fontSize: px(26), fontWeight: 800, lineHeight: 1.15, overflowWrap: 'anywhere' }}
+        >
+          {visit.visitor.fullName}
+        </div>
+        {/* Always masked, even for users who see full numbers (ADR-049): the pass is handed
+            to the visitor and may be lost or left behind. */}
+        <div style={{ fontSize: px(14), color: colors.muted }}>{visit.visitor.mobileMasked}</div>
+      </>
+    );
+  }
+  if (line.kind === 'host') {
+    return (
+      <>
+        <div
+          style={{
+            ...(divider ? { marginTop: 8, paddingTop: 6, borderTop: '1px solid #bbb' } : {}),
+            fontSize: px(12),
+            color: colors.muted,
+            textTransform: 'uppercase',
+          }}
+        >
+          {t('badge.host')}
+        </div>
+        <div style={{ fontWeight: 700, fontSize: px(18), lineHeight: 1.2 }}>{visit.host.name}</div>
+        {visit.host.department && (
+          <div style={{ fontSize: px(14), color: colors.muted }}>{visit.host.department}</div>
+        )}
+      </>
+    );
+  }
+  return (
+    <div
+      style={{
+        fontSize: px(16),
+        fontWeight: line.kind === 'company' ? 600 : 400,
+        lineHeight: 1.25,
+        overflowWrap: 'anywhere',
+      }}
+    >
+      {line.text}
+    </div>
+  );
+}
+
 /** A small label above a value, used in the facts grid. */
 function Fact({
   label,
   value,
   span,
+  scale,
+  muted,
 }: {
   label: string;
   value: string;
-  /** Spans both columns of the facts grid (for the long valid-until value). */
+  /** Spans the whole facts grid (for long values). */
   span?: boolean;
+  scale: number;
+  muted: string;
 }) {
   return (
     <div style={{ gridColumn: span ? '1 / -1' : undefined, minWidth: 0 }}>
-      <div style={{ fontSize: 12, color: LABEL_COLOR, textTransform: 'uppercase' }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.25 }}>{value}</div>
+      <div style={{ fontSize: 12 * scale, color: muted, textTransform: 'uppercase' }}>{label}</div>
+      <div
+        style={{
+          fontSize: 16 * scale,
+          fontWeight: 700,
+          lineHeight: 1.25,
+          overflowWrap: 'anywhere',
+        }}
+      >
+        {value}
+      </div>
     </div>
   );
 }
 
-/** The visitor badge. */
-export function BadgeCard({ visit, orgName }: BadgeCardProps) {
+/** The facts of one block: the badge number, or date + time in + valid until. */
+function FactGroup({ fact, visit, colors }: PartProps & { fact: PassFact }) {
   const t = useLabels();
-  const qr = useQrDataUrl(visit.qrToken);
-  const { appName, logoUrl } = useBranding();
-  const { badgeSignatureLines: signatureLines } = useConfig();
+  const look = { scale: fact.scale, muted: colors.muted };
+  if (fact.kind === 'badgeNo') {
+    return <Fact label={t('badge.no')} value={visit.badgeNo ?? '—'} span {...look} />;
+  }
   return (
-    <article
-      className="eg-badge-print"
-      aria-label={t('badge.title')}
-      style={{
-        width: 380,
-        maxWidth: '100%',
-        margin: '0 auto',
-        background: '#fff',
-        color: '#111',
-        border: '2px solid #d9d9d9',
-        borderRadius: 16,
-        overflow: 'hidden',
-        boxShadow: '0 6px 24px rgba(0,0,0,0.12)',
-      }}
-    >
-      <header
-        style={{
-          background: visit.visitorType.color,
-          color: '#fff',
-          // A solid black rule keeps the band visible when a mono printer drops the colour.
-          borderBottom: '3px solid #111',
-          padding: '12px 16px',
-          textAlign: 'center',
-          fontSize: 28,
-          fontWeight: 800,
-          letterSpacing: 2,
-          textTransform: 'uppercase',
-          WebkitPrintColorAdjust: 'exact',
-          printColorAdjust: 'exact',
-        }}
-      >
-        {visit.visitorType.name}
-      </header>
-      {logoUrl && (
+    <>
+      <Fact label={t('badge.date')} value={formatDate(visit.checkInAt)} {...look} />
+      <Fact label={t('badge.inTime')} value={formatTime(visit.checkInAt)} {...look} />
+      {/* No maximum stay (ADR-065): nothing to print. */}
+      {visit.expectedOutAt && (
+        <Fact
+          label={t('badge.validUntil')}
+          value={formatDateTime(visit.expectedOutAt)}
+          span
+          {...look}
+        />
+      )}
+    </>
+  );
+}
+
+/** One section of the pass. */
+function Section({
+  section,
+  visit,
+  colors,
+  orgName,
+  qr,
+}: PartProps & { section: PassSection; orgName: string; qr: string | null }) {
+  const t = useLabels();
+  const { appName, logoUrl } = useBranding();
+  switch (section.kind) {
+    case 'band':
+      return (
+        <header
+          style={{
+            background: colors.band,
+            color: '#fff',
+            // A solid black rule keeps the band visible when a mono printer drops the colour.
+            borderBottom: '3px solid #111',
+            padding: '12px 16px',
+            textAlign: 'center',
+            fontSize: 28 * section.scale,
+            fontWeight: 800,
+            letterSpacing: 2,
+            textTransform: 'uppercase',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {visit.visitorType.name}
+        </header>
+      );
+    case 'logo':
+      return (
         <div
           style={{
             display: 'flex',
@@ -125,82 +237,73 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
             justifyContent: 'center',
             gap: 6,
             padding: '6px 16px 0',
-            fontSize: 12,
+            fontSize: 12 * section.scale,
             fontWeight: 600,
-            color: LABEL_COLOR,
+            color: colors.muted,
           }}
         >
           {/* Decorative: the app name next to it carries the meaning. */}
-          <img src={logoUrl} alt="" width={18} height={18} style={{ display: 'block' }} />
+          {logoUrl && (
+            <img
+              src={logoUrl}
+              alt=""
+              width={18 * section.scale}
+              height={18 * section.scale}
+              style={{ display: 'block' }}
+            />
+          )}
           {appName}
         </div>
-      )}
-      <div className="eg-badge-hero">
-        <div className="eg-badge-photo">
-          <VisitorAvatar
-            fileId={visit.visitor.photoFileId}
-            name={visit.visitor.fullName}
-            size={176}
-            shape="square"
-          />
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              fontSize: 26,
-              fontWeight: 800,
-              lineHeight: 1.15,
-              overflowWrap: 'anywhere',
-            }}
-          >
-            {visit.visitor.fullName}
+      );
+    case 'hero':
+      return (
+        <div className="eg-badge-hero">
+          <div className="eg-badge-photo" style={scaled(section.scale)}>
+            <VisitorAvatar
+              fileId={visit.visitor.photoFileId}
+              name={visit.visitor.fullName}
+              size={176}
+              shape="square"
+            />
           </div>
-          {/* Always masked, even for users who see full numbers (ADR-049): the pass is handed
-              to the visitor and may be lost or left behind. */}
-          <div style={{ fontSize: 14, color: LABEL_COLOR }}>{visit.visitor.mobileMasked}</div>
-          <div
-            style={{
-              marginTop: 8,
-              paddingTop: 6,
-              borderTop: '1px solid #bbb',
-              fontSize: 12,
-              color: LABEL_COLOR,
-              textTransform: 'uppercase',
-            }}
-          >
-            {t('badge.host')}
-          </div>
-          <div style={{ fontWeight: 700, fontSize: 18, lineHeight: 1.2 }}>{visit.host.name}</div>
-          {visit.host.department && (
-            <div style={{ fontSize: 14, color: LABEL_COLOR }}>{visit.host.department}</div>
+          {section.beside.length > 0 && (
+            <div className="eg-badge-beside">
+              {section.beside.map((line, i) => (
+                <Line key={i} line={line} divider={i > 0} visit={visit} colors={colors} />
+              ))}
+            </div>
           )}
         </div>
-      </div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '12px 16px 0',
-          gap: 12,
-        }}
-      >
-        <div className="eg-badge-facts" style={{ flex: 1, minWidth: 0 }}>
-          <Fact label={t('badge.date')} value={formatDate(visit.checkInAt)} />
-          <Fact label={t('badge.inTime')} value={formatTime(visit.checkInAt)} />
-          <Fact label={t('badge.validUntil')} value={formatDateTime(visit.expectedOutAt)} span />
-          {/* A reference for the gate register only, so it is a plain fact, not a headline. */}
-          <Fact label={t('badge.no')} value={visit.badgeNo ?? '—'} span />
+      );
+    case 'line':
+      return (
+        <div style={{ padding: '8px 16px 0', textAlign: 'center' }}>
+          <Line line={section.line} visit={visit} colors={colors} />
         </div>
-        <div className="eg-badge-qr">
-          {qr ? (
-            <img src={qr} alt={t('badge.qr')} />
-          ) : (
-            <Skeleton.Image active style={{ width: '100%', height: '100%' }} />
+      );
+    case 'facts':
+      return (
+        <div className="eg-badge-row">
+          {section.facts.length > 0 && (
+            <div className="eg-badge-facts">
+              {section.facts.map((fact, i) => (
+                <FactGroup key={i} fact={fact} visit={visit} colors={colors} />
+              ))}
+            </div>
+          )}
+          {section.qr !== null && (
+            <div className="eg-badge-qr" style={scaled(section.qr)}>
+              {qr ? (
+                <img src={qr} alt={t('badge.qr')} />
+              ) : (
+                <Skeleton.Image active style={{ width: '100%', height: '100%' }} />
+              )}
+            </div>
           )}
         </div>
-      </div>
-      {signatureLines && (
+      );
+    case 'signatures':
+      return (
         <div
           data-testid="badge-signatures"
           style={{ display: 'flex', gap: 16, padding: '24px 16px 4px' }}
@@ -208,27 +311,96 @@ export function BadgeCard({ visit, orgName }: BadgeCardProps) {
           {[t('badge.signVisitor'), t('badge.signEmployee')].map((label) => (
             <div key={label} style={{ flex: 1, minWidth: 0 }}>
               {/* Blank space above the line is where the pen goes: signed by hand on paper. */}
-              <div style={{ borderBottom: '1px solid #111', height: 24 }} />
-              <div style={{ fontSize: 12, color: LABEL_COLOR, marginTop: 4, textAlign: 'center' }}>
+              <div style={{ borderBottom: `1px solid ${colors.text}`, height: 24 }} />
+              <div style={{ fontSize: 12, color: colors.muted, marginTop: 4, textAlign: 'center' }}>
                 {label}
               </div>
             </div>
           ))}
         </div>
+      );
+    case 'org':
+      return section.footer ? (
+        <footer
+          style={{
+            marginTop: 12,
+            borderTop: '1px dashed #888',
+            padding: '8px 16px',
+            textAlign: 'center',
+            fontSize: 12 * section.scale,
+            color: colors.muted,
+          }}
+        >
+          {orgName ? `${orgName} · ` : ''}
+          {appName} · {t('badge.returnNote')}
+        </footer>
+      ) : (
+        <div
+          style={{
+            padding: '8px 16px',
+            textAlign: 'center',
+            fontSize: 14 * section.scale,
+            fontWeight: 600,
+          }}
+        >
+          {orgName || appName}
+        </div>
+      );
+  }
+}
+
+/** The visitor badge, once on screen and `copies` times on paper. */
+export function BadgeCard({ visit, orgName, template, asPrinted = false }: BadgeCardProps) {
+  const t = useLabels();
+  const qr = useQrDataUrl(visit.qrToken);
+  const { badgeSignatureLines } = useConfig();
+  const { definition } = template;
+  const colors = passColors(definition, visit.visitorType.color);
+  const paper = PASS_PAPERS[template.paper];
+  const sections = planPass(
+    definition,
+    answerReader(visit.customData, t('common.yes'), t('common.no')),
+    badgeSignatureLines,
+  );
+  const className = [
+    'eg-pass',
+    paper.narrow ? 'eg-pass--narrow' : '',
+    asPrinted ? 'eg-pass--paper' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <div className={asPrinted ? undefined : 'eg-badge-print'} style={{ width: '100%' }}>
+      {/* The paper comes from the template, so the page size cannot be in the style sheet. */}
+      {!asPrinted && (
+        <style>{`@page { size: ${paper.pageSize}; margin: ${PASS_MARGIN_MM}mm; }`}</style>
       )}
-      <footer
-        style={{
-          marginTop: 12,
-          borderTop: '1px dashed #888',
-          padding: '8px 16px',
-          textAlign: 'center',
-          fontSize: 12,
-          color: LABEL_COLOR,
-        }}
-      >
-        {orgName ? `${orgName} · ` : ''}
-        {appName} · {t('badge.returnNote')}
-      </footer>
-    </article>
+      {Array.from({ length: asPrinted ? 1 : template.copies }, (_, copy) => (
+        <article
+          key={copy}
+          className={copy > 0 ? `${className} eg-pass--copy` : className}
+          aria-label={t('badge.title')}
+          aria-hidden={copy > 0 || undefined}
+          style={
+            {
+              '--eg-paper-width': `${paper.widthMm}mm`,
+              background: colors.background,
+              color: colors.text,
+            } as CSSProperties
+          }
+        >
+          {sections.map((section, i) => (
+            <Section
+              key={i}
+              section={section}
+              visit={visit}
+              colors={colors}
+              orgName={orgName}
+              qr={qr}
+            />
+          ))}
+        </article>
+      ))}
+    </div>
   );
 }

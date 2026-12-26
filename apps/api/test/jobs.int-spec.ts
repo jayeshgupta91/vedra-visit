@@ -236,6 +236,52 @@ describe('overstay scan', () => {
   });
 });
 
+describe('maximum stay switched off (ADR-065)', () => {
+  /** Saves the GUEST type with the maximum stay on or off; the minutes stay as they were. */
+  async function setMaxStay(maxStayEnabled: boolean): Promise<VisitorType> {
+    const { code, name, color, requiresApproval, photoRequired, maxDurationMinutes } = guest;
+    const res = await request(t.http)
+      .put(api(`/admin/visitor-types/${guest.id}`))
+      .set(bearer(admin))
+      .send({
+        ...{ code, name, color, requiresApproval, photoRequired, maxDurationMinutes },
+        maxStayEnabled,
+        isActive: true,
+        sortOrder: 1,
+      });
+    expect(res.status).toBe(200);
+    return res.body as VisitorType;
+  }
+
+  it('admits without an expected time, never flags it, and audits the switch', async () => {
+    expect(await setMaxStay(false)).toMatchObject({ maxStayEnabled: false, maxDurationMinutes: 60 });
+    const v = await checkIn();
+    const row = await t.prisma.visit.findUniqueOrThrow({ where: { id: v.id } });
+    expect(row).toMatchObject({ status: 'CHECKED_IN', expectedOutAt: null });
+    // Long ago, so only the missing limit keeps the scan from flagging it.
+    await t.prisma.visit.update({
+      where: { id: v.id },
+      data: { checkInAt: new Date(Date.now() - 48 * 3_600_000) },
+    });
+    expect((await runJob('OVERSTAY_SCAN')).result).toMatchObject({ flagged: 0 });
+    const audit = await t.prisma.auditLog.findFirst({
+      where: { tenantId: a.tenantId, action: 'CONFIG.VISITOR_TYPE_UPDATED', entityId: guest.id },
+    });
+    expect(audit?.changes).toEqual([{ field: 'maxStayEnabled', from: true, to: false }]);
+    await request(t.http).post(api('/visits/checkout')).set(bearer(guard)).send({ visitId: v.id });
+
+    // On again: the kept 60 minutes apply to the next visit.
+    await setMaxStay(true);
+    const next = await checkIn();
+    const limited = await t.prisma.visit.findUniqueOrThrow({ where: { id: next.id } });
+    expect(limited.expectedOutAt!.getTime() - limited.checkInAt!.getTime()).toBe(60 * 60_000);
+    await request(t.http)
+      .post(api('/visits/checkout'))
+      .set(bearer(guard))
+      .send({ visitId: next.id });
+  });
+});
+
 describe('retention and anonymisation', () => {
   let photoVisit: VisitSummary;
   let filePath: string;

@@ -46,7 +46,7 @@ export const BadgeBlockSchema = z
       .regex(/^[a-z][a-zA-Z0-9]{0,39}$/)
       .optional(),
     text: z.string().trim().min(1).max(120).optional(),
-    /** Relative size hint for the designer: S, M, L. */
+    /** Size of the block on the pass: S = 80 %, M, L = 125 %. */
     size: z.enum(['S', 'M', 'L']).optional(),
   })
   .refine((b) => b.type !== 'TEXT' || b.text !== undefined, {
@@ -70,16 +70,17 @@ export const BadgeDefinitionSchema = z.object({
 /** A template definition. */
 export type BadgeDefinition = z.infer<typeof BadgeDefinitionSchema>;
 
-/** The built-in layout (what BadgeCard printed before templates existed). */
+/** The built-in layout: the pass as it was printed before templates were used (ADR-066). */
 export const DEFAULT_BADGE_DEFINITION: BadgeDefinition = {
   blocks: [
     { type: 'TYPE_BAND' },
+    { type: 'LOGO' },
     { type: 'PHOTO' },
     { type: 'NAME' },
     { type: 'COMPANY', field: 'company' },
     { type: 'HOST' },
-    { type: 'BADGE_NO' },
     { type: 'VALID_UNTIL' },
+    { type: 'BADGE_NO' },
     { type: 'QR' },
     { type: 'ORG_NAME' },
   ],

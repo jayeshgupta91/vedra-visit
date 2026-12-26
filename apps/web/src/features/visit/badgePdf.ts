@@ -3,14 +3,26 @@
  * @module web/features/visit
  *
  * Draws the visitor pass on a canvas and returns it as a one-page PDF to share (ADR-064). It shows
- * the same pass in the same place as "Print badge" does on A4: photo on the left, on the top half of
- * the sheet (BadgeCard.tsx + the print rules in features/badge.css): keep them in step. Drawn in the browser
+ * the same pass in the same place as "Print badge" does on A4: the sections planned from the badge
+ * template (passLayout.ts, ADR-066), on the top half of the sheet. BadgeCard.tsx + the print rules
+ * in features/badge.css draw the same sections: keep the sizes in step. Drawn in the browser
  * so that names in any script look right and the photo never has to be sent anywhere again.
  * Loaded only when the guard taps "Share PDF". The mobile number is always masked (ADR-049).
  */
-import type { VisitSummary } from '@entrygate/shared';
+import type { PrintBadgeTemplate, VisitSummary } from '@entrygate/shared';
 import { formatDate, formatDateTime, formatTime, initials } from '@/lib/format';
 import { imageToPdf } from '@/lib/imagePdf';
+import type { PassVisit } from './BadgeCard';
+import {
+  PASS_MARGIN_MM,
+  PASS_PAPERS,
+  answerReader,
+  passColors,
+  planPass,
+  type PassFact,
+  type PassLine,
+  type PassSection,
+} from './passLayout';
 
 /** Texts of the pass, already in the user's language. */
 export interface BadgePdfLabels {
@@ -22,11 +34,15 @@ export interface BadgePdfLabels {
   returnNote: string;
   signVisitor: string;
   signEmployee: string;
+  yes: string;
+  no: string;
 }
 
 /** Everything the pass shows. */
 export interface BadgePdfInput {
-  visit: VisitSummary;
+  visit: PassVisit;
+  /** The design (`usePrintTemplate`). Its copies are for the printer; a file is one pass. */
+  template: Pick<PrintBadgeTemplate, 'paper' | 'definition'>;
   orgName: string;
   appName: string;
   logoUrl?: string;
@@ -39,23 +55,21 @@ export interface BadgePdfInput {
 
 /** CSS pixels per millimetre: the drawing uses the pixel sizes of the printed pass. */
 const MM = 96 / 25.4;
-/** Printed pass width (97 mm, badge.css), and how much A4 paper enlarges it (`zoom` there). */
-const WIDTH_MM = 97;
+/** How much A4 paper enlarges the A6-sized pass (`zoom` in badge.css); a roll's pass is not. */
 const A4_ZOOM = 1.2;
-const WIDTH = WIDTH_MM * MM;
-/** The `@page` margin of the printed pass. */
-const PAGE_MARGIN_MM = 4;
 /** Down to the middle of the sheet: a pass with very long names still stays on the top half. */
-const MAX_HEIGHT_MM = 297 / 2 - PAGE_MARGIN_MM;
+const MAX_HEIGHT_MM = 297 / 2 - PASS_MARGIN_MM;
 /** Canvas pixels per layout pixel: about 320 dpi on paper. */
 const SCALE = 4;
 /** Drawing height; the picture is cut to what was used. */
-const MAX_HEIGHT = 1200;
+const MAX_HEIGHT = 2400;
 const PAD = 16;
 /** Line height of the pass. */
 const LINE = 1.25;
+/** Lines that stay black for a mono printer, whatever the template's colours are. */
 const DARK = '#111';
-const MUTED = '#444';
+/** Narrower columns than this make the date and time stand below each other (badge.css). */
+const MIN_FACT = 84;
 
 /** Loads a picture. `crossOrigin` keeps the canvas readable when the logo is on another host. */
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -112,7 +126,15 @@ export function badgePdfName(visit: Pick<VisitSummary, 'badgeNo'>): string {
  * @throws Error when the browser cannot draw it (no canvas, unreadable photo).
  */
 export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
-  const { visit, labels } = input;
+  const { visit, labels, template } = input;
+  const paper = PASS_PAPERS[template.paper];
+  const WIDTH = paper.widthMm * MM;
+  const colors = passColors(template.definition, visit.visitorType.color);
+  const sections = planPass(
+    template.definition,
+    answerReader(visit.customData, labels.yes, labels.no),
+    input.signatureLines,
+  );
   const [photo, logo, qr] = await Promise.all([
     input.photoUrl ? loadImage(input.photoUrl) : null,
     // The logo is decoration: a host that refuses it must not stop the pass.
@@ -138,7 +160,7 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No canvas');
   ctx.scale(SCALE, SCALE);
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = colors.background;
   ctx.fillRect(0, 0, WIDTH, MAX_HEIGHT);
   ctx.textBaseline = 'top';
 
@@ -174,99 +196,167 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
     ctx.setLineDash([]);
   };
 
-  // Type band. Measured first, because its height depends on how the type name wraps.
-  const type = visit.visitorType.name.toUpperCase();
-  ctx.letterSpacing = '2px';
-  ctx.font = `800 28px ${font}`;
-  const bandHeight = wrap(ctx, type, WIDTH - 2 * PAD).length * 28 * LINE + 24;
-  ctx.fillStyle = visit.visitorType.color;
-  ctx.fillRect(0, 0, WIDTH, bandHeight);
-  y = 12;
-  // Glyphs sit high in their line box, so start a little lower to look centred.
-  y += 3;
-  text(type, 28, 800, '#fff');
-  ctx.letterSpacing = '0px';
-  y = bandHeight + 1.5;
-  rule(0, WIDTH, DARK, 3);
-  y += 9;
-
-  if (logo) {
-    ctx.font = `600 12px ${font}`;
-    const left = (WIDTH - ctx.measureText(input.appName).width - 24) / 2;
-    ctx.drawImage(logo, left, y, 18, 18);
-    y += 2;
-    text(input.appName, 12, 600, MUTED, { x: left + 24, align: 'left' });
-    y += 6;
+  const MUTED = colors.muted;
+  /** Where a line of text goes. */
+  interface Box {
+    x: number;
+    max: number;
+    align: CanvasTextAlign;
   }
+  const centred: Box = { x: WIDTH / 2, max: WIDTH - 2 * PAD, align: 'center' };
 
-  // Photo on the left, cropped to a square from the middle.
-  y += 3 * MM;
-  const size = 34 * MM;
-  const px = 3 * MM;
-  const heroTop = y;
-  if (photo) {
-    const side = Math.min(photo.naturalWidth, photo.naturalHeight);
-    const sx = (photo.naturalWidth - side) / 2;
-    const sy = (photo.naturalHeight - side) / 2;
-    ctx.drawImage(photo, sx, sy, side, side, px, y, size, size);
-  } else {
-    ctx.fillStyle = '#bbb';
-    ctx.fillRect(px, y, size, size);
-    y += size / 2 - 26;
-    text(initials(visit.visitor.fullName), 44, 700, '#fff', { x: px + size / 2, max: size });
-    y = heroTop;
-  }
-  ctx.strokeStyle = DARK;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(px, y, size, size);
+  /** Name (with the masked mobile), company, host or free text. */
+  const drawLine = (line: PassLine, box: Box, divider: boolean) => {
+    const s = line.scale;
+    if (line.kind === 'name') {
+      text(visit.visitor.fullName, 26 * s, 800, colors.text, box);
+      text(visit.visitor.mobileMasked, 14 * s, 400, MUTED, box);
+    } else if (line.kind === 'host') {
+      if (divider) {
+        y += 6;
+        const left = box.align === 'left' ? box.x : box.x - box.max / 2;
+        rule(left, left + box.max, '#bbb');
+        y += 7;
+      }
+      text(labels.host.toUpperCase(), 12 * s, 400, MUTED, box);
+      text(visit.host.name, 18 * s, 700, colors.text, box);
+      if (visit.host.department) text(visit.host.department, 14 * s, 400, MUTED, box);
+    } else {
+      text(line.text, 16 * s, line.kind === 'company' ? 600 : 400, colors.text, box);
+    }
+  };
 
-  // Name and host on the right, centred against the photo. Drawn twice: the first pass measures.
-  const nameX = px + size + 3 * MM;
-  const beside = { x: nameX, max: WIDTH - 3 * MM - nameX, align: 'left' as const };
-  const person = () => {
-    text(visit.visitor.fullName, 26, 800, DARK, beside);
-    text(visit.visitor.mobileMasked, 14, 400, MUTED, beside);
-    y += 6;
-    rule(nameX, WIDTH - 3 * MM, '#bbb');
+  const drawBand = (scale: number) => {
+    // Measured first, because its height depends on how the type name wraps.
+    const type = visit.visitorType.name.toUpperCase();
+    const size = 28 * scale;
+    ctx.letterSpacing = '2px';
+    ctx.font = `800 ${size}px ${font}`;
+    const height = wrap(ctx, type, WIDTH - 2 * PAD).length * size * LINE + 24;
+    const bandTop = y;
+    ctx.fillStyle = colors.band;
+    ctx.fillRect(0, y, WIDTH, height);
+    // Glyphs sit high in their line box, so start a little lower to look centred.
+    y += 15;
+    text(type, size, 800, '#fff');
+    ctx.letterSpacing = '0px';
+    y = bandTop + height + 1.5;
+    rule(0, WIDTH, DARK, 3);
+    y += 1.5;
+  };
+
+  const drawLogo = (scale: number) => {
+    const size = 18 * scale;
     y += 7;
-    text(labels.host.toUpperCase(), 12, 400, MUTED, beside);
-    text(visit.host.name, 18, 700, DARK, beside);
-    if (visit.host.department) text(visit.host.department, 14, 400, MUTED, beside);
+    ctx.font = `600 ${12 * scale}px ${font}`;
+    const gap = logo ? size + 6 : 0;
+    const left = Math.max(PAD, (WIDTH - ctx.measureText(input.appName).width - gap) / 2);
+    const rowTop = y;
+    if (logo) ctx.drawImage(logo, left, y, size, size);
+    y += 2;
+    text(input.appName, 12 * scale, 600, MUTED, {
+      x: left + gap,
+      max: WIDTH - PAD - left - gap,
+      align: 'left',
+    });
+    y = Math.max(y, rowTop + size);
   };
-  person();
-  const personHeight = y - heroTop;
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(nameX - 2, heroTop, WIDTH - nameX + 2, personHeight + 10);
-  y = heroTop + Math.max(0, (size - personHeight) / 2);
-  person();
-  y = heroTop + Math.max(size, personHeight) + 2 * MM + 12;
 
-  // Facts on the left (date and time side by side), QR code on the right.
-  const top = y;
-  const qrSize = 30 * MM;
-  const factsWidth = WIDTH - 2 * PAD - qrSize - 12;
-  const half = (factsWidth - 12) / 2;
-  const fact = (label: string, value: string, x = PAD, max = factsWidth) => {
-    text(label.toUpperCase(), 12, 400, MUTED, { x, max, align: 'left' });
-    text(value, 16, 700, DARK, { x, max, align: 'left' });
+  /** The photo, cropped to a square from the middle, or the initials. */
+  const drawPhoto = (px: number, size: number) => {
+    const photoTop = y;
+    if (photo) {
+      const side = Math.min(photo.naturalWidth, photo.naturalHeight);
+      const sx = (photo.naturalWidth - side) / 2;
+      const sy = (photo.naturalHeight - side) / 2;
+      ctx.drawImage(photo, sx, sy, side, side, px, y, size, size);
+    } else {
+      ctx.fillStyle = '#bbb';
+      ctx.fillRect(px, y, size, size);
+      y += size / 2 - 26;
+      text(initials(visit.visitor.fullName), 44, 700, '#fff', { x: px + size / 2, max: size });
+    }
+    ctx.strokeStyle = DARK;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px, photoTop, size, size);
+    y = photoTop + size;
   };
-  fact(labels.date, formatDate(visit.checkInAt), PAD, half);
-  const dateEnd = y;
-  y = top;
-  fact(labels.inTime, formatTime(visit.checkInAt), PAD + half + 12, half);
-  y = Math.max(y, dateEnd) + 8;
-  fact(labels.validUntil, formatDateTime(visit.expectedOutAt));
-  y += 8;
-  fact(labels.badgeNo, visit.badgeNo ?? '—');
-  if (qr) {
-    // Whole canvas pixels and no smoothing keep the code sharp for the scanner.
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(qr, WIDTH - PAD - qrSize, Math.round(top), qrSize, qrSize);
-    ctx.imageSmoothingEnabled = true;
-  }
-  y = Math.max(y, top + qrSize);
 
-  if (input.signatureLines) {
+  const drawHero = (scale: number, beside: PassLine[]) => {
+    y += 3 * MM;
+    const size = 34 * MM * scale;
+    if (paper.narrow || beside.length === 0) {
+      drawPhoto((WIDTH - size) / 2, size);
+      if (beside.length > 0) y += 2 * MM;
+      beside.forEach((line, i) => drawLine(line, centred, i > 0));
+    } else {
+      const heroTop = y;
+      drawPhoto(3 * MM, size);
+      const x = 3 * MM + size + 3 * MM;
+      const box: Box = { x, max: WIDTH - 3 * MM - x, align: 'left' };
+      const lines = () => beside.forEach((line, i) => drawLine(line, box, i > 0));
+      // Centred against the photo. Drawn twice: the first pass measures.
+      y = heroTop;
+      lines();
+      const height = y - heroTop;
+      ctx.fillStyle = colors.background;
+      ctx.fillRect(x - 2, heroTop, WIDTH - x + 2, height + 10);
+      y = heroTop + Math.max(0, (size - height) / 2);
+      lines();
+      y = heroTop + Math.max(size, height);
+    }
+    y += 2 * MM;
+  };
+
+  const drawFacts = (facts: PassFact[], qrScale: number | null) => {
+    y += 12;
+    const top = y;
+    const qrSize = qrScale === null ? 0 : 30 * MM * qrScale;
+    const beside = !paper.narrow && facts.length > 0 && qrScale !== null;
+    const width = WIDTH - 2 * PAD - (beside ? qrSize + 12 : 0);
+    const fact = (label: string, value: string, s: number, x = PAD, max = width) => {
+      text(label.toUpperCase(), 12 * s, 400, MUTED, { x, max, align: 'left' });
+      text(value, 16 * s, 700, colors.text, { x, max, align: 'left' });
+    };
+    facts.forEach(({ kind, scale }, i) => {
+      if (i > 0) y += 8;
+      if (kind === 'badgeNo') {
+        fact(labels.badgeNo, visit.badgeNo ?? '—', scale);
+        return;
+      }
+      const half = (width - 12) / 2;
+      if (half >= MIN_FACT) {
+        const rowTop = y;
+        fact(labels.date, formatDate(visit.checkInAt), scale, PAD, half);
+        const dateEnd = y;
+        y = rowTop;
+        fact(labels.inTime, formatTime(visit.checkInAt), scale, PAD + half + 12, half);
+        y = Math.max(y, dateEnd);
+      } else {
+        fact(labels.date, formatDate(visit.checkInAt), scale);
+        y += 8;
+        fact(labels.inTime, formatTime(visit.checkInAt), scale);
+      }
+      // No maximum stay (ADR-065): nothing to print.
+      if (visit.expectedOutAt) {
+        y += 8;
+        fact(labels.validUntil, formatDateTime(visit.expectedOutAt), scale);
+      }
+    });
+    if (qrScale === null) return;
+    if (!beside && facts.length > 0) y += 12;
+    const qrTop = Math.round(beside ? top : y);
+    if (qr) {
+      // Whole canvas pixels and no smoothing keep the code sharp for the scanner.
+      ctx.imageSmoothingEnabled = false;
+      const x = beside ? WIDTH - PAD - qrSize : (WIDTH - qrSize) / 2;
+      ctx.drawImage(qr, x, qrTop, qrSize, qrSize);
+      ctx.imageSmoothingEnabled = true;
+    }
+    y = Math.max(y, qrTop + qrSize);
+  };
+
+  const drawSignatures = () => {
     y += 48;
     const width = (WIDTH - 2 * PAD - 16) / 2;
     const lineY = y;
@@ -274,20 +364,50 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
     [labels.signVisitor, labels.signEmployee].forEach((label, i) => {
       const x = PAD + i * (width + 16);
       y = lineY;
-      rule(x, x + width, DARK);
+      rule(x, x + width, colors.text);
       y += 4;
       text(label, 12, 400, MUTED, { x: x + width / 2, max: width });
       end = Math.max(end, y);
     });
     y = end;
-  }
+  };
 
-  y += 12;
-  rule(0, WIDTH, '#888', 1, [4, 3]);
-  y += 8;
-  const org = input.orgName ? `${input.orgName} · ` : '';
-  text(`${org}${input.appName} · ${labels.returnNote}`, 12, 400, MUTED);
-  y += 8;
+  const drawOrg = (scale: number, footer: boolean) => {
+    if (!footer) {
+      y += 8;
+      text(input.orgName || input.appName, 14 * scale, 600, colors.text);
+      y += 8;
+      return;
+    }
+    y += 12;
+    rule(0, WIDTH, '#888', 1, [4, 3]);
+    y += 8;
+    const org = input.orgName ? `${input.orgName} · ` : '';
+    text(`${org}${input.appName} · ${labels.returnNote}`, 12 * scale, 400, MUTED);
+  };
+
+  const draw = (section: PassSection) => {
+    switch (section.kind) {
+      case 'band':
+        return drawBand(section.scale);
+      case 'logo':
+        return drawLogo(section.scale);
+      case 'hero':
+        return drawHero(section.scale, section.beside);
+      case 'line':
+        y += 8;
+        return drawLine(section.line, centred, false);
+      case 'facts':
+        return drawFacts(section.facts, section.qr);
+      case 'signatures':
+        return drawSignatures();
+      case 'org':
+        return drawOrg(section.scale, section.footer);
+    }
+  };
+  sections.forEach(draw);
+  // Space below the last section, unless the pass ends with the coloured band.
+  if (sections.at(-1)?.kind !== 'band') y += 8;
 
   // Cut the page to the part that was used.
   const page = document.createElement('canvas');
@@ -315,8 +435,8 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
     jpeg: new Uint8Array(await jpeg.arrayBuffer()),
     widthPx: page.width,
     heightPx: page.height,
-    widthMm: WIDTH_MM * A4_ZOOM,
+    widthMm: paper.widthMm * (template.paper.startsWith('THERMAL') ? 1 : A4_ZOOM),
     maxHeightMm: MAX_HEIGHT_MM,
-    topMm: PAGE_MARGIN_MM,
+    topMm: PASS_MARGIN_MM,
   });
 }

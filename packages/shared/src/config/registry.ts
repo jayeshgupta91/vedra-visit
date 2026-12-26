@@ -144,7 +144,8 @@ const TRI_STATE = 'triState' as const;
  * Note on `visit.requiresApproval`, `visit.photoRequired`, `visit.maxDurationMinutes` (ADR-032):
  * the per-visitor-type value stays the visitor type's own column (edited on the visitor type
  * screen). These keys are OVERRIDES above it: `null` (the default) means "use the visitor type's
- * setting"; a TENANT, SITE or GATE override forces a value for every type there.
+ * setting"; a TENANT, SITE or GATE override forces a value for every type there. Exception: a type
+ * with `maxStayEnabled` off has no maximum stay, whatever `visit.maxDurationMinutes` says (ADR-065).
  */
 export const CONFIG_REGISTRY = [
   /* ---------------------------------------------------------------------------- Visits -- */
@@ -197,7 +198,7 @@ export const CONFIG_REGISTRY = [
     category: 'Visits',
     label: 'Maximum visit duration',
     description:
-      'After this the visit is flagged as overstay. Empty = use the visitor type’s own maximum.',
+      'After this the visit is flagged as overstay. Empty = use the visitor type’s own maximum. Visitor types with "Limit the length of stay" switched off have no limit, whatever is set here.',
     schema: z.number().int().min(15).max(1440).nullable(),
     default: null,
     scopes: ['TENANT', 'SITE', 'GATE'],

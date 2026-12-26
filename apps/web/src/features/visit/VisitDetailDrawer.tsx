@@ -121,7 +121,8 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
           {formatDateTime(v.checkInAt)} {v.gateIn ? `· ${v.gateIn.name}` : ''}
         </Descriptions.Item>
         <Descriptions.Item label={t('detail.expectedOut')}>
-          {formatDateTime(v.expectedOutAt)}
+          {/* Admitted without an expected time = no maximum stay; before check-in it is just unknown. */}
+          {v.checkInAt && !v.expectedOutAt ? t('badge.noLimit') : formatDateTime(v.expectedOutAt)}
         </Descriptions.Item>
         <Descriptions.Item label={t('detail.checkOut')}>
           {formatDateTime(v.checkOutAt)} {v.gateOut ? `· ${v.gateOut.name}` : ''}

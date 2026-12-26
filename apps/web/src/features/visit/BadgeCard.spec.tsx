@@ -7,12 +7,13 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
-import type { VisitSummary } from '@entrygate/shared';
+import type { BadgeBlock, VisitSummary } from '@entrygate/shared';
 import '@/i18n/screens';
 import { formatTime } from '@/lib/format';
 import { AppConfigProvider, DEFAULT_APP_CONFIG } from '@/config/appConfig';
 import { MOCK_IDS, renderWithUser, resetTestApi, userOf } from '@/test/renderWithUser';
-import { BadgeCard } from './BadgeCard';
+import { BadgeCard, type BadgeCardProps } from './BadgeCard';
+import { FALLBACK_TEMPLATE } from './passLayout';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -35,10 +36,14 @@ const VISIT: VisitSummary = {
   approvalRequestedAt: null,
 };
 
-function renderBadge(signatureLines: boolean) {
+function renderBadge(
+  signatureLines: boolean,
+  visit: BadgeCardProps['visit'] = VISIT,
+  template: BadgeCardProps['template'] = FALLBACK_TEMPLATE,
+) {
   return renderWithUser(
     <AppConfigProvider value={{ ...DEFAULT_APP_CONFIG, badgeSignatureLines: signatureLines }}>
-      <BadgeCard visit={VISIT} orgName="Demo Corp" />
+      <BadgeCard visit={visit} orgName="Demo Corp" template={template} />
     </AppConfigProvider>,
     userOf('GUARD', MOCK_IDS.guard),
   );
@@ -46,7 +51,59 @@ function renderBadge(signatureLines: boolean) {
 
 afterEach(() => resetTestApi());
 
+describe('BadgeCard template (ADR-066)', () => {
+  const design = (
+    blocks: BadgeBlock[],
+    rest: Partial<BadgeCardProps['template']> = {},
+  ): BadgeCardProps['template'] => ({
+    ...FALLBACK_TEMPLATE,
+    ...rest,
+    definition: { blocks },
+  });
+
+  it('shows only the designed blocks, in their order, with the visitor’s company', () => {
+    const visit = { ...VISIT, customData: { firm: 'Acme Ltd' } };
+    renderBadge(
+      false,
+      visit,
+      design([
+        { type: 'TEXT', text: 'Escort needed' },
+        { type: 'NAME', size: 'L' },
+        { type: 'COMPANY', field: 'firm' },
+      ]),
+    );
+    const pass = screen.getByRole('article');
+    expect(pass).toHaveTextContent(/^Escort needed.*Asha Verma.*Acme Ltd$/);
+    expect(screen.getByText('Asha Verma')).toHaveStyle({ fontSize: '32.5px' });
+    expect(screen.queryByText('Rohan Mehta')).toBeNull();
+    expect(screen.queryByText('Valid until')).toBeNull();
+  });
+
+  it('uses the colours, paper and copies of the template', () => {
+    const { container } = renderBadge(false, VISIT, {
+      paper: 'THERMAL_58',
+      copies: 3,
+      definition: {
+        blocks: [{ type: 'TYPE_BAND' }, { type: 'NAME' }],
+        colors: { background: '#fff7e6', accent: '#00aa55' },
+      },
+    });
+    expect(container.querySelectorAll('article')).toHaveLength(3);
+    expect(container.querySelectorAll('.eg-pass--copy')).toHaveLength(2);
+    expect(container.querySelector('style')?.textContent).toContain('size: 58mm');
+    expect(container.querySelector('article')).toHaveStyle({ background: '#fff7e6' });
+    expect(container.querySelector('header')).toHaveStyle({ background: '#00aa55' });
+  });
+});
+
 describe('BadgeCard identity', () => {
+  it('leaves "Valid until" out for a visit without a maximum stay', () => {
+    renderBadge(true, { ...VISIT, expectedOutAt: null });
+    expect(screen.queryByText('Valid until')).toBeNull();
+    expect(screen.queryByText('No time limit')).toBeNull();
+    expect(screen.getByText('HQ-261219-0007')).toBeInTheDocument();
+  });
+
   it('shows the visitor, host, badge number and valid-until', () => {
     renderBadge(true);
     expect(screen.getByText('Asha Verma')).toBeInTheDocument();
