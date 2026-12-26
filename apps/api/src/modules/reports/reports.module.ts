@@ -2,7 +2,8 @@
  * @file reports.module.ts
  * @module reports
  *
- * Dashboard counters, report summary, Excel export and saved report definitions (ADR-034).
+ * Dashboard counters, report summary, visitor register (screen and Excel) and saved report
+ * definitions (ADR-034).
  */
 import { Module } from '@nestjs/common';
 import { DashboardController, ReportsController, SavedReportsController } from './reports.controller.js';

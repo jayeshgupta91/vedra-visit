@@ -11,10 +11,12 @@ import {
   DEFAULT_BADGE_NUMBER_FORMAT,
   badgeNumberFormatProblem,
   formatBadgeNumber,
+  passMobileText,
   type BadgeBlock,
   type BadgeBlockType,
   type BadgeDefinition,
   type BadgeTemplateUpsert,
+  type PassMobileDisplay,
 } from '@entrygate/shared';
 import type { PassVisit } from '@/features/visit/BadgeCard';
 
@@ -23,8 +25,13 @@ import type { PassVisit } from '@/features/visit/BadgeCard';
  *
  * @param definition - The template: the form field of each company block gets the sample company.
  * @param badgeNo - Sample badge number.
+ * @param mobileDisplay - `badge.mobileDisplay`.
  */
-export function sampleVisit(definition: BadgeDefinition, badgeNo: string): PassVisit {
+export function sampleVisit(
+  definition: BadgeDefinition,
+  badgeNo: string,
+  mobileDisplay: PassMobileDisplay = 'MASKED',
+): PassVisit {
   const at = (hour: number) => new Date(new Date().setHours(hour, 0, 0, 0)).toISOString();
   return {
     id: 'sample',
@@ -48,6 +55,7 @@ export function sampleVisit(definition: BadgeDefinition, badgeNo: string): PassV
     expectedOutAt: at(18),
     overstay: false,
     approvalRequestedAt: null,
+    passMobile: passMobileText('9876543221', mobileDisplay),
     customData: Object.fromEntries(
       definition.blocks
         .filter((b) => b.type === 'COMPANY')

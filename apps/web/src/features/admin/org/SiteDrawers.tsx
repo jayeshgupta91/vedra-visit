@@ -33,6 +33,7 @@ import {
   type GateFormValues,
   type SiteFormValues,
 } from './siteModel';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Turns a failed save into field errors or a banner key. */
 function describeFailure(error: unknown): { fields: OrgFieldErrors; banner?: LabelKey } {
@@ -74,6 +75,7 @@ function SiteForm({ site, onClose, onCreated, onUpdated }: Omit<SiteDrawerProps,
   const create = useCreateSite();
   const update = useUpdateSite();
   const [values, setValues] = useState<SiteFormValues>(site ? siteToForm(site) : EMPTY_SITE_FORM);
+  useUnsavedChanges(values);
   const [errors, setErrors] = useState<OrgFieldErrors>({});
   const [banner, setBanner] = useState<LabelKey | undefined>();
   const zones = useMemo(() => timezoneOptions(site?.timezone), [site?.timezone]);
@@ -233,6 +235,7 @@ function GateForm({
   const [values, setValues] = useState<GateFormValues>(
     gate ? { code: gate.code, name: gate.name } : EMPTY_GATE_FORM,
   );
+  useUnsavedChanges(values);
   const [errors, setErrors] = useState<OrgFieldErrors>({});
   const [banner, setBanner] = useState<LabelKey | undefined>();
   const set = <K extends keyof GateFormValues>(key: K, value: GateFormValues[K]) => {

@@ -37,6 +37,7 @@ import {
   validateRoleUpdate,
   type RoleFormValues,
 } from './roleModel';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Props of {@link RoleDrawer}. */
 export interface RoleDrawerProps {
@@ -75,6 +76,7 @@ function RoleForm({ role, held, onClose, onCreated, onUpdated }: Omit<RoleDrawer
   const create = useCreateRole();
   const update = useUpdateRole();
   const [values, setValues] = useState<RoleFormValues>(role ? roleToForm(role) : EMPTY_ROLE_FORM);
+  useUnsavedChanges(values);
   /** Once the admin types a code themselves, stop suggesting one from the name. */
   const [codeTouched, setCodeTouched] = useState(false);
   const [errors, setErrors] = useState<OrgFieldErrors>({});
@@ -193,7 +195,7 @@ function RoleForm({ role, held, onClose, onCreated, onUpdated }: Omit<RoleDrawer
       )}
       {catalogue.isLoading ? (
         <Skeleton active paragraph={{ rows: 6 }} />
-      ) : catalogue.isError ? (
+      ) : catalogue.isError && !catalogue.data ? (
         <Alert
           type="error"
           showIcon

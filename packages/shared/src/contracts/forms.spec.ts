@@ -13,6 +13,7 @@ import {
   type FormDefinition,
   FormDefinitionSchema,
   buildCustomDataSchema,
+  definitionForStoredAnswers,
   visibleFormFieldKeys,
 } from './forms.js';
 import { FlowDefinitionSchema } from './flows.js';
@@ -174,5 +175,56 @@ describe('FlowDefinitionSchema guardrails', () => {
         steps: [{ id: 'MOBILE' }, { id: 'OTP', enabledIf: { log: 1 } }, { id: 'REVIEW' }],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('text pattern', () => {
+  const form = (pattern: string, maxLength: number): FormDefinition =>
+    FormDefinitionSchema.parse({
+      consentText,
+      fields: [{ key: 'code', label: 'Code', type: 'text', required: true, pattern, maxLength }],
+    });
+
+  it('is not run on an answer that is already too long', () => {
+    // (a+)+ backtracks exponentially: on 40 characters it would not finish in this lifetime.
+    const schema = buildCustomDataSchema(form('(a+)+', 20));
+    const started = Date.now();
+    const result = schema.safeParse({ code: `${'a'.repeat(39)}!` });
+    expect(result.success).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
+    // Only the length is reported.
+    expect(result.error?.issues.map((i) => i.code)).toEqual(['too_big']);
+  });
+
+  it('still applies up to the maximum length', () => {
+    const schema = buildCustomDataSchema(form('[A-Z]+', 5));
+    expect(schema.safeParse({ code: 'ABCDE' }).success).toBe(true);
+    expect(schema.safeParse({ code: 'abcde' }).success).toBe(false);
+  });
+});
+
+describe('definitionForStoredAnswers', () => {
+  it('relaxes only the unchanged ID-number fields', () => {
+    const form = FormDefinitionSchema.parse({
+      consentText,
+      fields: [
+        {
+          key: 'id',
+          label: 'ID',
+          type: 'text',
+          required: true,
+          sensitive: 'id_number',
+          pattern: '[0-9]{12}',
+        },
+        { key: 'code', label: 'Code', type: 'text', required: true, pattern: '[0-9]{4}' },
+      ],
+    });
+    const check = (keys: string[], data: Record<string, unknown>) =>
+      buildCustomDataSchema(definitionForStoredAnswers(form, new Set(keys))).safeParse(data)
+        .success;
+    expect(check(['id', 'code'], { id: 'XXXXXXXX1234', code: '1234' })).toBe(true);
+    expect(check([], { id: 'XXXXXXXX1234', code: '1234' })).toBe(false);
+    expect(check(['id', 'code'], { id: 'XXXXXXXX1234', code: 'XX34' })).toBe(false);
+    expect(check(['id'], { code: '1234' })).toBe(false);
   });
 });

@@ -99,7 +99,7 @@ export function ApprovalChainView({ visitId, compact = false }: ApprovalChainVie
   const t = useLabels();
   const query = useApprovalChain(visitId);
   if (query.isLoading) return <Skeleton active title={false} paragraph={{ rows: 2 }} />;
-  if (query.isError || !query.data) return null;
+  if (!query.data) return null;
   const chain = query.data;
   const steps = groupChainSteps(chain);
   if (steps.length === 0) {

@@ -19,9 +19,11 @@ import {
   generatedEmployeeCode,
   isAssignableRoleCode,
   linkedUserSiteIds,
+  permissionsBeyond,
   planPasswordLogin,
   receivesVisitors,
   userAuditSnapshot,
+  widensOwnSites,
   wouldCreateManagerCycle,
 } from './people-rules.js';
 
@@ -200,5 +202,35 @@ describe('linkedUserSiteIds', () => {
   it('replaces only the old employee site of another role', () => {
     expect(linkedUserSiteIds(RoleCode.SECURITY_ADMIN, ['a', 'b'], 'a', 'c')).toEqual(['b', 'c']);
     expect(linkedUserSiteIds(RoleCode.ADMIN, ['a', 'b'], 'a', 'b')).toEqual(['b']);
+  });
+});
+
+describe('no escalation', () => {
+  const manager = {
+    userId: 'u1',
+    roleCode: 'HR_MANAGER',
+    permissions: new Set(['user.manage', 'visit.view']),
+  };
+  const admin = { ...manager, roleCode: RoleCode.ADMIN };
+
+  it('lists the permissions of a role the acting user lacks', () => {
+    expect(permissionsBeyond(manager, ['visit.view', 'user.manage'])).toEqual([]);
+    expect(permissionsBeyond(manager, ['visit.view', 'config.manage', 'audit.view'])).toEqual([
+      'audit.view',
+      'config.manage',
+    ]);
+    // A code that is no longer in the catalogue grants nothing.
+    expect(permissionsBeyond(manager, ['gone.permission'])).toEqual([]);
+  });
+
+  it('never limits a full administrator', () => {
+    expect(permissionsBeyond(admin, ['config.manage'])).toEqual([]);
+    expect(widensOwnSites(admin, 'u1', ['a'], ['a', 'b'])).toBe(false);
+  });
+
+  it('notices more sites on the own account only', () => {
+    expect(widensOwnSites(manager, 'u1', ['a'], ['a', 'b'])).toBe(true);
+    expect(widensOwnSites(manager, 'u1', ['a', 'b'], ['b'])).toBe(false);
+    expect(widensOwnSites(manager, 'u2', ['a'], ['a', 'b'])).toBe(false);
   });
 });

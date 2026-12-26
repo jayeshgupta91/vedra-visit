@@ -64,6 +64,7 @@ import { ErrorState } from '@/components/ErrorState';
 import type { LabelKey } from '@/i18n/en';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime } from '@/lib/format';
+import { useFormInProgress } from '@/pwa/busy';
 import {
   addStep,
   addableSteps,
@@ -124,6 +125,7 @@ function FlowEditor({
   const differsFromLive = !sameFlow(def, flow.definition);
   const differsFromDraft = !sameFlow(def, flow.draftDefinition ?? flow.definition);
   const adding = addableSteps(def);
+  useFormInProgress(differsFromDraft);
   const words = {
     and: t('studio.rule.and'),
     or: t('studio.rule.or'),
@@ -440,6 +442,8 @@ export default function FlowsTab() {
   const [creating, setCreating] = useState(false);
   const [form] = Form.useForm<NewFlowValues>();
   const siteId = Form.useWatch('siteId', form);
+  const newName = Form.useWatch('name', form);
+  useFormInProgress(creating && !!newName);
 
   const names = useMemo(() => {
     const map: Record<string, string> = {};

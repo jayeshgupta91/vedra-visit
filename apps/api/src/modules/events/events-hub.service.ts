@@ -9,6 +9,7 @@
  *                                                      + config admins)
  *   visit.updated       { visitId, siteId, status }   users with visit.view at that site (or
  *                                                      visit.view_all_sites) + the visit's host
+ *                                                      (+ its approvers when a request expired)
  *   approval.requested  { visitId, siteId }           the host the visit waits for (and, through
  *                                                      toUser, ROLE/USER approvers)
  *   approval.escalated  { visitId, siteId, stepIndex } approvers + gate users of the site
@@ -59,6 +60,8 @@ export interface VisitEventTarget {
   siteId: string;
   status: string;
   hostEmployeeId: string;
+  /** Approvers who were asked and no longer need to answer (their lists must drop the visit). */
+  approvers?: { employeeIds: readonly string[]; userIds: readonly string[] };
 }
 
 /** Holds open SSE connections and fans events out to them. */
@@ -173,6 +176,8 @@ export class EventsHub implements OnModuleDestroy {
     const data = { visitId: target.visitId, siteId: target.siteId, status: target.status };
     this.publish(tenantId, 'visit.updated', data, (c) => {
       if (c.employeeId !== null && c.employeeId === target.hostEmployeeId) return true;
+      if (target.approvers?.userIds.includes(c.userId)) return true;
+      if (c.employeeId !== null && target.approvers?.employeeIds.includes(c.employeeId)) return true;
       if (!c.permissions.has('visit.view')) return false;
       return c.permissions.has('visit.view_all_sites') || c.siteIds.includes(target.siteId);
     });

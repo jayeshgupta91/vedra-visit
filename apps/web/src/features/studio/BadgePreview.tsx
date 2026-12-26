@@ -6,11 +6,13 @@
  * its paper layout, ADR-066) for a sample visitor, never real data, so the preview cannot differ
  * from what the gate prints. The badge number is made by the SAME pattern code the API uses
  * (`formatBadgeNumber` with the tenant's `badge.numberFormat`).
+ * The mobile number follows `badge.mobileDisplay`.
  * Props: `paper`, `definition`, `numberFormat`.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { BadgeDefinition, BadgePaperSize } from '@entrygate/shared';
+import { PASS_MOBILE_DISPLAYS, type BadgeDefinition, type BadgePaperSize } from '@entrygate/shared';
 import { useAuth } from '@/auth/authContext';
+import { useSnapshot } from '@/config/snapshotStore';
 import { BadgeCard } from '@/features/visit/BadgeCard';
 import { PASS_PAPERS } from '@/features/visit/passLayout';
 import { useLabels } from '@/i18n/labels';
@@ -31,9 +33,11 @@ const MM = 96 / 25.4;
 export function BadgePreview({ paper, definition, numberFormat }: BadgePreviewProps) {
   const t = useLabels();
   const { user } = useAuth();
+  const setting = useSnapshot()?.values['badge.mobileDisplay'];
+  const mobileDisplay = PASS_MOBILE_DISPLAYS.find((d) => d === setting) ?? 'MASKED';
   const visit = useMemo(
-    () => sampleVisit(definition, sampleBadgeNumber(numberFormat)),
-    [definition, numberFormat],
+    () => sampleVisit(definition, sampleBadgeNumber(numberFormat), mobileDisplay),
+    [definition, numberFormat, mobileDisplay],
   );
   // Squeezing the pass would wrap its text differently from the paper, so it is scaled instead.
   const box = useRef<HTMLDivElement>(null);

@@ -171,6 +171,9 @@ export const enScreens = {
   'pending.override.reason': 'Reason (required)',
   'pending.override.confirm': 'Admit visitor',
   'approved.title': 'Approved',
+  'expired.title': 'Request expired',
+  'expired.help':
+    'Nobody answered, so this request expired. If the visitor is still here, check them in again.',
   'rejected.title': 'Visit rejected',
   'rejected.remarks': 'Host remarks: {remarks}',
   'rejected.noRemarks': 'The host did not leave remarks. Please ask the visitor to leave.',
@@ -185,6 +188,7 @@ export const enScreens = {
   'badge.date': 'Date',
   'badge.qr': 'QR code for check-out',
   'badge.returnNote': 'Return this pass at the gate',
+  'badge.instructions': 'Safety instructions',
   'badge.signVisitor': "Visitor's signature",
   'badge.signEmployee': "Employee's signature",
   'badge.print': 'Print badge',
@@ -428,6 +432,7 @@ export const enScreens = {
   'error.ROLE_NOT_ASSIGNABLE': 'This role cannot be given here. Choose another role.',
   'error.SITE_NOT_FOUND': 'One of the chosen sites no longer exists. Choose the sites again.',
   'error.MANAGER_NOT_FOUND': 'The chosen manager could not be found. Choose the manager again.',
+  'error.LAST_ACTIVE_ADMIN': 'This is the last active admin. Make someone else an admin first.',
   'error.CANNOT_MODIFY_SELF':
     'You cannot deactivate your own account or change your own role. Ask another administrator.',
   'error.LOGIN_METHOD_REQUIRED':
@@ -689,7 +694,7 @@ export const enScreens = {
     'This role is locked and cannot be edited, so that nobody can lock everyone out.',
   'error.ROLE_CODE_TAKEN': 'Another role already uses this code. Choose a different code.',
   'error.CANNOT_GRANT_PERMISSION':
-    "You can't grant a permission you don't have. Untick it, or ask an administrator who has it.",
+    'This needs a permission that you do not have yourself. Ask an administrator who has it.',
   'error.UNKNOWN_PERMISSION': 'One of the permissions is not known. Reload the page and try again.',
   'error.IMPORT_TOO_LARGE': 'The file has too many rows. Split it into smaller files.',
 

@@ -8,8 +8,10 @@
  *
  * Upload is audited `VISIT.PHOTO_UPLOADED` in the same transaction as the metadata row; every
  * view is a sensitive read (`DATA_ACCESS.PHOTO_VIEWED`, batched recordAccess).
- * Who may view: users with `visit.view` (tenant-wide in the demo track); a host with only
- * `approval.decide` sees photos of visits they host, so the approval ring can show the face.
+ * Who may view: a host sees the photos of the visits they host, so the approval ring can show the
+ * face. Users with `visit.view` see the photos of people with a visit at one of their sites (every
+ * site with `visit.view_all_sites`), plus: photos they took themselves, photos of requests they
+ * are asked to decide by name, and a photo the visitor lookup just showed them (photo-grants).
  *
  * Memory safety (SECURITY_PLAN A2): at most {@link PHOTO_JOBS_MAX_ACTIVE} photos are decoded at
  * once in the process; a few more wait briefly, and beyond that the upload is answered
@@ -27,12 +29,15 @@ import { v7 as uuidv7 } from 'uuid';
 import { ConcurrencyGate, GateBusyError } from '../../common/concurrency/concurrency-gate.js';
 import { APP_ENV, type AppEnv } from '../../common/config/env.js';
 import { RequestContext } from '../../common/context/request-context.js';
-import { requirePrincipal } from '../../common/context/site-scope.js';
+import type { Principal } from '../../common/context/request-context.js';
+import { requirePrincipal, visibleSiteIds } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
 import { BoundedDedupe } from '../../common/rate-limit/bounded-dedupe.js';
 import { ACCESS_DEDUPE_MS, AuditService } from '../audit/audit.service.js';
 import { NotAnImageError, normalisePhoto } from './image.js';
+import { PhotoGrants } from './photo-grants.service.js';
 
 /** File kinds accepted by `POST /files` in the demo track. */
 export const FILE_KINDS = ['VISITOR_PHOTO'] as const;
@@ -73,11 +78,13 @@ export class FilesService {
    * @param db    - Tenant-scoped Prisma client.
    * @param audit - Audit writer.
    * @param env   - UPLOAD_DIR.
+   * @param grants - Photos the visitor lookup just showed to a user.
    */
   constructor(
     private readonly db: TenantPrismaService,
     private readonly audit: AuditService,
     @Inject(APP_ENV) env: AppEnv,
+    private readonly grants: PhotoGrants,
   ) {
     this.root = path.resolve(env.UPLOAD_DIR);
   }
@@ -203,23 +210,7 @@ export class FilesService {
   async open(id: string): Promise<{ stream: ReadStream; mime: string; size: number }> {
     const file = await this.db.client.storedFile.findFirst({ where: { id, purgedAt: null } });
     if (!file) throw fileNotFound();
-    const principal = requirePrincipal();
-    if (!principal.permissions.has('visit.view')) {
-      // Host path: the file must be the photo of a visit (or visitor) they host.
-      const me = await this.db.client.user.findFirst({
-        where: { id: principal.userId },
-        select: { employeeId: true },
-      });
-      const hosted = me?.employeeId
-        ? await this.db.client.visit.count({
-            where: {
-              hostEmployeeId: me.employeeId,
-              OR: [{ photoFileId: id }, { visitor: { photoFileId: id } }],
-            },
-          })
-        : 0;
-      if (hosted === 0) throw fileNotFound();
-    }
+    if (!(await this.mayView(requirePrincipal(), file))) throw fileNotFound();
     // Paths are server-built, but refuse anything escaping the upload root all the same.
     const absolute = path.resolve(this.root, file.path);
     if (!absolute.startsWith(this.root + path.sep)) throw fileNotFound();
@@ -235,5 +226,50 @@ export class FilesService {
       { dedupeMs: ACCESS_DEDUPE_MS },
     );
     return { stream: createReadStream(absolute), mime: file.mime, size: file.sizeBytes };
+  }
+
+  /**
+   * The access rule of the file header. The cheap checks come first: a list opens many thumbnails.
+   *
+   * @param principal - The caller.
+   * @param file      - The photo.
+   * @returns Whether the caller may see it.
+   */
+  private async mayView(
+    principal: Principal,
+    file: { id: string; createdBy: string | null },
+  ): Promise<boolean> {
+    const viewer = principal.permissions.has('visit.view');
+    const sites = visibleSiteIds();
+    if (viewer) {
+      if (sites === null || file.createdBy === principal.userId) return true;
+      if (this.grants.isAllowed(principal.userId, file.id)) return true;
+    }
+    // The photo of a visit, or of the visitor of one (e.g. a visitor who is expected today).
+    const onVisit = { OR: [{ photoFileId: file.id }, { visitor: { photoFileId: file.id } }] };
+    if (viewer && sites !== null) {
+      const here = await this.db.client.visit.findFirst({
+        where: { ...onVisit, siteId: { in: sites } },
+        select: { id: true },
+      });
+      if (here) return true;
+    }
+    // Host path: the file must be the photo of a visit (or visitor) they host.
+    const me = await this.db.client.user.findFirst({
+      where: { id: principal.userId },
+      select: { employeeId: true },
+    });
+    const own: Prisma.VisitWhereInput[] = me?.employeeId ? [{ hostEmployeeId: me.employeeId }] : [];
+    if (viewer) {
+      // Named approvers decide at any site, so the request they see keeps its photo.
+      own.push({ approvals: { some: { approverUserId: principal.userId } } });
+      if (me?.employeeId) own.push({ approvals: { some: { approverEmployeeId: me.employeeId } } });
+    }
+    if (own.length === 0) return false;
+    const visit = await this.db.client.visit.findFirst({
+      where: { AND: [onVisit, { OR: own }] },
+      select: { id: true },
+    });
+    return visit !== null;
   }
 }

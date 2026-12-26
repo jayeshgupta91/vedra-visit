@@ -6,19 +6,21 @@
  * without a database and `VisitsService.transition()` is the only place that applies it.
  *
  *   (new) ─► PENDING_APPROVAL ─► CHECKED_IN ─► CHECKED_OUT
- *     │            └──────────► REJECTED
+ *     │            ├──────────► REJECTED
+ *     │            └──────────► EXPIRED           (nobody answered by day end, PENDING_EXPIRY job)
  *     ├──────────────────────► CHECKED_IN
  *     └──────────────────────► BLOCKED            (watchlist BLOCK at the gate)
  *   INVITED (Phase 2 pre-registration, ADR-038) ─► PENDING_APPROVAL | CHECKED_IN | BLOCKED
  *                                                  (the arrival = the normal check-in)
  *                                               └► CANCELLED (host) | NO_SHOW (INVITE_EXPIRY job)
  *
- * CHECKED_OUT, REJECTED, BLOCKED, CANCELLED and NO_SHOW are final, with ONE exception kept outside the table: a
+ * CHECKED_OUT, REJECTED, BLOCKED, EXPIRED, CANCELLED and NO_SHOW are final, with ONE exception kept outside the table: a
  * check-out undone within `visit.checkoutUndoSeconds` (Step 6, ADR-034) moves CHECKED_OUT back to
  * CHECKED_IN through {@link checkoutUndoWindow} and VisitsService.undoCheckout only, so no other
  * code path can re-open a closed visit.
  */
 import { VisitStatus } from '@entrygate/shared';
+import { localDate, startOfLocalDay } from '../../common/time/zoned.js';
 
 /** Allowed moves per current status. `null` = a visit being created. */
 export const VISIT_TRANSITIONS: Readonly<Record<VisitStatus | 'NEW', readonly VisitStatus[]>> = {
@@ -30,13 +32,18 @@ export const VISIT_TRANSITIONS: Readonly<Record<VisitStatus | 'NEW', readonly Vi
     VisitStatus.CANCELLED,
     VisitStatus.NO_SHOW,
   ],
-  [VisitStatus.PENDING_APPROVAL]: [VisitStatus.CHECKED_IN, VisitStatus.REJECTED],
+  [VisitStatus.PENDING_APPROVAL]: [
+    VisitStatus.CHECKED_IN,
+    VisitStatus.REJECTED,
+    VisitStatus.EXPIRED,
+  ],
   [VisitStatus.CHECKED_IN]: [VisitStatus.CHECKED_OUT],
   [VisitStatus.CHECKED_OUT]: [],
   [VisitStatus.REJECTED]: [],
   [VisitStatus.BLOCKED]: [],
   [VisitStatus.CANCELLED]: [],
   [VisitStatus.NO_SHOW]: [],
+  [VisitStatus.EXPIRED]: [],
 };
 
 /**
@@ -102,6 +109,28 @@ export function checkoutUndoWindow(
 ): Date | null {
   if (visit.status !== VisitStatus.CHECKED_OUT || !visit.checkOutAt || windowSeconds <= 0) return null;
   return new Date(visit.checkOutAt.getTime() + windowSeconds * 1000);
+}
+
+/**
+ * A request is never expired before it waited this long, so a visitor who arrives at 23:50 does
+ * not lose the request ten minutes later. A fixed floor, not a setting: whether requests expire
+ * at all is `visit.expirePendingAtDayEnd`.
+ */
+export const PENDING_EXPIRY_MIN_MINUTES = 60;
+
+/**
+ * Which waiting requests are over: made on an earlier local day of the site AND at least
+ * {@link PENDING_EXPIRY_MIN_MINUTES} ago.
+ *
+ * @param now      - Current time.
+ * @param timezone - Site timezone.
+ * @returns Requests made before this moment expire.
+ */
+export function pendingExpiryCutoff(now: Date, timezone: string): Date {
+  const today = startOfLocalDay(localDate(now, timezone), timezone);
+  // "At least 60 minutes" includes exactly 60; the comparison is "before", hence the 1 ms.
+  const waited = now.getTime() - PENDING_EXPIRY_MIN_MINUTES * 60_000 + 1;
+  return new Date(Math.min(today.getTime(), waited));
 }
 
 /** Tolerated device clock lead for `clientCheckedOutAt`. */

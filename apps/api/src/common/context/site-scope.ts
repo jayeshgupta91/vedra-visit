@@ -9,6 +9,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { ErrorCode } from '@entrygate/shared';
 import { AppException } from '../errors/app.exception.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext, type Principal } from './request-context.js';
 
 /**
@@ -36,6 +37,22 @@ export function visibleSiteIds(): string[] | null {
   const principal = requirePrincipal();
   if (principal.permissions.has('visit.view_all_sites')) return null;
   return [...principal.siteIds];
+}
+
+/**
+ * A Prisma `where` fragment for users who work at a site, i.e. the same rule as
+ * {@link visibleSiteIds} seen from the site: assigned to it, or a role that sees every site.
+ *
+ * @param siteId - The site.
+ * @returns The fragment (uses `OR`; combine with `AND` when the query has its own `OR`).
+ */
+export function worksAtSite(siteId: string): Prisma.UserWhereInput {
+  return {
+    OR: [
+      { siteIds: { has: siteId } },
+      { role: { permissions: { some: { permission: 'visit.view_all_sites' } } } },
+    ],
+  };
 }
 
 /**

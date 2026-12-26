@@ -38,6 +38,7 @@ import {
   type EditVisitErrors,
   type EditVisitValues,
 } from './editVisitModel';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Props of {@link EditVisitDrawer}. */
 export interface EditVisitDrawerProps {
@@ -69,6 +70,7 @@ function EditVisitForm({ visit, onClose, onSaved }: Omit<EditVisitDrawerProps, '
   const t = useLabels();
   const edit = useEditVisit();
   const [values, setValues] = useState<EditVisitValues>(() => initialEditValues(visit));
+  useUnsavedChanges(values);
   const [errors, setErrors] = useState<EditVisitErrors>({});
   const [banner, setBanner] = useState<LabelKey | undefined>();
   const definition = editableDefinition(visit.formDefinition);

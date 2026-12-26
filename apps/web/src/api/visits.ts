@@ -4,7 +4,7 @@
  *
  * TanStack Query hooks for the demo-track API (docs/DEMO_PLAN.md §3, contracts in
  * packages/shared/src/contracts/visits.ts): visitor types and forms, hosts, visitor lookup,
- * photos, visits, approvals, dashboard, reports and the audit viewer. Components never call
+ * photos, visits, approvals, dashboard and the audit viewer (reports: api/reports.ts). Components never call
  * `apiRequest` for these; they use the hooks, so keys, polling intervals and invalidation live in
  * one place. Live screens refresh when the live stream says so (live/LiveSync.tsx) and otherwise poll
  * every `live.pollSeconds` of the config snapshot (`useLivePollMs`), SYSTEM_DESIGN §5.9.
@@ -27,7 +27,6 @@ import {
   type EmployeeSummary,
   type FormDefinition,
   type HostVisitPage,
-  type ReportSummary,
   type VisitDetail,
   type VisitorIdentifierConfig,
   type VisitListResponse,
@@ -36,10 +35,11 @@ import {
   type VisitorTypeUpsert,
   type VisitSummary,
 } from '@entrygate/shared';
-import { ApiRequestError, apiRequest } from './client';
+import { ApiRequestError, apiRequest, isConnectionError } from './client';
 import { gateHeaders } from './gate';
 import { isSentToNextApprover, showDecisionNotice } from '@/features/ring/decisionNotice';
 import { useLivePollMs } from '@/live/liveStatus';
+import { queueCheckout } from '@/offline/offlineSync';
 
 /** Builds a query string from defined, non-empty values. */
 export function qs(params: Record<string, string | number | undefined | null>): string {
@@ -292,16 +292,41 @@ export function useVisitList(filters: VisitFilters, enabled = true) {
 export function useCheckout() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Checkout) =>
-      apiRequest<VisitSummary>('/visits/checkout', {
-        method: 'POST',
-        body,
-        headers: gateHeaders(),
-      }),
+    mutationFn: async ({ badgeNo, ...body }: Checkout & { badgeNo?: string | null }) => {
+      try {
+        return await apiRequest<VisitSummary>('/visits/checkout', {
+          method: 'POST',
+          body,
+          headers: gateHeaders(),
+        });
+      } catch (error) {
+        // No answer from the server: keep the check-out on this device and send it later. It is
+        // done here, not in the screen's `onError`, which TanStack Query skips once the guard has
+        // left the page. A timeout may have gone through; the later send then gets "already
+        // checked out", which the queue treats as success.
+        if (!isConnectionError(error)) throw error;
+        const { pending } = await queueCheckout({ body, badgeNo });
+        throw new CheckoutQueuedError(error, pending);
+      }
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['visits'] });
     },
   });
+}
+
+/**
+ * The check-out could not be sent and is now in the offline queue (nothing is confirmed yet).
+ * It keeps the connection error's status 0 and code.
+ */
+export class CheckoutQueuedError extends ApiRequestError {
+  /** Check-outs waiting to be sent, this one included. */
+  readonly pending: number;
+
+  constructor(cause: ApiRequestError, pending: number) {
+    super(cause.status, cause.code, cause.message);
+    this.pending = pending;
+  }
 }
 
 /** Admits a pending visit without the host's answer; the reason is mandatory. */
@@ -416,7 +441,7 @@ export function useDecide() {
   });
 }
 
-/* ---------------------------------------------------------------- dashboard and reports -- */
+/* ------------------------------------------------------------------------------ dashboard -- */
 
 /** Dashboard counters + 7-day series, refreshed with the live stream or on the poll interval. */
 export function useDashboard() {
@@ -427,35 +452,6 @@ export function useDashboard() {
     refetchInterval: Math.max(pollMs, 15_000),
     staleTime: 5000,
   });
-}
-
-/** Report summary for a date range (ISO dates). */
-export function useReportSummary(from: string, to: string) {
-  return useQuery({
-    queryKey: ['reports', from, to],
-    queryFn: ({ signal }) =>
-      apiRequest<ReportSummary>(`/reports/summary${qs({ from, to })}`, { signal }),
-    placeholderData: keepPreviousData,
-  });
-}
-
-/**
- * Downloads the Excel export and hands it to the browser as a file.
- *
- * @sideeffect The server audits the export (`DATA_ACCESS.REPORT_EXPORTED`).
- */
-export async function downloadReportExport(from: string, to: string): Promise<void> {
-  const blob = await apiRequest<Blob>(`/reports/export${qs({ from, to, format: 'xlsx' })}`, {
-    responseType: 'blob',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `visitors-${from}-to-${to}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /* ------------------------------------------------------------------------------- audit -- */

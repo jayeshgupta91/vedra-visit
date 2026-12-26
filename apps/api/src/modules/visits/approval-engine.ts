@@ -216,21 +216,32 @@ export interface ApprovalRowRef {
   approverUserId: string | null;
 }
 
+/** A signed-in user as an approver. */
+export interface ApproverIdentity {
+  userId: string;
+  employeeId: string | null;
+  roleCode: string;
+  /** Sites the user works at; null = every site (`visit.view_all_sites`). Limits ROLE steps. */
+  siteIds: readonly string[] | null;
+}
+
 /**
  * Whether a signed-in user may decide an open approval row (they also need `approval.decide`,
- * checked by the route guard).
+ * checked by the route guard). A ROLE step is for the people of that role at the visit's site;
+ * hosts, managers and users named in the policy decide wherever the visit is.
  *
- * @param row - Approval row.
- * @param me  - The user, their employee id and role code.
+ * @param row    - Approval row.
+ * @param me     - The user.
+ * @param siteId - Site of the visit.
  * @returns true when the row is theirs.
  */
-export function canDecideRow(row: ApprovalRowRef, me: { userId: string; employeeId: string | null; roleCode: string }): boolean {
+export function canDecideRow(row: ApprovalRowRef, me: ApproverIdentity, siteId: string): boolean {
   switch (row.approverType as ApproverType) {
     case 'HOST':
     case 'HOST_MANAGER':
       return me.employeeId !== null && row.approverEmployeeId === me.employeeId;
     case 'ROLE':
-      return row.approverRoleCode === me.roleCode;
+      return row.approverRoleCode === me.roleCode && (me.siteIds === null || me.siteIds.includes(siteId));
     case 'USER':
       return row.approverUserId === me.userId;
     default:

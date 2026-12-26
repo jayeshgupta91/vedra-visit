@@ -206,6 +206,8 @@ export const hiStudio: Readonly<Record<keyof typeof enStudio, string>> = {
   'studio.badge.addBlock': 'छापने के लिए कुछ जोड़ें',
   'studio.badge.text': 'पाठ',
   'studio.badge.field': 'फ़ॉर्म फ़ील्ड की कुंजी',
+  'studio.badge.field.unknown':
+    'किसी भी विज़िटर प्रकार के फ़ॉर्म में इस कुंजी का फ़ील्ड नहीं है, इसलिए यहाँ कुछ नहीं छपेगा।',
   'studio.badge.size': 'आकार',
   'studio.badge.default': 'डिफ़ॉल्ट',
   'studio.badge.makeDefault': 'डिफ़ॉल्ट बनाएँ',
@@ -217,6 +219,7 @@ export const hiStudio: Readonly<Record<keyof typeof enStudio, string>> = {
   'studio.badge.color.background': 'पृष्ठभूमि',
   'studio.badge.color.text': 'पाठ',
   'studio.badge.color.accent': 'उभार का रंग',
+  'studio.badge.color.accentAuto': 'उभार का रंग (विज़िटर प्रकार का रंग)',
   'studio.paper.THERMAL_58': 'थर्मल 58 mm',
   'studio.paper.THERMAL_80': 'थर्मल 80 mm',
   'studio.paper.A6': 'A6',

@@ -90,10 +90,14 @@ export class ConfigChangeService {
    * Runs `work` in one transaction (READ COMMITTED, required by AuditService).
    *
    * @param work - Does the writes, `change.history(…)`, the audit record and `change.bump()`.
+   * @param options - Longer transaction limits for a big change (a configuration import).
    * @returns What `work` returns.
    * @sideeffect After commit: cache invalidation + SSE `config.changed` when bumped.
    */
-  async apply<T>(work: (tx: TenantTx, change: ConfigChange) => Promise<T>): Promise<T> {
+  async apply<T>(
+    work: (tx: TenantTx, change: ConfigChange) => Promise<T>,
+    options: { timeout?: number; maxWait?: number } = {},
+  ): Promise<T> {
     const tenantId = RequestContext.requireTenantId();
     let bumped = false;
     // Several bumps in one change: one site only if every bump named the same site.
@@ -119,7 +123,7 @@ export class ConfigChangeService {
         version = row.configVersion;
       }
       return out;
-    });
+    }, options);
     if (bumped) {
       this.cache.invalidate(tenantId);
       this.events.configChanged(tenantId, version, siteId ?? null);

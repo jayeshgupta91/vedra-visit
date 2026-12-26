@@ -125,7 +125,7 @@ export function IntegrityView() {
 
       {status.isLoading ? (
         <Skeleton active paragraph={{ rows: 5 }} />
-      ) : status.isError ? (
+      ) : status.isError && !status.data ? (
         <ErrorState
           error={status.error}
           retrying={status.isFetching}

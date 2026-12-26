@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   RULE_MAX_DEPTH,
+  RULE_MAX_TEXT_LENGTH,
   RuleEvaluationError,
   evaluateRule,
   ruleMatches,
@@ -80,7 +81,10 @@ describe('validateRule', () => {
   it('accepts whitelisted operators and variables', () => {
     expect(validateRule({ '==': [{ var: 'visit.typeCode' }, 'VENDOR'] })).toEqual([]);
     expect(
-      validateRule({ '==': [{ var: 'form.laptop' }, true] }, { context: 'FORM', formKeys: ['laptop'] }),
+      validateRule(
+        { '==': [{ var: 'form.laptop' }, true] },
+        { context: 'FORM', formKeys: ['laptop'] },
+      ),
     ).toEqual([]);
   });
 
@@ -107,5 +111,21 @@ describe('validateRule', () => {
     expect(validateRule(deep).some((i) => i.code === 'RULE_TOO_DEEP')).toBe(true);
     const big = { and: Array.from({ length: 400 }, () => true) };
     expect(validateRule(big).some((i) => i.code === 'RULE_TOO_LARGE')).toBe(true);
+  });
+});
+
+describe('cat', () => {
+  it('joins texts and treats null as nothing', () => {
+    expect(evaluateRule({ cat: ['a', 1, null, { var: 'x' }, 'b'] }, {})).toBe('a1b');
+  });
+
+  it('refuses to build a huge text', () => {
+    // 100 copies of a 100 kB sample value, nested once more: ~290 MB before the limit.
+    const value = 'x'.repeat(RULE_MAX_TEXT_LENGTH);
+    expect(evaluateRule({ cat: [{ var: 'form.a' }] }, { form: { a: value } })).toBe(value);
+    const inner = { cat: Array.from({ length: 100 }, () => ({ var: 'form.a' })) };
+    expect(() => evaluateRule({ cat: [inner, inner] }, { form: { a: value } })).toThrow(
+      RuleEvaluationError,
+    );
   });
 });

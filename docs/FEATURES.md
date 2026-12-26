@@ -118,10 +118,10 @@ Config Studio is one page, `/admin/config` (`pages/admin/ConfigStudioPage.tsx`, 
 | # | Feature | What it does | Web | API (module) | Config | Permission | Audit | Status | Verified |
 |---|---|---|---|---|---|---|---|---|---|
 | R1 | **Dashboard (today)** | Today's counts: inside, checked in/out, pending, overstay, by type. | `/admin`; `pages/admin/DashboardPage.tsx` (index route: `AdminHomePage`; shown for `report.view`) | `GET /dashboard/today` (reports; API needs `visit.view`) | – | `report.view` (screen), `visit.view` (API) | none | Done | ⚠ partial: API permission is `visit.view` only |
-| R2 | **Reports** | Summary for a date range (max 366 days): total visits, unique visitors, average duration, by type, by day, by hour, top hosts; visitor register table. | `/admin/reports`; `pages/admin/ReportsPage.tsx` | `GET /reports/summary` (reports) | – | `report.view` | none | Done | ✔ code |
-| R3 | **Excel/CSV export** | Streamed visitor-register export (batches, one heavy job per tenant). Full mobile numbers only with `visitor.mobile_view` (H5). | Reports page Export | `GET /reports/export` | – | `report.export` | `DATA_ACCESS.REPORT_EXPORTED` | Done | ✔ code |
+| R2 | **Reports** | Summary for a date range (max 366 days): total visits, unique visitors, average duration, by type, by day, by hour, top hosts. Under the charts the **visitor register** page by page with the columns of the Excel; a row opens the visit. Search (name, mobile, badge no.) and filters (site, type, host, department, status) apply to totals, charts, list and Excel; type, day and host charts filter on click. | `/admin/reports`; `pages/admin/ReportsPage.tsx`, `features/reports/` | `GET /reports/summary`, `/register`, `/filter-options`, `/hosts` (reports) | – | `report.view` | `DATA_ACCESS.REPORT_VIEWED` (register) | Done | ✔ code |
+| R3 | **Excel/CSV export** | Streamed visitor-register export (batches, one heavy job per tenant). Contains exactly the visits filtered on screen. Full mobile numbers only with `visitor.mobile_view` (H5). | Reports page Export | `GET /reports/export` | – | `report.export` | `DATA_ACCESS.REPORT_EXPORTED` | Done | ✔ code |
 | R4 | **Saved reports** | Save and reuse report filters. | `features/admin7/SavedReportsBar.tsx` | `GET/POST /reports/saved`, `PUT/DELETE /reports/saved/:id` | – | `report.view` | `ADMIN.SAVED_REPORT_*` | Done | ✔ code |
-| R5 | **Met-host column in reports** | The visitor-register export has a last column **"Met host"**: the time the host confirmed (site time, `HH:mm`), blank = not confirmed. The column is always present (blank when the setting is off). Not in the on-screen summary or dashboard. | Reports page Export | `GET /reports/export` (reports) | – | `report.export` | (part of `DATA_ACCESS.REPORT_EXPORTED`) | Done (ADR-050) | ✔ code (built 2026-12-20; `visits.int-spec.ts` "puts the met time in the register export") |
+| R5 | **Met-host column in reports** | The visitor-register export has a column **"Met host"** (before the last one, "Site"): the time the host confirmed (site time, `HH:mm`), blank = not confirmed. The column is always present (blank when the setting is off). Also in the on-screen register while the setting is on; not in the dashboard. | Reports page Export | `GET /reports/export` (reports) | – | `report.export` | (part of `DATA_ACCESS.REPORT_EXPORTED`) | Done (ADR-050) | ✔ code (built 2026-12-20; `visits.int-spec.ts` "puts the met time in the register export") |
 
 ### 3.5 Audit
 
@@ -141,6 +141,7 @@ Config Studio is one page, `/admin/config` (`pages/admin/ConfigStudioPage.tsx`, 
 | W1 | **Watchlist** | Entries by mobile or ID number (stored as HMAC + masked): `ALERT` (guard is warned) or `BLOCK` (check-in refused); reason; one active entry per identifier. | `/admin/watchlist`; `pages/admin/WatchlistPage.tsx`, `features/security/*` | `GET/POST /watchlist`, `PUT /watchlist/:id`, `POST /watchlist/:id/status` (watchlist) | `watchlist.manage` | `WATCHLIST.ENTRY_*`, `WATCHLIST.MATCHED` | Done. Limit: `TODO(step-4)` re-check the watchlist when an edit changes the ID number | ✔ code (TODO(step-4) present) |
 | W2 | **Edit visit (supervisor)** | Correct purpose/answers, extend stay +30 min/1 h/2 h; reason required; only changed fields. | `features/visit/VisitDetailDrawer.tsx` (Edit drawer) | `PATCH /visits/:id` (visits) | `visit.edit` | `VISIT.EDITED` | Done. Guard status page has no Edit button | ✔ code |
 | W3 | **Overstay + no-show** | Scan flags visits past max duration (+grace), never those of a visitor type with the maximum stay switched off; invited people who never come become `NO_SHOW`. | Inside list badges | scheduler `OVERSTAY_SCAN`, `INVITE_EXPIRY` | – | `VISIT.OVERSTAY_FLAGGED`, `VISIT.MARKED_NO_SHOW` | Done | ✔ code |
+| W3a | **Unanswered requests expire** | A visit still waiting for approval at the end of the site's day becomes `EXPIRED` (at least 60 minutes' wait); the guard checks the person in again if they are still there. | Visit status screen, Today's log, My visitors | scheduler `PENDING_EXPIRY`; config `visit.expirePendingAtDayEnd` | – | `VISIT.PENDING_EXPIRED` | Done (ADR-067) | ✔ code |
 
 ### 3.7 Auth and sessions
 
@@ -272,6 +273,7 @@ Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resol
 | `visit.hostConfirmsMeeting` | Visits | `true` | TENANT, SITE | On: hosts get a "Mark as met" button for visitors who are inside, and guards see "Met host" or "Not met yet" on Inside now, the visit details and check-out (check-out still works, with a warning). Off: no button and no status. |
 | `visit.maxDurationMinutes` | Visits | `null` | TENANT, SITE, GATE | After this the visit is flagged as overstay. Empty = use the visitor type’s own maximum. Visitor types with "Limit the length of stay" off have no limit, whatever is set here (ADR-065). |
 | `visit.overstayGraceMinutes` | Visits | `0` | TENANT, SITE | Extra minutes after the expected check-out time before a visitor is shown as overstaying. |
+| `visit.expirePendingAtDayEnd` | Visits | `true` | TENANT, SITE | A visitor still waiting for approval when the site's day ends (and for at least an hour) becomes "Expired" and leaves the waiting list. |
 | `visit.checkoutUndoSeconds` | Visits | `120` | TENANT, SITE, GATE | How long after a check-out the guard can take it back (a reason is required and recorded). 0 = no undo. |
 | `visit.offlineCheckoutMaxHours` | Visits | `24` | TENANT, SITE | A check-out saved on a guard device while offline keeps the time it really happened when it is sent within this many hours; older ones use the time the server receives them. |
 | `invite.enabled` | Visits | `true` | TENANT, SITE | Hosts pre-register visitors (name, mobile, date and time) and the gate sees them on its "Expected" list. Off = no new invites at this level; existing ones stay. |
@@ -288,6 +290,9 @@ Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resol
 | `approval.defaultTimeoutMinutes` | Approvals | `null` | TENANT, SITE, GATE | For visitor types that need approval but have no policy: after this many minutes the gate is told the host did not answer. Empty = wait without a time limit. |
 | `badge.numberFormat` | Badges | `"{SITE}-{YYMMDD}-{SEQ:4}"` | TENANT, SITE | Tokens: {SITE}, {YYMMDD} (or {YYYY}/{YY}, {MM}, {DD}) and {SEQ:4}. Site, full date and sequence are required. |
 | `badge.signatureLines` | Badges | `true` | TENANT, SITE | Print two blank lines at the bottom of the visitor pass, one for the visitor and one for the employee they met, to sign by hand. |
+| `badge.mobileDisplay` | Badges | `MASKED` | TENANT, SITE | The visitor's mobile number on the pass (screen, print, shared PDF): masked, full or hidden. |
+| `badge.instructionsEnabled` | Badges | `false` | TENANT, SITE | Safety instructions in print and PDF: lower half of the A4 sheet, second page on A6 paper and rolls. |
+| `badge.instructions` | Badges | 3 rules | TENANT, SITE | The instructions, one per line (at most 10). |
 | `badge.shareEnabled` | Badges | `false` | TENANT, SITE | Shows "Share PDF" beside "Print badge", to send the pass on WhatsApp, Telegram, e-mail… Every PDF made is audited. Off = button hidden. |
 | `live.sseEnabled` | Live updates | `true` | TENANT, SITE, GATE | Push changes to open screens at once (server-sent events). When off, screens refresh on a timer only. |
 | `live.pollSeconds` | Live updates | `5` | TENANT, SITE, GATE | How often guard and host screens re-check for changes when instant updates are off or unavailable. |
@@ -351,7 +356,7 @@ Source: `packages/shared/src/config/permissions.ts` (`PERMISSIONS`) at commit 3a
 |---|---|
 | **Tenant** | One client company. All data carries `tenant_id`. |
 | **Site / Gate** | A building (own time zone) / an entrance of a site where a guard works. Users are assigned to sites; the guard device sends `x-gate-id`. |
-| **Visit** | One person's stay, from check-in request to check-out. Statuses (`VisitStatus`): `INVITED`, `PENDING_APPROVAL`, `CHECKED_IN`, `CHECKED_OUT`, `REJECTED`, `BLOCKED`, `CANCELLED`, `NO_SHOW` (state machine: SYSTEM_DESIGN §7.1). |
+| **Visit** | One person's stay, from check-in request to check-out. Statuses (`VisitStatus`): `INVITED`, `PENDING_APPROVAL`, `CHECKED_IN`, `CHECKED_OUT`, `REJECTED`, `BLOCKED`, `CANCELLED`, `NO_SHOW`, `EXPIRED` (state machine: SYSTEM_DESIGN §7.1). |
 | **Visitor type** | Guest, Vendor, Contractor… Each has its own form, approval, max stay, retention, colour. |
 | **Flow / steps** | The ordered check-in screens (lookup, form, photo, notice, review) for a type/site; draft → publish with versions. |
 | **Form** | Field list per visitor type (versioned) with json-logic show/require rules. |

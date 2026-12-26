@@ -45,6 +45,7 @@ import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { formatDateTime } from '@/lib/format';
 import { PLACEHOLDER_TOKENS, badPlaceholders, previewTemplate } from './notifyModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Display names of languages (their own script, so they are recognisable in any UI language). */
 const LOCALE_NAMES: Record<string, string> = { en: 'English', hi: 'हिन्दी' };
@@ -84,6 +85,8 @@ function TemplateEditor({
   const empty = title.trim() === '' || body.trim() === '';
   const unchanged =
     existing !== undefined && existing.title === title.trim() && existing.body === body.trim();
+
+  useFormInProgress(title !== (existing?.title ?? '') || body !== (existing?.body ?? ''));
 
   const insert = (token: string) => {
     if (target === 'title') setTitle((v) => `${v}${token}`);

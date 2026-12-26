@@ -316,11 +316,15 @@ Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_en
 | `visit.consentCheckbox` | boolean: on = the guard ticks "The visitor agrees"; off = privacy notice shown without a tick box, continuing counts as accepting it. The visit records the notice hash + time either way | `false` | TENANT, SITE, GATE |
 | `visit.maxDurationMinutes` | 15–1440 or null (null = visitor-type column) | null | TENANT, SITE, GATE |
 | `visit.overstayGraceMinutes` | 0–240 | 0 | TENANT, SITE |
+| `visit.expirePendingAtDayEnd` | boolean: close unanswered approval requests when the site's day ends (ADR-067) | true | TENANT, SITE |
 | `visit.hostConfirmsMeeting` | boolean: on = hosts get "Mark as met" for visitors inside; guards see "Met host · time" / "Not met yet" on Inside now, the visit drawer and check-out (a warning only, never blocks). Off = the API leaves `hostMetAt` out of summaries and refuses `POST /visits/:id/met` (ADR-050) | `true` | TENANT, SITE |
 | `visitor.identifier` | VisitorIdentifierConfig (ADR-024) | MOBILE | TENANT |
 | `approval.callHostAfterSeconds` | 0–3600 (guard "call host" countdown) | 60 | TENANT, SITE, GATE |
 | `badge.numberFormat` | pattern: `{SITE}`, date tokens, one `{SEQ:4..6}` | `{SITE}-{YYMMDD}-{SEQ:4}` | TENANT, SITE |
 | `badge.signatureLines` | boolean: print blank visitor + employee signature lines on the pass (signed by hand) | `true` | TENANT, SITE |
+| `badge.mobileDisplay` | `MASKED` · `FULL` · `HIDDEN`: the visitor's mobile number on the pass (screen, print, PDF; ADR-072). `VisitDetail.passMobile` carries the text for `visit.checkin` users while the visitor is inside | `MASKED` | TENANT, SITE |
+| `badge.instructionsEnabled` | boolean: print the safety instructions with the pass (print and PDF; ADR-073): lower half of an A4 sheet, a second page on small paper | `false` | TENANT, SITE |
+| `badge.instructions` | text, one instruction per line, at most 10 × 100 characters | smoking, pan masala/tobacco, mobile phones not allowed | TENANT, SITE |
 | `badge.shareEnabled` | boolean: "Share PDF" beside "Print badge" on the pass screen (ADR-064); off = button hidden, 403 BADGE_SHARE_DISABLED | `false` | TENANT, SITE |
 | `live.sseEnabled` · `live.pollSeconds` | boolean · 3–120 | true · 5 | TENANT |
 | `auth.lockout.maxAttempts` · `auth.lockout.maxDelayMinutes` | 3–20 (attempt number from which each try waits longer) · 1–60 (cap of the growing delay; replaced `auth.lockout.minutes`, ADR-047) | 5 · 5 | TENANT |
@@ -426,6 +430,7 @@ Ladder steps and approval timeouts are rows in `scheduled_tasks (run_at, type, p
 - **Policy selection** (first match): `approval.policyId` setting (gate → site → type → tenant) → the visitor type's linked policy (when approval is required) → active policies whose `when` rule matches, by priority then name → implicit single HOST step (when approval is required) → no approval. `autoApproveIf` approves at once (`APPROVAL.AUTO_APPROVED`).
 - **Modes:** `ESCALATION` (default; first decision ends the chain, a timeout opens the next step) and `SEQUENTIAL` (every step must approve; any rejection ends it). Each step lists any-of approvers (HOST, HOST_MANAGER, `ROLE:<CODE>`, `USER:<uuid>`); one PENDING row each, the first answer wins and siblings become SKIPPED. No approver → step `fallback` → `approval.fallbackApprover` → step skipped (`APPROVAL.ESCALATED`, reason NO_APPROVER). Step timeout = step `timeoutMinutes` → `approval.defaultTimeoutMinutes` → none (wait).
 - **Final timeout** (`onFinalTimeout`): WAIT (last step stays open), GUARD_OVERRIDE (rows TIMED_OUT, visit stays PENDING_APPROVAL; a guard with `visit.checkin` may admit via `/visits/:id/override` with a reason), AUTO_APPROVE, AUTO_REJECT. A running chain keeps the policy version it started with.
+- **ROLE steps and sites (ADR-068):** a `ROLE:<CODE>` step reaches only users of that role whose `site_ids` contain the visit's site, or whose role holds `visit.view_all_sites`; the same rule applies to the approvals list, deciding, the chain view, live events and approval notifications. HOST, HOST_MANAGER and `USER:` approvers may work at any site. A step nobody can answer is skipped; when no step has anybody, the policy's final action applies (GUARD_OVERRIDE lets a guard admit).
 - **Notification router** (`modules/notifications`): event → active rules for the event → recipients (≤ 50; HOST, HOST_MANAGER, CURRENT_APPROVER, GATE_GUARDS, ROLE:, USER:) → one outbox row per recipient × channel for rung 0, later rungs as `NOTIFY_LADDER_STEP` tasks. `stopWhen: APPROVAL_DECIDED` is re-checked when a rung fires, and a decision cancels pending rungs. Quiet hours (site zone) skip loud channels only (PUSH, IN_APP_RING, SMS, WHATSAPP, VOICE); IN_APP still lands in the inbox. Built-in channels (IN_APP, IN_APP_RING, GUARD_CALL, CONSOLE, PUSH) are on unless a `channel_configs` row disables them; EMAIL / SMS / WHATSAPP / VOICE rows are SKIPPED (`CHANNEL_NOT_AVAILABLE`) until providers exist. In-app rows carry ids and status only; the inbox renders the template text at read time.
 - **Defaults and recovery (ADR-040):** every tenant gets the default rules and templates (seed, or migration `notification_defaults` for tenants with none; single source `notification-defaults.ts`). Outbox rows left SENDING > 5 min (process died) go back to PENDING, or FAILED + `NOTIFY.FAILED` when out of attempts, at the start of the next sender pass.
 - **Web Push:** VAPID keys in `.env` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`); without them PUSH rows are SKIPPED (`PUSH_NOT_CONFIGURED`). Endpoints must be https on a known push service host (`PUSH_SERVICE_HOSTS`: FCM, Mozilla autopush, Windows WNS, Apple), default port, no credentials (SSRF guard). Payload = `PushPayloadSchema` (event, visitId/approvalId, rendered whitelisted template, `url`, APPROVE/REJECT actions); never personal data. 404/410 removes the subscription.
@@ -549,7 +554,7 @@ visits               id, site_id, visitor_id, visitor_type_id, form_version_id, 
                      (tenant_id, host_employee_id, status)
   ↳ invites (Phase 2 Step 8, ADR-038): + invite_id?, invitee_name?, invitee_mobile?,
                      invitee_company?, invitee_email? (host-entered details; nulled on anonymise);
-                     status adds INVITED, CANCELLED, NO_SHOW; consent_text_hash/consent_at nullable
+                     status adds INVITED, CANCELLED, NO_SHOW, EXPIRED; consent_text_hash/consent_at nullable
                      ONLY for invite rows still pre-arrival (CHECK visits_consent_presence_check);
                      INDEX(tenant_id, invite_id)
 invites              id, site_id, gate_id?, visitor_type_id, host_employee_id, created_by?,
@@ -621,6 +626,7 @@ audit_checkpoints    id, tenant_id, upto_seq (0 = empty chain), hash? , status (
     └─ yes ─► PENDING_APPROVAL ─ approved ───────────────►     │
                  │  ├─ rejected ─► REJECTED                     └─ past expected_out ─► overstay_flag
                  │  └─ all steps timed out ─► onFinalTimeout (WAIT | GUARD_OVERRIDE | AUTO_*)
+                 │  still waiting when the site's day ends (≥ 60 min) ─► EXPIRED (PENDING_EXPIRY job)
  watchlist BLOCK ─► BLOCKED
  INVITED (ADR-038) ─► arrives (POST /visits + inviteVisitId) ─► same flow; invite.autoApprove
                    ─► CHECKED_IN directly (BLOCK still blocks; ALERT runs the normal chain)
@@ -651,7 +657,7 @@ All transitions go through `VisitsService.transition()`. It checks that the move
 | POST · GET | /events/ticket · /events?ticket= (SSE) | auth (ticket for the stream) | Visit + approval + config events (§8.3) |
 | GET | /approvals/mine | `approval.decide` | Pending for me |
 | POST | /approvals/:id/decision | `approval.decide` | Approve / reject |
-| GET | /reports/summary · /reports/export | `report.view` / `report.export` | |
+| GET | /reports/summary · /reports/register · /reports/export | `report.view` / `report.export` | Same filters for all three (ADR-071) |
 | **Config Studio** | | `config.manage` | |
 | GET/PUT | /admin/config · /admin/config/:key (§8.3) | | Registry values with source/inheritance |
 | CRUD | /admin/visitor-types · /admin/forms(/versions, /publish) · /admin/flows | | |
@@ -716,8 +722,10 @@ Schemas: `packages/shared/src/contracts/visits.ts` + `forms.ts` (source of truth
 | GET | /approvals/mine | `approval.decide` | Pending visits hosted by the user's employee | |
 | POST | /approvals/:visitId/decision | `approval.decide` | `{decision, remarks?}`; only the host; 409 INVALID_STATE if decided | `APPROVAL.APPROVED` + `VISIT.CHECKED_IN` (`via: APPROVAL`) / `APPROVAL.REJECTED` |
 | GET | /dashboard/today | `visit.view` | Counters + last 7 days (admitted visits per site-local day) | |
-| GET | /reports/summary?from&to | `report.view` | Default last 30 days, max 366 (400 INVALID_RANGE); buckets in the site timezone | |
-| GET | /reports/export?from&to&format=xlsx | `report.export` | Visitor register .xlsx, ≤ 50 000 rows; mobiles in full when the exporter holds `visitor.mobile_view`, masked otherwise (ADR-049); last column "Met host" = the time the host confirmed (blank = not confirmed, ADR-050) | `DATA_ACCESS.REPORT_EXPORTED` (filters, rowCount, `fullMobiles` flag), written before streaming |
+| GET | /reports/summary?from&to&q&siteId&visitorTypeCode&hostEmployeeId&department&status | `report.view` | Default last 30 days, max 366 (400 INVALID_RANGE); buckets in the timezone of the chosen site, else the caller's. `topHosts[]` has the host's `id` | |
+| GET | /reports/register?(filters)&page&pageSize | `report.view` | One page (25, max 100) of the visitor register, newest check-in first, with `total` and `timezone`. Without `visitor.mobile_view` mobiles are masked and `q` matches a mobile only by the complete number (ADR-071) | `DATA_ACCESS.REPORT_VIEWED` (period, filter names, total, `fullMobiles`), once per person and filter set in 10 minutes |
+| GET | /reports/filter-options · /reports/hosts?q&id | `report.view` | Sites, visitor types, departments; up to 20 hosts. Only what belongs to the caller's sites; deactivated ones included | |
+| GET | /reports/export?(filters)&format=xlsx | `report.export` | Visitor register .xlsx, ≤ 50 000 rows; mobiles in full when the exporter holds `visitor.mobile_view`, masked otherwise (ADR-049); takes the summary's filters; "Met host" = the time the host confirmed (blank = not confirmed, ADR-050); last column "Site" | `DATA_ACCESS.REPORT_EXPORTED` (period, filter names, rowCount, `fullMobiles` flag), written before streaming |
 | GET | /audit/logs?from&to&category&action&q&cursor&limit | `audit.view` | Newest first; cursor = last `seq` | `DATA_ACCESS.AUDIT_TRAIL_VIEWED` (first page) |
 | GET | /audit/entity/:entity/:id | `audit.view` | Timeline oldest first (visit: all VISIT/APPROVAL/WATCHLIST/DATA_ACCESS rows use entity `Visit`) | `DATA_ACCESS.AUDIT_TRAIL_VIEWED` |
 | PATCH | /visits/:id | `visit.edit` | ADR-026. `EditVisit`: `purpose`, `customData` (partial, merged over the stored answers and validated against the visit's OWN form version; a sensitive ID equal to the stored masked value = unchanged, a new one is masked + HMAC'd), `expectedOutAt` (CHECKED_IN only, after check-in, else 400 INVALID_EXPECTED_OUT), mandatory `reason`. Only PENDING_APPROVAL / CHECKED_IN (409 INVALID_STATE). Site-scoped. No-op when nothing changed. Returns `VisitDetail` | `VISIT.EDITED` (entity `Visit`, reason; `changes`: `purpose` / `customData.<key>` as `"[changed]"`, `expectedOutAt` from→to) |
@@ -879,6 +887,7 @@ Contract: `packages/shared/src/contracts/invites.ts`. No e-mail, SMS, links or Q
 
 - 403 INVITES_DISABLED when `invite.enabled` is off for the site. `GET /visits` and `/visits/mine` leave out INVITED/CANCELLED/NO_SHOW unless `status` asks for them; `VisitSummary.inviteId` is set for arrived invitees.
 - Job `INVITE_EXPIRY` (5-minute slot, also `POST /admin/jobs/INVITE_EXPIRY/run`): people still INVITED after `expected_to + invite.arrivalLateMinutes` → NO_SHOW (`VISIT.MARKED_NO_SHOW`), invite → COMPLETED or EXPIRED.
+- Job `PENDING_EXPIRY` (5-minute slot, also `POST /admin/jobs/PENDING_EXPIRY/run`; ADR-067): PENDING_APPROVAL visits requested on an earlier local day of the site and waiting at least 60 minutes → `EXPIRED` (final; `VISIT.PENDING_EXPIRED`, SYSTEM). Open approvals and timers are cancelled in the same transaction; screens get `visit.updated`, no notification.
 - Seed: 3 demo invites (2 today, 1 tomorrow 10:00–12:00 IST, 6 people) for E001/E002, re-run safe.
 
 Permission catalogue (MVP): `visit.checkin, visit.checkout, visit.override, visit.edit, visit.view, visit.view_all_sites, approval.decide, report.view, report.export, watchlist.manage, org.manage, user.manage, config.manage, audit.view, audit.export`; Phase 2 adds `invite.create` (HOST, SECURITY_ADMIN, ADMIN) and `invite.manage` (SECURITY_ADMIN, ADMIN); `visitor.mobile_view` (full visitor mobile numbers on screens and in the register export; every system role except GUARD; migration `visitor_mobile_view` grants it to existing tenants, ADR-049). System roles: `SUPER_ADMIN, ADMIN, SECURITY_ADMIN, GUARD, HOST, AUDITOR`. Custom roles are allowed.

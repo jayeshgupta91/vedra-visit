@@ -257,4 +257,28 @@ describe('export and import', () => {
     expect(missing.status).toBe(400);
     expect((missing.body as { code: string }).code).toBe('BUNDLE_REFERENCE_MISSING');
   });
+
+  it(
+    'imports a very large bundle (longer than the default 5 s transaction)',
+    { timeout: 240_000 },
+    async () => {
+      const labels = Array.from({ length: 5000 }, (_, i) => ({
+        locale: 'en',
+        key: `bulk.item${i}`,
+        text: `Text ${i}`,
+      }));
+      const large = { format: 'entrygate.config-bundle', version: 1, labels };
+      const run = async (dryRun: boolean) => {
+        const res = await request(t.http)
+          .post(api('/admin/config/import'))
+          .set(bearer(adminB))
+          .send({ bundle: large, dryRun });
+        expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(200);
+        return (res.body as BundleImportResult).counts;
+      };
+      expect(await run(true)).toMatchObject({ create: 5000 });
+      expect(await run(false)).toMatchObject({ create: 5000 });
+      expect(await run(true)).toMatchObject({ create: 0, update: 0 });
+    },
+  );
 });

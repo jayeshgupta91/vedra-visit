@@ -54,6 +54,8 @@ describe('DEFAULT_APP_CONFIG', () => {
     expect(DEFAULT_APP_CONFIG.maxDurationOverride).toBe(defaultOf('visit.maxDurationMinutes'));
     expect(DEFAULT_APP_CONFIG.badgeSignatureLines).toBe(defaultOf('badge.signatureLines'));
     expect(DEFAULT_APP_CONFIG.badgeShareEnabled).toBe(defaultOf('badge.shareEnabled'));
+    expect(DEFAULT_APP_CONFIG.passInstructions).toEqual([]);
+    expect(defaultOf('badge.instructionsEnabled')).toBe(false);
     expect(DEFAULT_APP_CONFIG.consentCheckbox).toBe(defaultOf('visit.consentCheckbox'));
   });
 });
@@ -84,6 +86,15 @@ describe('deriveAppConfig', () => {
     expect(config.timeFormat).toBe('24h');
     expect(config.photoRequiredOverride).toBe(true);
     expect(config.brandAppName).toBe('Acme Gate');
+  });
+
+  it('reads the safety instructions line by line, only while they are on', () => {
+    const lines = (on: unknown, text: unknown) =>
+      deriveAppConfig(snapshotWith({ 'badge.instructionsEnabled': on, 'badge.instructions': text }))
+        .passInstructions;
+    expect(lines(true, ' No smoking \n\nNo mobile\r\n')).toEqual(['No smoking', 'No mobile']);
+    expect(lines(false, 'No smoking')).toEqual([]);
+    expect(lines(true, 5)).toEqual([]);
   });
 
   it('falls back to the default for a value of the wrong type', () => {

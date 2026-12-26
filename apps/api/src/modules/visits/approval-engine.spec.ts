@@ -163,13 +163,25 @@ describe('approvers', () => {
   });
 
   it('decides who may answer a row', () => {
-    const me = { userId: 'u1', employeeId: 'e1', roleCode: 'RECEPTION' };
+    const me = { userId: 'u1', employeeId: 'e1', roleCode: 'RECEPTION', siteIds: ['s1'] };
     const row = { approverType: 'HOST', approverEmployeeId: 'e1', approverRoleCode: null, approverUserId: null };
-    expect(canDecideRow(row, me)).toBe(true);
-    expect(canDecideRow({ ...row, approverEmployeeId: 'e2' }, me)).toBe(false);
-    expect(canDecideRow(row, { ...me, employeeId: null })).toBe(false);
-    expect(canDecideRow({ approverType: 'ROLE', approverEmployeeId: null, approverRoleCode: 'RECEPTION', approverUserId: null }, me)).toBe(true);
-    expect(canDecideRow({ approverType: 'USER', approverEmployeeId: null, approverRoleCode: null, approverUserId: 'u1' }, me)).toBe(true);
-    expect(canDecideRow({ approverType: 'USER', approverEmployeeId: null, approverRoleCode: null, approverUserId: 'u2' }, me)).toBe(false);
+    expect(canDecideRow(row, me, 's1')).toBe(true);
+    expect(canDecideRow({ ...row, approverEmployeeId: 'e2' }, me, 's1')).toBe(false);
+    expect(canDecideRow(row, { ...me, employeeId: null }, 's1')).toBe(false);
+    expect(canDecideRow({ approverType: 'ROLE', approverEmployeeId: null, approverRoleCode: 'RECEPTION', approverUserId: null }, me, 's1')).toBe(true);
+    expect(canDecideRow({ approverType: 'USER', approverEmployeeId: null, approverRoleCode: null, approverUserId: 'u1' }, me, 's1')).toBe(true);
+    expect(canDecideRow({ approverType: 'USER', approverEmployeeId: null, approverRoleCode: null, approverUserId: 'u2' }, me, 's1')).toBe(false);
+  });
+
+  it('limits ROLE steps to the approver’s own sites, and nothing else', () => {
+    const me = { userId: 'u1', employeeId: 'e1', roleCode: 'RECEPTION', siteIds: ['s1'] };
+    const none = { approverEmployeeId: null, approverRoleCode: null, approverUserId: null };
+    const role = { ...none, approverType: 'ROLE', approverRoleCode: 'RECEPTION' };
+    expect(canDecideRow(role, me, 's2')).toBe(false);
+    expect(canDecideRow(role, { ...me, siteIds: [] }, 's1')).toBe(false);
+    // null = the role sees every site.
+    expect(canDecideRow(role, { ...me, siteIds: null }, 's2')).toBe(true);
+    expect(canDecideRow({ ...none, approverType: 'HOST', approverEmployeeId: 'e1' }, me, 's2')).toBe(true);
+    expect(canDecideRow({ ...none, approverType: 'USER', approverUserId: 'u1' }, me, 's2')).toBe(true);
   });
 });

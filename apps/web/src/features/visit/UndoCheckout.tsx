@@ -23,6 +23,7 @@ import { UNDO_REASON_MAX, UNDO_REASON_MIN, useUndoCheckout } from '@/api/checkou
 import { useLabels } from '@/i18n/labels';
 import { formatClock } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link UndoCheckoutButton}. */
 export interface UndoCheckoutButtonProps {
@@ -54,6 +55,7 @@ export function UndoCheckoutButton({
   const undo = useUndoCheckout();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
+  useFormInProgress(open && reason !== '');
   const now = useNow(until ? 1000 : null);
   const left = until ? Math.ceil((new Date(until).getTime() - now) / 1000) : 0;
   const closedForGood = undo.isError && isFinalUndoError(undo.error);

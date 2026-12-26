@@ -12,7 +12,8 @@
  * Approver resolution of a step (`approvers` is an any-of list, one row per approver):
  *   HOST          the visit's host employee (always resolvable; their login, if any, is rung)
  *   HOST_MANAGER  the host's active manager
- *   ROLE:<CODE>   the role, when it holds approval.decide and has at least one active user
+ *   ROLE:<CODE>   the role, when it holds approval.decide and has at least one active user at the
+ *                 visit's site (`users.site_ids`, or the role holds visit.view_all_sites)
  *   USER:<id>     that active user, when their role holds approval.decide
  * Nobody resolvable → the step's `fallback` → the `approval.fallbackApprover` setting → the step
  * is skipped (APPROVAL.ESCALATED, reason NO_APPROVER) and the chain moves on.
@@ -27,6 +28,7 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
+import { worksAtSite } from '../../common/context/site-scope.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ConfigService } from '../config/config.service.js';
@@ -53,6 +55,11 @@ export class AfterCommit {
   /** @param fn - Side effect that must only happen once the data is committed. */
   add(fn: () => void): void {
     this.work.push(fn);
+  }
+
+  /** Forgets what a rolled-back attempt queued (the transaction is about to run again). */
+  clear(): void {
+    this.work.length = 0;
   }
 
   /** Runs every callback; one failing does not stop the others. */
@@ -199,19 +206,22 @@ export class ApprovalChainService {
 
   /**
    * Reloads the chain a visit is running: the policy version recorded on its rows (from
-   * config_history when the policy was edited since), or the implicit host chain.
+   * config_history when the policy was edited since), or the implicit host chain. When no step
+   * had anybody to ask there are no rows; the policy then comes from the visit's
+   * VISIT.APPROVAL_REQUESTED record, so its final action (a gate user may admit) still applies.
    *
    * @param tx      - Transaction.
    * @param visitId - Visit.
    * @param siteId  - Visit site (implicit chain timeout).
-   * @returns The chain, or null when the visit has no approval rows.
+   * @returns The chain, or null when the visit never asked for approval.
    */
   async loadChain(tx: TenantTx, visitId: string, siteId: string): Promise<Chain | null> {
-    const first = await tx.approval.findFirst({
-      where: { visitId },
-      orderBy: { createdAt: 'asc' },
-      select: { policyId: true, policyVersion: true },
-    });
+    const first =
+      (await tx.approval.findFirst({
+        where: { visitId },
+        orderBy: { createdAt: 'asc' },
+        select: { policyId: true, policyVersion: true },
+      })) ?? (await this.requestedPolicy(tx, visitId));
     if (!first) return null;
     if (!first.policyId) {
       const timeout = await this.config.resolve('approval.defaultTimeoutMinutes', { siteId });
@@ -243,6 +253,70 @@ export class ApprovalChainService {
       onFinal as ApprovalFinalTimeoutAction,
       def.data,
     );
+  }
+
+  /**
+   * The policy a visit asked for approval with, from its audit record (always written with the
+   * request, never deleted).
+   *
+   * @returns Policy id and version (null = the implicit host chain), or null without a request.
+   */
+  private async requestedPolicy(
+    tx: TenantTx,
+    visitId: string,
+  ): Promise<{ policyId: string | null; policyVersion: number | null } | null> {
+    const row = await tx.auditLog.findFirst({
+      where: { entity: 'Visit', entityId: visitId, action: 'VISIT.APPROVAL_REQUESTED' },
+      orderBy: { seq: 'desc' },
+      select: { meta: true },
+    });
+    if (!row) return null;
+    const meta = (row.meta ?? {}) as { policyId?: unknown; policyVersion?: unknown };
+    return {
+      policyId: typeof meta.policyId === 'string' ? meta.policyId : null,
+      policyVersion: typeof meta.policyVersion === 'number' ? meta.policyVersion : null,
+    };
+  }
+
+  /**
+   * The people asked by the open step of a visit (for refreshing their screens when the request
+   * ends without an answer).
+   *
+   * @param tx    - Transaction.
+   * @param visit - Visit id and site.
+   * @returns Employees (HOST, HOST_MANAGER) and users (USER, and the ROLE users of the site).
+   */
+  async openApprovers(
+    tx: TenantTx,
+    visit: { id: string; siteId: string },
+  ): Promise<{ employeeIds: string[]; userIds: string[] }> {
+    const rows = await tx.approval.findMany({
+      where: { visitId: visit.id, status: 'PENDING' },
+      select: { approverEmployeeId: true, approverUserId: true, approverRoleCode: true },
+    });
+    const userIds = rows.flatMap((r) => (r.approverUserId ? [r.approverUserId] : []));
+    for (const r of rows) {
+      if (r.approverRoleCode) userIds.push(...(await this.roleUsers(tx, r.approverRoleCode, visit.siteId)));
+    }
+    return {
+      employeeIds: rows.flatMap((r) => (r.approverEmployeeId ? [r.approverEmployeeId] : [])),
+      userIds,
+    };
+  }
+
+  /** Active users of a role who may decide for a site (at most 50). */
+  private async roleUsers(tx: TenantTx, roleCode: string, siteId: string): Promise<string[]> {
+    const users = await tx.user.findMany({
+      where: {
+        isActive: true,
+        role: { code: roleCode, permissions: { some: { permission: 'approval.decide' } } },
+        ...worksAtSite(siteId),
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 50,
+    });
+    return users.map((u) => u.id);
   }
 
   /**
@@ -419,13 +493,9 @@ export class ApprovalChainService {
       return { type: parsed.type, employeeId, roleCode: null, userId: user?.id ?? null, ringUserIds: user ? [user.id] : [] };
     }
     if (parsed.type === 'ROLE') {
-      const users = await tx.user.findMany({
-        where: { isActive: true, role: { code: parsed.roleCode, permissions: { some: { permission: 'approval.decide' } } } },
-        select: { id: true },
-        take: 50,
-      });
+      const users = await this.roleUsers(tx, parsed.roleCode, visit.siteId);
       if (users.length === 0) return null;
-      return { type: 'ROLE', employeeId: null, roleCode: parsed.roleCode, userId: null, ringUserIds: users.map((u) => u.id) };
+      return { type: 'ROLE', employeeId: null, roleCode: parsed.roleCode, userId: null, ringUserIds: users };
     }
     if (parsed.type !== 'USER') return null;
     const user = await tx.user.findFirst({ where: { id: parsed.userId, isActive: true, ...canDecide }, select: { id: true } });

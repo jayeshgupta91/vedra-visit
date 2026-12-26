@@ -104,6 +104,12 @@ export type RuleContextKind = 'FORM' | 'FLOW' | 'POLICY';
 export const RULE_MAX_DEPTH = 12;
 /** Maximum number of nodes (operations + literals) in one rule. */
 export const RULE_MAX_NODES = 300;
+/**
+ * Longest text `cat` may build. Nested `cat`s multiply their arguments, so a small rule over a
+ * long sample value could otherwise build hundreds of megabytes (rule tester). Longer than the
+ * answers of a whole form put together, so no real rule reaches it.
+ */
+export const RULE_MAX_TEXT_LENGTH = 100_000;
 
 /** One problem found by {@link validateRule}. */
 export interface RuleIssue {
@@ -150,9 +156,7 @@ function isAllowedVariable(name: string, options: RuleValidationOptions): boolea
   if (name.startsWith('form.')) {
     if (context === 'FLOW') return false;
     const key = name.slice(5);
-    return options.formKeys
-      ? options.formKeys.includes(key)
-      : /^[a-z][a-zA-Z0-9]{0,39}$/.test(key);
+    return options.formKeys ? options.formKeys.includes(key) : /^[a-z][a-zA-Z0-9]{0,39}$/.test(key);
   }
   if (name.startsWith('config.')) {
     if (context !== 'FLOW') return false;
@@ -179,11 +183,19 @@ export function validateRule(rule: unknown, options: RuleValidationOptions = {})
   const visit = (node: unknown, path: string[], depth: number): void => {
     nodes += 1;
     if (nodes === RULE_MAX_NODES + 1) {
-      issues.push({ path: path.join('.'), code: 'RULE_TOO_LARGE', message: 'The rule is too large' });
+      issues.push({
+        path: path.join('.'),
+        code: 'RULE_TOO_LARGE',
+        message: 'The rule is too large',
+      });
     }
     if (nodes > RULE_MAX_NODES) return;
     if (depth > RULE_MAX_DEPTH) {
-      issues.push({ path: path.join('.'), code: 'RULE_TOO_DEEP', message: 'The rule is nested too deeply' });
+      issues.push({
+        path: path.join('.'),
+        code: 'RULE_TOO_DEEP',
+        message: 'The rule is nested too deeply',
+      });
       return;
     }
     if (Array.isArray(node)) {
@@ -192,7 +204,11 @@ export function validateRule(rule: unknown, options: RuleValidationOptions = {})
     }
     if (node === null || typeof node !== 'object') {
       if (typeof node === 'number' && !Number.isFinite(node)) {
-        issues.push({ path: path.join('.'), code: 'RULE_INVALID', message: 'Numbers must be finite' });
+        issues.push({
+          path: path.join('.'),
+          code: 'RULE_INVALID',
+          message: 'Numbers must be finite',
+        });
       }
       return;
     }
@@ -265,6 +281,25 @@ function asText(v: unknown): string {
 }
 
 /**
+ * The `cat` operator: the texts joined, `null` as nothing.
+ *
+ * @throws RuleEvaluationError when the text would exceed {@link RULE_MAX_TEXT_LENGTH}. An error
+ *         rather than a cut text: a silently shortened value could make a condition true.
+ */
+function concatTexts(args: readonly unknown[]): string {
+  let text = '';
+  for (const v of args) {
+    if (v === null || v === undefined) continue;
+    const part = asText(v);
+    if (text.length + part.length > RULE_MAX_TEXT_LENGTH) {
+      throw new RuleEvaluationError('The rule builds a text that is too long');
+    }
+    text += part;
+  }
+  return text;
+}
+
+/**
  * json-logic truthiness: like JavaScript, except that an empty array is false.
  *
  * @param value - Any value.
@@ -329,7 +364,8 @@ function compare(a: unknown, b: unknown, op: '<' | '<=' | '>' | '>='): boolean {
  * @param rule - The rule (normally validated with {@link validateRule} when it was saved).
  * @param data - Values for the variables, e.g. `{ form: {...}, visit: {...} }`.
  * @returns The rule's value (use {@link ruleTruthy} for conditions).
- * @throws RuleEvaluationError for an operator outside the whitelist or a malformed node.
+ * @throws RuleEvaluationError for an operator outside the whitelist, a malformed node or a text
+ *         longer than {@link RULE_MAX_TEXT_LENGTH}.
  */
 export function evaluateRule(rule: unknown, data: RuleData): unknown {
   if (Array.isArray(rule)) return rule.map((item) => evaluateRule(item, data));
@@ -423,7 +459,7 @@ export function evaluateRule(rule: unknown, data: RuleData): unknown {
     case 'max':
       return args.length ? Math.max(...args.map(toNumber)) : null;
     case 'cat':
-      return args.map((v) => (v === null || v === undefined ? '' : asText(v))).join('');
+      return concatTexts(args);
     default:
       throw new RuleEvaluationError(`Operator "${op}" is not allowed`);
   }

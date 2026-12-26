@@ -39,6 +39,7 @@ import {
   type ImportMode,
   type PreviewRow,
 } from './importModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Byte order mark: makes Excel open the template as UTF-8 (names with accents stay intact). */
 const UTF8_BOM = String.fromCharCode(0xfeff);
@@ -96,6 +97,8 @@ function ImportWizard({ onClose }: { onClose: () => void }) {
   const [banner, setBanner] = useState<string | undefined>();
   const [result, setResult] = useState<EmployeeImportResult | null>(null);
   const [preview, setPreview] = useState<PreviewRow[]>([]);
+  // A chosen file, its check and its result are only held here.
+  useFormInProgress(file !== null);
 
   const downloadTemplate = () =>
     // A BOM makes Excel open the file as UTF-8 (names with accents stay intact).

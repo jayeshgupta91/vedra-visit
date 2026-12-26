@@ -81,6 +81,13 @@ export interface CheckInState {
    */
   knownMobile: KnownMobile | null;
   lookup: VisitorLookupResponse | null;
+  /**
+   * The stored visitor whose details were filled in, kept while `lookup` is empty (a number being
+   * retyped), so that they are dropped when the identifier turns out to be someone else's.
+   */
+  prefilledVisitorId: string | null;
+  /** Started from a host's invite: its name, type, host, purpose and number win over a lookup. */
+  invited: boolean;
   fullName: string;
   typeId: string | null;
   photoFileId: string | null;
@@ -101,6 +108,8 @@ export const EMPTY_CHECKIN: CheckInState = {
   mobile: '',
   knownMobile: null,
   lookup: null,
+  prefilledVisitorId: null,
+  invited: false,
   fullName: '',
   typeId: null,
   photoFileId: null,
@@ -270,8 +279,39 @@ function contactAfterLookup(
 }
 
 /**
+ * Drops what came from a stored visitor when the identifier now belongs to someone else: the
+ * check-in starts again from what was typed on the first screen (or from the invite).
+ */
+function forgetVisitor(
+  state: CheckInState,
+  types: readonly VisitorType[],
+  cfg: VisitorIdentifierConfig,
+): CheckInState {
+  if (!state.invited) {
+    return {
+      ...EMPTY_CHECKIN,
+      step: state.step,
+      identifier: state.identifier,
+      // Only with the MOBILE identifier is the number part of what was just typed.
+      mobile: cfg.type === 'MOBILE' ? state.mobile : '',
+    };
+  }
+  const type = types.find((t) => t.id === state.typeId);
+  return {
+    ...state,
+    prefilledVisitorId: null,
+    photoFileId: null,
+    customData: type ? initialCustomData(type.form.definition, undefined) : {},
+    consent: false,
+    quick: false,
+  };
+}
+
+/**
  * Pre-fills a repeat visitor from the lookup: name, photo, last type, last host and the last
- * answers for that type (only keys the current form still has).
+ * answers for that type (only keys the current form still has). Details filled in from another
+ * stored visitor are dropped first. During an invite arrival the invite's name, type, host,
+ * purpose and number stay; only the stored photo and answers are added.
  *
  * @param state - Current entries (mobile already set).
  * @param lookup - Lookup result with a known visitor.
@@ -286,13 +326,33 @@ export function prefillFromLookup(
   cfg: VisitorIdentifierConfig = DEFAULT_VISITOR_IDENTIFIER,
 ): CheckInState {
   const v = lookup.visitor;
-  const contact = contactAfterLookup(state, lookup, cfg);
-  if (!v) return { ...state, ...contact, lookup };
-  const type = types.find((t) => t.id === v.lastVisitorTypeId);
+  const other = state.prefilledVisitorId !== null && state.prefilledVisitorId !== v?.id;
+  const base = other ? forgetVisitor(state, types, cfg) : state;
+  // An invite's number stays: the API prefers it to the stored visitor's too.
+  const contact =
+    base.invited && (base.mobile !== '' || base.knownMobile)
+      ? { mobile: base.mobile, knownMobile: base.knownMobile }
+      : contactAfterLookup(base, lookup, cfg);
+  if (!v) return { ...base, ...contact, lookup };
+  const invitedType = base.invited ? types.find((t) => t.id === base.typeId) : undefined;
+  const type = invitedType ?? types.find((t) => t.id === v.lastVisitorTypeId);
   const prev = type ? v.lastCustomData[type.code] : undefined;
+  if (base.invited) {
+    return {
+      ...base,
+      lookup,
+      ...contact,
+      prefilledVisitorId: v.id,
+      photoFileId: v.photoFileId ?? base.photoFileId,
+      typeId: type?.id ?? null,
+      customData:
+        type && prev ? initialCustomData(type.form.definition, prev) : { ...base.customData },
+    };
+  }
   return {
-    ...state,
+    ...base,
     lookup,
+    prefilledVisitorId: v.id,
     // Contact mobile of the stored visitor (the identifier may be an email or an employee code):
     // full for holders, else only masked and kept on the server.
     ...contact,
@@ -414,6 +474,7 @@ export function prefillFromInvite(
   const full = invite.mobile ?? '';
   const base: CheckInState = {
     ...EMPTY_CHECKIN,
+    invited: true,
     mobile: full,
     knownMobile:
       !full && invite.mobileMasked ? { masked: invite.mobileMasked, from: 'INVITE' } : null,

@@ -43,9 +43,14 @@ export default function TodayLogPage() {
     status: status === 'ALL' ? undefined : status,
     q,
   });
-  const shownStatuses = ['ALL', 'PENDING_APPROVAL', 'CHECKED_IN', 'CHECKED_OUT', 'REJECTED'].filter(
-    (s) => s === 'ALL' || (VISIT_STATUSES as readonly string[]).includes(s),
-  );
+  const shownStatuses = [
+    'ALL',
+    'PENDING_APPROVAL',
+    'CHECKED_IN',
+    'CHECKED_OUT',
+    'REJECTED',
+    'EXPIRED',
+  ].filter((s) => s === 'ALL' || (VISIT_STATUSES as readonly string[]).includes(s));
 
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto' }}>

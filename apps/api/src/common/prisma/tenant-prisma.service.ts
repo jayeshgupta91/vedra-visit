@@ -11,6 +11,7 @@
 import { Injectable } from '@nestjs/common';
 import { RequestContext } from '../context/request-context.js';
 import { PrismaService } from './prisma.service.js';
+import { retryOnConflict } from './retry-transaction.js';
 import { type TenantScopedClient, createTenantScopedClient } from './tenant-scope.js';
 
 /** Provides `client`: the Prisma client scoped to `RequestContext.requireTenantId()`. */
@@ -24,6 +25,18 @@ export class TenantPrismaService {
    */
   constructor(prisma: PrismaService) {
     this.client = createTenantScopedClient(prisma, () => RequestContext.requireTenantId());
+  }
+
+  /**
+   * Runs a write transaction and repeats it (at most three attempts) when PostgreSQL cancels it
+   * because of a deadlock or serialization failure. See retry-transaction.ts: `run` must be safe
+   * to run twice, i.e. only database work, and it resets whatever it hands to the code after it.
+   *
+   * @param run - The transaction body.
+   * @returns What `run` returned in the attempt that committed.
+   */
+  write<T>(run: (tx: TenantTx) => Promise<T>): Promise<T> {
+    return retryOnConflict(() => this.client.$transaction(run));
   }
 }
 

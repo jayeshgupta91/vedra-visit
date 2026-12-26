@@ -90,7 +90,7 @@ async function pickHost(page: Page, name: string): Promise<void> {
     .getByRole('button', { name: new RegExp(name) })
     .first()
     .click();
-  await page.getByText('Meeting', { exact: true }).click();
+  await page.getByText('Business meeting', { exact: true }).click();
 }
 
 /** Consent checkbox + final "Check in" tap on the review step. */

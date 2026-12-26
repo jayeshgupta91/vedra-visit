@@ -28,6 +28,7 @@
  */
 import type { AuthTokenResponse } from '@entrygate/shared';
 import { validateResponse } from './contracts';
+import { isLogoutPending } from './pendingLogout';
 import { createRefreshCoordinator } from './refreshCoordinator';
 
 /** Base path of the versioned API; the dev server and `vite preview` proxy it to :4100. */
@@ -98,6 +99,19 @@ export function onSessionLost(listener: () => void): () => void {
   sessionLostListeners.add(listener);
   return () => sessionLostListeners.delete(listener);
 }
+
+// ---- the user this tab shows ---------------------------------------------------------------
+
+/**
+ * Whose session this tab shows, so that a refresh can tell when the shared cookie has passed to
+ * somebody else (a sign-in in another tab).
+ */
+export const sessionOwner = {
+  /** The signed-in user (set by AuthProvider), or null when signed out. */
+  id: null as string | null,
+  /** Everything on screen belongs to the previous user: start the tab again. */
+  changed: (): void => window.location.reload(),
+};
 
 // ---- gate-rejected notification ----------------------------------------------------------
 
@@ -252,6 +266,8 @@ export const refreshCoordinator = createRefreshCoordinator();
 
 /** The real `POST /auth/refresh` call. */
 function requestRefresh(): Promise<AuthTokenResponse> {
+  // Signed out here, but the server has not heard yet: the cookie must not bring the session back.
+  if (isLogoutPending()) return Promise.reject(new ApiRequestError(401, 'UNAUTHENTICATED', ''));
   return apiRequest<AuthTokenResponse>('/auth/refresh', {
     method: 'POST',
     auth: false,
@@ -274,6 +290,13 @@ export function refreshSession(): Promise<AuthTokenResponse> {
       const session = await refreshCoordinator.refresh(requestRefresh, {
         rejectedToken: tokenStore.get(),
       });
+      // The cookie now belongs to somebody else (a sign-in in another tab). This tab still shows
+      // the previous user, so it must not act with the new token: no retry, the app reloads.
+      if (sessionOwner.id && session.user.id !== sessionOwner.id) {
+        tokenStore.clear();
+        sessionOwner.changed();
+        throw new ApiRequestError(409, 'SESSION_USER_CHANGED', '');
+      }
       tokenStore.set(session.accessToken);
       return session;
     } catch (error) {

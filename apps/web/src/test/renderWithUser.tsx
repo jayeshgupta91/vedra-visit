@@ -61,12 +61,14 @@ export function LocationProbe() {
  * @param user - The logged-in user.
  * @param url - Initial router URL.
  * @param wrapFetch - Optional: wraps the mock transport, to force one answer (e.g. a BROKEN checkpoint).
+ * @param client - Optional: the query client, for a test that refetches by hand.
  */
 export function renderWithUser(
   ui: React.ReactNode,
   user: AuthUser,
   url = '/',
   wrapFetch?: (mock: ReturnType<typeof createMockFetch>) => ReturnType<typeof createMockFetch>,
+  client = createQueryClient(),
 ) {
   const mock = createMockFetch({ latencyMs: 0 });
   setFetchImplementation(wrapFetch ? wrapFetch(mock) : mock);
@@ -78,7 +80,7 @@ export function renderWithUser(
     logout: () => Promise.resolve(),
   };
   return render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <AuthContext value={value}>
         <MemoryRouter initialEntries={[url]}>
           {ui}

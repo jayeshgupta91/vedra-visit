@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ApiRequestError } from '@/api/client';
+import { errorLabelKey } from '@/api/errors';
 import {
   EMPTY_USER_FORM,
   fieldOfErrorCode,
@@ -232,5 +233,12 @@ describe('server errors', () => {
     expect(fieldOfErrorCode('LOGIN_METHOD_REQUIRED')).toBe('email');
     expect(fieldOfErrorCode('PASSWORD_NEEDS_EMAIL')).toBe('email');
     expect(fieldOfErrorCode('CANNOT_MODIFY_SELF')).toBeUndefined();
+  });
+});
+
+describe('the last active admin', () => {
+  it('has its own message', () => {
+    const error = new ApiRequestError(409, 'LAST_ACTIVE_ADMIN', 'no');
+    expect(errorLabelKey(error)).toBe('error.LAST_ACTIVE_ADMIN');
   });
 });

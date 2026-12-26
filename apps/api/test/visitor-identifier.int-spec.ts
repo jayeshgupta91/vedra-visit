@@ -107,6 +107,11 @@ beforeAll(async () => {
   });
   expect(created.status).toBe(201);
   guest = created.body as VisitorType;
+  photoId = await newPhoto();
+});
+
+/** Uploads a photo (a photo belongs to one visitor, so every new person needs their own). */
+async function newPhoto(): Promise<string> {
   const png = await sharp({
     create: { width: 320, height: 240, channels: 3, background: { r: 1, g: 2, b: 3 } },
   })
@@ -116,8 +121,8 @@ beforeAll(async () => {
     .post(api('/files'))
     .set(bearer(guard))
     .attach('file', png, { filename: 'p.png', contentType: 'image/png' });
-  photoId = (up.body as { id: string }).id;
-});
+  return (up.body as { id: string }).id;
+}
 
 afterAll(async () => {
   await t.audit.flushAccess();
@@ -187,6 +192,14 @@ describe('visitor identifier setting', () => {
     expect(invalid.status).toBe(400);
     expect(invalid.body.code).toBe('IDENTIFIER_INVALID');
 
+    // The first visitor's photo is refused for somebody else.
+    const taken = await checkIn({
+      mobile: '9000000002',
+      identifier: 'emp 0042',
+      photoFileId: photoId,
+    });
+    expect([taken.status, taken.body.code]).toEqual([400, 'PHOTO_NOT_FOUND']);
+    photoId = await newPhoto();
     const first = await checkIn({
       mobile: '9000000002',
       identifier: 'emp 0042',
@@ -244,7 +257,7 @@ describe('visitor identifier setting', () => {
     const res = await checkIn({
       mobile: '9000000004',
       identifier: 'abcde 1234-f',
-      photoFileId: photoId,
+      photoFileId: await newPhoto(),
     });
     expect(res.status).toBe(201);
     const visitor = await t.prisma.visitor.findFirstOrThrow({
@@ -275,7 +288,7 @@ describe('visitor identifier setting', () => {
     const blocked = await checkIn({
       mobile: '9000000005',
       identifier: 'ZZZZ9999',
-      photoFileId: photoId,
+      photoFileId: await newPhoto(),
     });
     expect(blocked.status).toBe(409);
     expect(blocked.body.code).toBe('WATCHLIST_BLOCKED');

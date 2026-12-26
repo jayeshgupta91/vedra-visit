@@ -35,6 +35,10 @@
  *     count, active flag), never names, emails or phones (CLAUDE.md rule 5).
  *   - An admin cannot deactivate, or change the role of, their own account (409 CANNOT_MODIFY_SELF).
  *   - SUPER_ADMIN (the Vedra Tech operator) is not assignable and not listed.
+ *   - No escalation: a user manager may only give roles, and only edit, reset or (de)activate
+ *     users, whose permissions they hold themselves (403 CANNOT_GRANT_PERMISSION, as in the
+ *     roles editor), and cannot add sites to their own account (403 FORBIDDEN). ADMIN may
+ *     manage everybody. The last active ADMIN stays (409 LAST_ACTIVE_ADMIN).
  *   - Deactivating a user or resetting a password revokes the user's sessions.
  */
 import { z } from 'zod';
@@ -253,6 +257,8 @@ export const AdminPeopleErrorCode = {
   PASSWORD_NEEDS_EMAIL: 'PASSWORD_NEEDS_EMAIL',
   /** 400: the chosen manager reports (directly or not) to this user. */
   MANAGER_CYCLE: 'MANAGER_CYCLE',
+  /** 409: the organisation needs at least one active ADMIN. */
+  LAST_ACTIVE_ADMIN: 'LAST_ACTIVE_ADMIN',
   /** 404: no user with this id (SUPER_ADMIN users are not listed here). */
   USER_NOT_FOUND: 'USER_NOT_FOUND',
 } as const;

@@ -35,6 +35,8 @@ export const VisitStatus = {
   CANCELLED: 'CANCELLED',
   /** Phase 2 (Step 8, ADR-038): an invited person who did not arrive within the window + grace. */
   NO_SHOW: 'NO_SHOW',
+  /** Waited at the gate, but nobody answered by the end of the site's day (PENDING_EXPIRY job). */
+  EXPIRED: 'EXPIRED',
 } as const;
 /** A visit lifecycle state. See {@link VisitStatus}. */
 export type VisitStatus = (typeof VisitStatus)[keyof typeof VisitStatus];
@@ -193,7 +195,12 @@ export const DATA_ACCESS_ACTIONS = [
   'DATA_ACCESS.VISIT_VIEWED',
   /** A stored photo was streamed (`GET /files/:id`). */
   'DATA_ACCESS.PHOTO_VIEWED',
-  /** A report was exported; `meta` holds the filters and the row count. */
+  /**
+   * The visitor register was opened on the Reports screen; `meta` = period, names of the filters
+   * in use, total, `fullMobiles`; never the search text.
+   */
+  'DATA_ACCESS.REPORT_VIEWED',
+  /** A report was exported; `meta` holds the period, the filter names and the row count. */
   'DATA_ACCESS.REPORT_EXPORTED',
   /** The audit trail was exported (`meta` = filters, format, row count). */
   'DATA_ACCESS.AUDIT_EXPORTED',
@@ -225,6 +232,8 @@ export const VISIT_ACTIONS = [
   'VISIT.OVERSTAY_FLAGGED',
   /** An invited person did not arrive within the window + late grace (job, ADR-038). */
   'VISIT.MARKED_NO_SHOW',
+  // The approval request ran out at the end of the site's day (SYSTEM actor).
+  'VISIT.PENDING_EXPIRED',
   /**
    * The visit's own host confirmed in the app that the visitor has met them ("Met host",
    * ADR-050). `meta.minutesAfterCheckIn` only; no names or numbers.

@@ -215,6 +215,8 @@ export type LadderAction = (typeof LADDER_ACTIONS)[number];
  *   HOUSEKEEPING        nightly removal of finished tasks / old notifications
  *   INVITE_EXPIRY       invited people past window + late grace → NO_SHOW, invites closed
  *                       (every few minutes, Step 8, ADR-038)
+ *   PENDING_EXPIRY      visits still waiting for approval after the site's day ended → EXPIRED
+ *                       (every few minutes, `visit.expirePendingAtDayEnd`)
  */
 export const SCHEDULED_TASK_TYPES = [
   'APPROVAL_TIMEOUT',
@@ -226,6 +228,7 @@ export const SCHEDULED_TASK_TYPES = [
   'AUDIT_ARCHIVE',
   'HOUSEKEEPING',
   'INVITE_EXPIRY',
+  'PENDING_EXPIRY',
 ] as const;
 /** A scheduled task type. */
 export type ScheduledTaskType = (typeof SCHEDULED_TASK_TYPES)[number];
@@ -238,6 +241,7 @@ export const MANUAL_JOB_TYPES = [
   'VISIT_ANONYMISE',
   'AUDIT_ARCHIVE',
   'INVITE_EXPIRY',
+  'PENDING_EXPIRY',
 ] as const satisfies readonly ScheduledTaskType[];
 /** A job an admin may start. */
 export type ManualJobType = (typeof MANUAL_JOB_TYPES)[number];

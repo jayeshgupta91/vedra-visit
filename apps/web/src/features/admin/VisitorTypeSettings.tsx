@@ -18,6 +18,7 @@ import {
 import { errorLabelKey } from '@/api/errors';
 import { useSaveVisitorType } from '@/api/visits';
 import { useLabels } from '@/i18n/labels';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Props of {@link VisitorTypeSettings}. */
 export interface VisitorTypeSettingsProps {
@@ -66,6 +67,9 @@ export function VisitorTypeSettings({ type, onSaved }: VisitorTypeSettingsProps)
       : DEFAULTS,
   );
   const [saved, setSaved] = useState(false);
+  // What the form holds when nothing is unsaved.
+  const [baseline, setBaseline] = useState(value);
+  useUnsavedChanges(value, baseline);
   const parsed = VisitorTypeUpsertSchema.safeParse(value);
   const set = (changes: Partial<VisitorTypeUpsert>) => {
     setSaved(false);
@@ -175,6 +179,7 @@ export function VisitorTypeSettings({ type, onSaved }: VisitorTypeSettingsProps)
             {
               onSuccess: (s) => {
                 setSaved(true);
+                setBaseline(value);
                 onSaved(s);
               },
             },

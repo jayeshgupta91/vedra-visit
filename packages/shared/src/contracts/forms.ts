@@ -245,10 +245,8 @@ function fieldSchema(field: FormField): z.ZodType {
     case 'textarea':
     case 'text':
     default: {
-      let s = z
-        .string()
-        .trim()
-        .max(field.maxLength ?? (field.type === 'textarea' ? 1000 : 200));
+      const maxLength = field.maxLength ?? (field.type === 'textarea' ? 1000 : 200);
+      let s = z.string().trim().max(maxLength);
       if (field.minLength !== undefined) {
         // Only checked on a given answer: an optional blank is handled by the caller.
         s = s.refine((v) => v === '' || v.length >= (field.minLength ?? 0), {
@@ -257,13 +255,49 @@ function fieldSchema(field: FormField): z.ZodType {
       }
       if (field.pattern !== undefined && field.type === 'text') {
         const re = new RegExp(`^(?:${field.pattern})$`);
-        s = s.refine((v) => v === '' || re.test(v), {
+        // Zod runs this check even when max() already failed. An over-long answer is refused
+        // anyway, so the pattern is not run on it: a backtracking pattern on a huge text (the
+        // body limit is megabytes) would block the API for everybody.
+        s = s.refine((v) => v === '' || v.length > maxLength || re.test(v), {
           message: field.patternMessage ?? `${field.label} is not in the expected format`,
         });
       }
       return s;
     }
   }
+}
+
+/**
+ * The form definition to validate a stored visit's answers with when some ID-number answers are
+ * unchanged. ID numbers are stored masked (`XXXXXXXX1234`), so the stored value cannot satisfy
+ * the field's own pattern, length or type; it was checked when it was captured. Those fields
+ * become plain text here; `required`, `showIf` and every other field stay as they are.
+ *
+ * @param definition    - The visit's form version.
+ * @param unchangedKeys - Keys whose answer is still the stored masked TEXT.
+ * @returns A definition for {@link buildCustomDataSchema} only (never to be stored or shown).
+ */
+export function definitionForStoredAnswers(
+  definition: FormDefinition,
+  unchangedKeys: ReadonlySet<string>,
+): FormDefinition {
+  return {
+    ...definition,
+    fields: definition.fields.map((f) =>
+      f.sensitive === 'id_number' && unchangedKeys.has(f.key)
+        ? {
+            key: f.key,
+            label: f.label,
+            required: f.required,
+            sensitive: f.sensitive,
+            ...(f.showIf !== undefined ? { showIf: f.showIf } : {}),
+            // The longest length any field allows: masking keeps the captured length.
+            type: 'textarea' as const,
+            maxLength: 2000,
+          }
+        : f,
+    ),
+  };
 }
 
 /** The strict object schema of a set of fields (required fields enforced). */

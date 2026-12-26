@@ -98,6 +98,28 @@ describe('buildEditPayload', () => {
     if (!r.ok) expect(r.errors.reason).toBe('editVisit.err.reason');
   });
 
+  it('saves although the stored masked ID cannot match the field’s own pattern', () => {
+    const base = visit();
+    const v = visit({
+      formDefinition: {
+        ...base.formDefinition,
+        fields: base.formDefinition.fields.map((f) =>
+          f.sensitive ? { ...f, pattern: '^[0-9]{12}$', minLength: 12 } : f,
+        ),
+      },
+    });
+    const values = initialEditValues(v);
+    const r = buildEditPayload(v, {
+      ...values,
+      customData: { ...values.customData, vehicleNo: 'MH14CD9999' },
+      reason: 'Wrong vehicle number',
+    });
+    expect(r).toEqual({
+      ok: true,
+      data: { customData: { vehicleNo: 'MH14CD9999' }, reason: 'Wrong vehicle number' },
+    });
+  });
+
   it('says so when nothing changed', () => {
     const v = visit();
     const r = buildEditPayload(v, { ...initialEditValues(v), reason: 'Just checking' });

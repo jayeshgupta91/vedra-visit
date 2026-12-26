@@ -36,9 +36,7 @@ for (const area of AREAS) {
     await page.reload();
     await expect(page).toHaveURL(area.url);
     // The auditor header shows a Log out button; admin, host and guard have the account menu.
-    await expect(
-      page.getByRole('button', { name: /^(Log out|Account menu)/ }).first(),
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Log out|^Account menu/ }).first()).toBeVisible();
 
     await logout(page);
     await expect(page).toHaveURL(/\/login$/);

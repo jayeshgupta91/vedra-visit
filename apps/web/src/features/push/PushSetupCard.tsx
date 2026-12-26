@@ -154,7 +154,7 @@ export function PushSetupCard() {
   };
 
   if (key.isLoading || devices.isLoading) return <Skeleton active paragraph={{ rows: 3 }} />;
-  if (key.isError || !key.data) {
+  if (!key.data) {
     return (
       <ErrorState error={key.error} retrying={key.isFetching} onRetry={() => void key.refetch()} />
     );

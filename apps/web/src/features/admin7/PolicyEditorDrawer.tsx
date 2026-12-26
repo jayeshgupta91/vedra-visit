@@ -14,7 +14,7 @@
  * Props: `open`, `policy` (omit to create), `startFrom` (an older version's definition to load as
  * the starting point), `onClose`, `onSaved`. Governing permission: config.manage (the tab).
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -71,6 +71,7 @@ import {
   type PolicyDraft,
   type StepDraft,
 } from './policyModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link PolicyEditorDrawer}. */
 export interface PolicyEditorDrawerProps {
@@ -136,6 +137,8 @@ function PolicyEditorBody({
   const [showProblems, setShowProblems] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // Saved while a later type link failed: saving again must not create the policy a second time.
+  const written = useRef<{ policy: ApprovalPolicy; body: string } | null>(null);
 
   const typeCodes = (types.data ?? []).map((x) => x.code);
   const variables = useRuleVariables({ context: 'POLICY', typeCodes });
@@ -148,6 +151,7 @@ function PolicyEditorBody({
   const unchanged =
     policy !== undefined && sameDraft(draft, initial) && !startFrom && !typesChanged;
   const busy = create.isPending || publish.isPending || link.isPending;
+  useFormInProgress(!sameDraft(draft, initial) || typesChanged || !!startFrom);
 
   const patch = (p: Partial<PolicyDraft>) => setDraft((d) => ({ ...d, ...p }));
   const patchStep = (uid: string, p: Partial<StepDraft>) =>
@@ -176,9 +180,13 @@ function PolicyEditorBody({
     setError(null);
     try {
       const body = draftToBody(draft);
-      const saved = policy
-        ? await publish.mutateAsync({ id: policy.id, body })
-        : await create.mutateAsync(body);
+      const text = JSON.stringify(body);
+      let saved = written.current?.policy;
+      if (!saved || written.current?.body !== text) {
+        const id = policy?.id ?? saved?.id;
+        saved = id ? await publish.mutateAsync({ id, body }) : await create.mutateAsync(body);
+        written.current = { policy: saved, body: text };
+      }
       // Links are separate API calls; do them after the policy exists. Removed types first, so a
       // type moved between policies is never briefly unlinked from both.
       for (const id of originalTypeIds.filter((x) => !typeIds.includes(x))) {

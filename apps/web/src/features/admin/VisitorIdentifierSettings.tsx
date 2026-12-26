@@ -23,6 +23,7 @@ import { errorLabelKey } from '@/api/errors';
 import { useSaveVisitorIdentifier, useVisitorIdentifierConfig } from '@/api/visits';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Default label offered when the admin switches type and has not edited the label. */
 const DEFAULT_LABEL: Record<VisitorIdentifierType, string> = {
@@ -56,6 +57,7 @@ export function VisitorIdentifierEditor({
 }: VisitorIdentifierEditorProps) {
   const t = useLabels();
   const [draft, setDraft] = useState<VisitorIdentifierConfig>(initial);
+  useUnsavedChanges(draft, initial);
   const [sample, setSample] = useState('');
 
   const parsed = VisitorIdentifierConfigSchema.safeParse(draft);
@@ -244,7 +246,7 @@ export function VisitorIdentifierSettings() {
   const [messageApi, holder] = message.useMessage();
 
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 6 }} />;
-  if (query.isError || !query.data) {
+  if (!query.data) {
     return <Alert type="error" showIcon title={t(errorLabelKey(query.error))} />;
   }
 

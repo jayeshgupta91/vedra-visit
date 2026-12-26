@@ -473,3 +473,61 @@ describe('check-in step logic', () => {
     });
   });
 });
+
+describe('changing the identifier after a visitor was filled in', () => {
+  const nobody: VisitorLookupResponse = { visitor: null, watchlist: 'NONE', invites: [] };
+  const custom: VisitorIdentifierConfig = {
+    type: 'CUSTOM',
+    label: 'Employee code',
+    uppercase: true,
+  };
+
+  it('drops the previous visitor’s details for an unknown person', () => {
+    const first = prefillFromLookup(at('mobile', { mobile: '9876543210' }), known, [vendor]);
+    const next = prefillFromLookup(
+      { ...first, identifier: '9000000000', mobile: '9000000000' },
+      nobody,
+      [vendor],
+    );
+    expect(next).toMatchObject({
+      fullName: '',
+      photoFileId: null,
+      typeId: null,
+      customData: {},
+      host: null,
+      mobile: '9000000000',
+      knownMobile: null,
+      prefilledVisitorId: null,
+    });
+  });
+
+  it('keeps what the guard typed when no stored visitor had been filled in', () => {
+    const typed = at('mobile', { mobile: '9000000000', fullName: 'Typed Name', purpose: 'Visit' });
+    expect(prefillFromLookup(typed, nobody, [vendor])).toMatchObject({
+      fullName: 'Typed Name',
+      purpose: 'Visit',
+    });
+  });
+
+  it('keeps the invite’s host and name when the identifier finds somebody else', () => {
+    const invite = {
+      id: id(20),
+      name: 'Invited Person',
+      mobileMasked: '98xxxxxx01',
+      purpose: 'Audit',
+      visitorType: { id: vendor.id, code: vendor.code, name: vendor.name, color: vendor.color },
+      host: { id: id(21), name: 'Invite Host' },
+    } as unknown as ExpectedVisit;
+    const start = prefillFromInvite(invite, [vendor], custom);
+    const found = prefillFromLookup({ ...start, identifier: 'EMP0042' }, known, [vendor], custom);
+    const host = { id: invite.host.id, name: 'Invite Host' };
+    expect(found).toMatchObject({ fullName: 'Invited Person', host, purpose: 'Audit' });
+    const none = prefillFromLookup({ ...found, identifier: 'EMP0999' }, nobody, [vendor], custom);
+    expect(none).toMatchObject({
+      fullName: 'Invited Person',
+      host,
+      photoFileId: null,
+      customData: start.customData,
+    });
+  });
+});

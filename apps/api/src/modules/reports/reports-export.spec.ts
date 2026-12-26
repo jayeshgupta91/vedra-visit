@@ -12,31 +12,32 @@ import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext, createContextStore } from '../../common/context/request-context.js';
 import type { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { ConfigService } from '../config/config.service.js';
 import { EXPORT_BATCH, ReportsService } from './reports.service.js';
 
-/** A visit row as the export's findMany returns it. */
+/** A visit row as the export's query returns it. */
 interface FakeVisit {
   id: string;
   badgeNo: string;
   checkInAt: Date;
   checkOutAt: Date | null;
+  hostMetAt: Date | null;
   purpose: string;
   status: string;
-  visitor: { fullName: string; mobile: string };
-  visitorType: { name: string };
-  host: { name: string; department: string | null };
-  checkInGate: { name: string } | null;
-  checkOutGate: { name: string } | null;
+  visitorName: string;
+  mobile: string;
+  typeName: string;
+  typeColor: string;
+  hostName: string;
+  department: string | null;
+  siteName: string;
+  gateIn: string | null;
+  gateOut: string | null;
 }
-
-/** Keyset filter as built by the service: `{ AND: [range, { OR: [...] } | {}] }`. */
-type Where = {
-  AND: [unknown, { OR?: [{ checkInAt: { gt: Date } }, { checkInAt: Date; id: { gt: string } }] }];
-};
 
 describe('ReportsService.exportXlsx (streamed)', () => {
   it('reads in bounded keyset batches and streams every row once, in order', async () => {
@@ -48,31 +49,41 @@ describe('ReportsService.exportXlsx (streamed)', () => {
       badgeNo: `HQ-${i}`,
       checkInAt: new Date(base + Math.floor(i / 3) * 60_000),
       checkOutAt: null,
+      hostMetAt: null,
       purpose: 'Meeting',
       status: 'CHECKED_IN',
-      visitor: { fullName: `Visitor ${i}`, mobile: '9876543210' },
-      visitorType: { name: 'Guest' },
-      host: { name: 'Host', department: null },
-      checkInGate: { name: 'Main Gate' },
-      checkOutGate: null,
+      visitorName: `Visitor ${i}`,
+      mobile: '9876543210',
+      typeName: 'Guest',
+      typeColor: '#1677FF',
+      hostName: 'Host',
+      department: null,
+      siteName: 'Head Office',
+      gateIn: 'Main Gate',
+      gateOut: null,
     }));
     const takes: number[] = [];
-    const findMany = vi.fn((args: { where: Where; take: number }) => {
-      takes.push(args.take);
-      const or = args.where.AND[1].OR;
-      const rest = or
+    // Answers the count, then the batches. The bound values end with the keyset (check-in, id),
+    // if any, the limit and the offset.
+    const $queryRaw = vi.fn((query: Prisma.Sql) => {
+      if (query.sql.includes('count(*)')) return Promise.resolve([{ n: total }]);
+      const take = query.values.at(-2) as number;
+      takes.push(take);
+      const at = query.sql.includes('(v.check_in_at, v.id) >') ? query.values.length - 4 : null;
+      const after = at === null ? null : (query.values.slice(at, at + 2) as [Date, string]);
+      const rest = after
         ? visits.filter(
             (v) =>
-              v.checkInAt > or[0].checkInAt.gt ||
-              (v.checkInAt.getTime() === or[1].checkInAt.getTime() && v.id > or[1].id.gt),
+              v.checkInAt > after[0] ||
+              (v.checkInAt.getTime() === after[0].getTime() && v.id > after[1]),
           )
         : visits;
-      return Promise.resolve(rest.slice(0, args.take));
+      return Promise.resolve(rest.slice(0, take));
     });
     const db = {
       client: {
         site: { findFirst: vi.fn(() => Promise.resolve({ timezone: 'Asia/Kolkata' })) },
-        visit: { count: vi.fn(() => Promise.resolve(total)), findMany },
+        $queryRaw,
       },
     } as unknown as TenantPrismaService;
     const recordOutcome = vi.fn(() => Promise.resolve(1n));
@@ -113,6 +124,9 @@ describe('ReportsService.exportXlsx (streamed)', () => {
     expect(sheet?.rowCount).toBe(total + 1);
     const badges = sheet?.getColumn(1).values.slice(2) ?? [];
     expect(badges).toEqual(visits.map((v) => v.badgeNo));
+    // The site comes last: older sheets keep their column order.
+    expect(sheet?.getRow(1).getCell(16).text).toBe('Site');
+    expect(sheet?.getRow(2).getCell(16).text).toBe('Head Office');
     // Mobile numbers stay masked in the file.
     expect(sheet?.getRow(2).getCell(7).text).not.toContain('9876543210');
   });

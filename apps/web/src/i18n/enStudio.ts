@@ -215,6 +215,8 @@ export const enStudio = {
   'studio.badge.addBlock': 'Add something to print',
   'studio.badge.text': 'Text',
   'studio.badge.field': 'Form field key',
+  'studio.badge.field.unknown':
+    "No visitor type's form has a field with this key, so nothing will print here.",
   'studio.badge.size': 'Size',
   'studio.badge.default': 'Default',
   'studio.badge.makeDefault': 'Make default',
@@ -226,6 +228,7 @@ export const enStudio = {
   'studio.badge.color.background': 'Background',
   'studio.badge.color.text': 'Text',
   'studio.badge.color.accent': 'Accent',
+  'studio.badge.color.accentAuto': "Accent (visitor type's colour)",
   'studio.paper.THERMAL_58': 'Thermal 58 mm',
   'studio.paper.THERMAL_80': 'Thermal 80 mm',
   'studio.paper.A6': 'A6',

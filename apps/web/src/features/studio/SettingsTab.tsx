@@ -39,6 +39,7 @@ import { ScopePicker } from './ScopePicker';
 import { SettingInput } from './SettingInput';
 import { jsonEqual, secretIsSet, settingsGroups, shownValue, sourceOf } from './studioModel';
 import { useRegistryText } from './useRegistryText';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link SettingRow}. */
 interface SettingRowProps {
@@ -63,6 +64,9 @@ function SettingRow({ def, item, scope, onSaved }: SettingRowProps) {
   const dirty = def.sensitive
     ? typeof draft === 'string' && draft.length > 0
     : !jsonEqual(draft, current);
+  // A saved secret stays typed in its box: once stored it is no longer unsaved work.
+  const [sent, setSent] = useState<unknown>(undefined);
+  useFormInProgress(dirty && !jsonEqual(draft, sent));
 
   const save = () => {
     const parsed = def.schema.safeParse(draft);
@@ -73,7 +77,12 @@ function SettingRow({ def, item, scope, onSaved }: SettingRowProps) {
     setProblem(null);
     setConfig.mutate(
       { key: def.key, scope, value: parsed.data },
-      { onSuccess: () => onSaved(t('studio.settings.saved', { name: label })) },
+      {
+        onSuccess: () => {
+          setSent(draft);
+          onSaved(t('studio.settings.saved', { name: label }));
+        },
+      },
     );
   };
 

@@ -65,6 +65,7 @@ export function errorLabelKey(error: unknown, context: ErrorContext = 'general')
     case 'SITE_NOT_FOUND':
     case 'MANAGER_NOT_FOUND':
     case 'CANNOT_MODIFY_SELF':
+    case 'LAST_ACTIVE_ADMIN':
     case 'LOGIN_METHOD_REQUIRED':
     case 'MANAGER_CYCLE':
     case 'USER_NOT_FOUND':

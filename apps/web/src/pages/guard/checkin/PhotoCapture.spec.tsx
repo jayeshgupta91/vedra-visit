@@ -100,3 +100,21 @@ describe('PhotoCapture camera switch', () => {
     expect(await screen.findByText('The camera is blocked for this site')).toBeInTheDocument();
   });
 });
+
+describe('PhotoCapture leaving the step', () => {
+  it('stops a camera that only opens after the step was left', async () => {
+    const getUserMedia = mockCamera(1);
+    const track = { stop: vi.fn() };
+    let open: () => void = () => undefined;
+    getUserMedia.mockImplementationOnce(
+      () => new Promise((resolve) => (open = () => resolve({ getTracks: () => [track] }))),
+    );
+    const view = render(<PhotoCapture onAccept={() => undefined} />);
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
+
+    view.unmount();
+    open();
+
+    await waitFor(() => expect(track.stop).toHaveBeenCalled());
+  });
+});

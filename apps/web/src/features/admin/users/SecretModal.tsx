@@ -18,6 +18,7 @@ import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { CopyButton, PasswordField } from './fields';
 import { isValidPassword } from './usersModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link SecretModal}. */
 export interface SecretModalProps {
@@ -38,6 +39,8 @@ export function SecretModal({ personName, onSubmit, onSaved, onClose }: SecretMo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LabelKey | undefined>();
   const [saved, setSaved] = useState(false);
+  // Typed, or saved and on screen for its one and only time.
+  useFormInProgress(value !== '');
   const valid = isValidPassword(value);
 
   const submit = async () => {
@@ -151,6 +154,8 @@ export function CredentialsModal({
   onClose,
 }: CredentialsModalProps) {
   const t = useLabels();
+  // The password is shown this once: a reload would lose it.
+  useFormInProgress(true);
   const rows: { key: string; label: string; value: string; secret?: boolean }[] = [];
   if (email) rows.push({ key: 'email', label: t('users.field.email'), value: email });
   if (phone) rows.push({ key: 'phone', label: t('users.field.phone'), value: phone });

@@ -178,3 +178,33 @@ describe('planCustomDataEdit', () => {
     expect(plan.data.idNumberHash).toBe('hash(ZZZZZZ1234)');
   });
 });
+
+describe('planCustomDataEdit: ID field with a pattern', () => {
+  const withPattern: FormDefinition = {
+    ...definition,
+    fields: definition.fields.map((f) =>
+      f.key === 'idNumber' ? { ...f, pattern: '[0-9]{12}', minLength: 12, maxLength: 12 } : f,
+    ),
+  };
+  const stored = { company: 'Acme', idNumber: 'XXXXXXXX1234' };
+
+  it('does not check the unchanged masked number against the pattern', () => {
+    // Echoed by the edit form, and left out altogether.
+    for (const incoming of [{ company: 'Beta', idNumber: 'XXXXXXXX1234' }, { company: 'Beta' }]) {
+      const plan = planCustomDataEdit(withPattern, stored, incoming, hashId);
+      expect(plan.customData).toEqual({ company: 'Beta', idNumber: 'XXXXXXXX1234' });
+      expect(plan.idNumber).toBeNull();
+    }
+  });
+
+  it('still checks a new number and other fields', () => {
+    expect(() => planCustomDataEdit(withPattern, stored, { idNumber: '12' }, hashId)).toThrow(
+      ValidationFailedException,
+    );
+    expect(() => planCustomDataEdit(withPattern, stored, { company: '' }, hashId)).toThrow(
+      ValidationFailedException,
+    );
+    const plan = planCustomDataEdit(withPattern, stored, { idNumber: '999988887777' }, hashId);
+    expect(plan.idNumber).toMatchObject({ hash: 'hash(999988887777)' });
+  });
+});

@@ -686,3 +686,50 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
 - **Paper:** `A6` leaves the page size to the printer, as before: `A6` is not a CSS page size, so the old rule was always ignored. A4 and the rolls set it. Rolls get a fixed length (80 x 160 mm, 58 x 200 mm), because CSS has no "as long as needed".
 - **Alternatives:** the stacked layout of the old preview (rejected: it would replace the photo-left pass the owner approved on 2026-12-25); drawing the PDF from the page's HTML (rejected: unreliable in Safari).
 - **Consequences:** a template an admin already saved takes effect at once, including what it leaves out (e.g. no logo block = no logo). The standard pass now shows the visitor's company when it was given. BadgeCard and badgePdf still draw separately: change sizes in both. Only the default template is used, unless a type has its own (set through a bundle; there is no screen for it).
+
+### ADR-067 · 2026-12-26 · Unanswered approval requests expire at the end of the site's day
+
+- **Context:** a visit nobody approved, rejected or admitted stayed PENDING_APPROVAL for ever: on the waiting list, blocking the closing of a site, and never anonymised.
+- **Decision:** final status `EXPIRED`, set only by the `PENDING_EXPIRY` job when the request is from an earlier local day of the site and at least 60 minutes old. Config `visit.expirePendingAtDayEnd` (default on, TENANT/SITE). No notification is sent.
+- **Alternatives:** REJECTED (rejected: nobody refused the visitor, and reports would say so); a fixed number of hours (rejected: the owner chose the end of the day); expiring exactly at midnight (rejected: a visitor who arrived at 23:58 would lose the request at once).
+- **Consequences:** the first run after deployment closes every older waiting visit of all tenants. Expired visits never count as a visit and are anonymised like other closed visits.
+
+### ADR-068 · 2026-12-26 · Role approvers and visitor photos are limited to the user's sites
+
+- **Context:** a `ROLE:` approval step asked everyone with the role at every site, and any `visit.view` holder could open a photo of another site when they had its id.
+- **Decision:** site access = `users.site_ids` contains the site, or the role holds `visit.view_all_sites` (`worksAtSite`, common/context/site-scope.ts). It limits ROLE approvers everywhere and photo viewing. Approvers named personally (host, manager, `USER:`) keep any site. A photo is also open to its uploader, and for 30 minutes to a user whose visitor lookup returned it (`PhotoGrants`, in memory), so a repeat visitor from another site keeps their photo at check-in. A check-in cannot use a photo that belongs to another visitor.
+- **Alternatives:** a new "approver sites" setting (rejected: `site_ids` already says where people work); storing photo grants in the database (rejected: a lost grant only means typing the number again).
+- **Consequences:** a head-office approver needs every site, or `visit.view_all_sites`, on the account. Requests open at deployment for someone without the site must be answered by another approver, a supervisor or the timeout.
+
+### ADR-069 · 2026-12-26 · Nobody can manage an account with more permissions than their own
+
+- **Context:** `user.manage` alone was enough to create an ADMIN or reset an admin's password, although the roles editor refuses such grants (ADR-027).
+- **Decision:** giving a role, and editing, resetting, unlocking or (de)activating a user, need every permission of that role (403 CANNOT_GRANT_PERMISSION, audited as denied). Nobody but an administrator can add sites to their own account. The last active ADMIN cannot be demoted or deactivated (409 LAST_ACTIVE_ADMIN). The employee import skips login accounts it may not change.
+- **Consequences:** full administrators work as before. A custom role with `user.manage` needs the HOST permissions to manage hosts on the Users screen.
+
+### ADR-070 · 2026-12-26 · Write transactions are repeated after a deadlock
+
+- **Context:** audited writes lock the tenant's audit chain, visitors and badge counters; two busy gates can take them in a different order, and the guard then saw a 500.
+- **Decision:** `TenantPrismaService.write()` repeats the transaction (3 attempts, short random pause) on 40P01 / 40001 / P2034. The body does database work only and resets what it hands to the code after the commit, so notifications are sent once. Used for visits and invites.
+- **Alternatives:** one fixed lock order everywhere (rejected as the only measure: hard to keep true as code grows).
+
+### ADR-071 · 2026-12-26 · The visitor register on the Reports screen, with one filter for screen and Excel
+
+- **Context:** the owner: admins saw only totals on screen and had to download the Excel to see who visited.
+- **Decision:** `GET /reports/register` returns the register page by page. Summary, register and Excel take the same filters and build their condition in one place (`reportWhere`, modules/reports/report-filter.ts), so they always show the same visits. Without `visitor.mobile_view` the search matches a mobile only by the complete number, otherwise a masked number could be found digit by digit. Opening the register is audited once per person and filter set in 10 minutes, with filter names but never the search text.
+- **Alternatives:** loading the whole report in the browser (rejected: up to a year of visits on phones and a small server); keyset paging as in "My visitors" (rejected: page numbers and a total are expected in a report); an audit record per page (rejected: floods the trail).
+- **Consequences:** only admitted visits are listed; rejected, blocked and expired ones need their own report. While paging a period that includes today, a new check-in can move one row to the next page. The Excel gained "Site" as its last column.
+
+### ADR-072 · 2026-12-26 · The mobile number on the visitor pass can be masked, full or hidden
+
+- **Context:** the pass always showed the masked mobile (ADR-049). The owner asked for a setting to switch the masking on or off.
+- **Decision:** config key `badge.mobileDisplay` (`MASKED` default, `FULL`, `HIDDEN`; TENANT/SITE). The server makes the text (`passMobileText`) and sends it as `passMobile` in `GET /visits/:id`, only to `visit.checkin` users and only while the visitor is inside. The pass, the shared PDF and the designer's preview all print it.
+- **Alternatives:** an on/off switch (rejected: "no number at all" is a likely wish too); a badge designer block (rejected: it would be per template, and a privacy choice belongs to the organisation or site); sending the full number to every guard screen and hiding it there (rejected: masking on the screen only is no masking).
+- **Consequences:** with `FULL` a guard without `visitor.mobile_view` sees the numbers of visitors who are inside by opening their pass. Lists, search and exports stay masked for them.
+
+### ADR-073 · 2026-12-26 · Safety instructions on the lower half of the pass sheet
+
+- **Context:** the owner wants rules such as no smoking, no pan masala and no mobile phones on the printed pass and the PDF, switched on by the admin, on half of the page.
+- **Decision:** `badge.instructionsEnabled` (off by default) and `badge.instructions` (one per line, at most 10 of 100 characters; new `textarea` settings widget). On A4 the pass keeps the top half and the instructions fill the lower half, in the largest type that fits; on A6 paper and rolls they print as a second page. The PDF draws the same box. When off, the pass markup and PDF are unchanged.
+- **Alternatives:** a badge designer block (rejected: it would push the pass past half a sheet and be repeated in every template); one text per language (later, if asked: the text can be written in both languages now).
+- **Consequences:** a badge roll uses a second label per visitor while this is on.

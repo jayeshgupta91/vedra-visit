@@ -37,6 +37,7 @@ import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { formatDateTime } from '@/lib/format';
 import { diffValues, displayJson } from './studioModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Minimum length of a rollback reason (matches the server and the database CHECK). */
 const REASON_MIN = 5;
@@ -79,6 +80,7 @@ export default function HistoryTab() {
   const rollback = useRollback();
   const [target, setTarget] = useState<ConfigHistoryItem | null>(null);
   const [reason, setReason] = useState('');
+  useFormInProgress(target !== null && reason !== '');
   const [messageApi, holder] = message.useMessage();
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
 

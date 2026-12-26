@@ -251,7 +251,10 @@ export function MobileStep({
       return;
     }
     if (data && state.lookup !== data) {
-      patch(prefillFromLookup(state, data, types, cfg));
+      // The same stored visitor again (a refetch, or the number retyped): what the guard has
+      // changed since it was filled in stays.
+      if (data.visitor && data.visitor.id === state.prefilledVisitorId) patch({ lookup: data });
+      else patch(prefillFromLookup(state, data, types, cfg));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `patch`/`state` change every render; the lookup result is the trigger.
   }, [data, complete]);
@@ -279,13 +282,16 @@ export function MobileStep({
         cfg={cfg}
         value={state.identifier}
         onChange={(identifier) => {
-          if (cfg.type !== 'MOBILE') {
-            patch({ identifier });
-            return;
-          }
-          // For MOBILE the identifier is also the contact number: keep the canonical 10 digits.
           const n = normalizeVisitorIdentifier(cfg, identifier);
-          patch({ identifier, mobile: n.ok ? n.value : identifier.replace(/\D/g, '') });
+          // A different identifier: the last answer is not about it, so Next waits for the new one.
+          const same = n.ok && normalized.ok && n.value === normalized.value;
+          const changes = same ? { identifier } : { identifier, lookup: null };
+          // For MOBILE the identifier is also the contact number: keep the canonical 10 digits.
+          patch(
+            cfg.type === 'MOBILE'
+              ? { ...changes, mobile: n.ok ? n.value : identifier.replace(/\D/g, '') }
+              : changes,
+          );
         }}
       />
 

@@ -423,6 +423,15 @@ export class SchedulerService implements OnApplicationShutdown {
           dedupeKey: `INVITE_EXPIRY:${slot.runAt.toISOString()}`,
           maxAttempts: 1,
         },
+        // Unanswered requests of an earlier day: each site's midnight falls on one of these slots.
+        {
+          id: uuidv7(),
+          tenantId: tenant.id,
+          type: 'PENDING_EXPIRY',
+          runAt: slot.runAt,
+          dedupeKey: `PENDING_EXPIRY:${slot.runAt.toISOString()}`,
+          maxAttempts: 1,
+        },
         ...NIGHTLY_TYPES.map((type) => ({
           id: uuidv7(),
           tenantId: tenant.id,

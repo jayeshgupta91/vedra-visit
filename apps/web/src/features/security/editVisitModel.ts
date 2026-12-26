@@ -10,6 +10,7 @@
  * tested without a DOM.
  */
 import {
+  definitionForStoredAnswers,
   EditVisitSchema,
   type EditVisit,
   type FormDefinition,
@@ -172,8 +173,18 @@ export function buildEditPayload(visit: VisitDetail, values: EditVisitValues): E
 
   if (changed.customData) {
     // Validate the whole set (hidden ID answers included) against the visit's own form version.
+    // The ID answers are the stored masked text, which cannot satisfy the field's own pattern or
+    // length (the API relaxes them the same way).
     const merged = { ...visit.customData, ...values.customData };
-    const checked = validateCustomData(visit.formDefinition, merged);
+    const masked = new Set(
+      visit.formDefinition.fields
+        .filter((f) => f.sensitive && typeof visit.customData[f.key] === 'string')
+        .map((f) => f.key),
+    );
+    const checked = validateCustomData(
+      definitionForStoredAnswers(visit.formDefinition, masked),
+      merged,
+    );
     if (checked.ok) {
       const editable = editableDefinition(visit.formDefinition);
       const before = cleanCustomData(editable, initialEditValues(visit).customData);

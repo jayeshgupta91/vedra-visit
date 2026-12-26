@@ -5,6 +5,9 @@
  * Pure rules of people administration (ADR-025, ADR-041), kept free of Prisma and Nest so they
  * are unit tested on their own (people-rules.spec.ts):
  *   - which roles a tenant admin may assign ({@link isAssignableRoleCode});
+ *   - no escalation: which permissions of a role the acting user lacks ({@link permissionsBeyond},
+ *     the same rule as the roles editor, ADR-027) and whether they widen their own site access
+ *     ({@link widensOwnSites});
  *   - whether a user can sign in, and what an update of the sign-in identifiers (email, mobile)
  *     does to the password ({@link planPasswordLogin});
  *   - whether a user receives visitors (the HOST role always does, {@link receivesVisitors});
@@ -14,7 +17,7 @@
  *   - the manager-cycle check of the reporting line ({@link wouldCreateManagerCycle});
  *   - a made-up employee code for a host created without one ({@link generatedEmployeeCode}).
  */
-import { RoleCode } from '@entrygate/shared';
+import { LOCKED_ROLE_CODES, RoleCode, isPermission } from '@entrygate/shared';
 
 /** SUPER_ADMIN is the Vedra Tech operator: never assignable, never listed to tenant admins. */
 export const NON_ASSIGNABLE_ROLE_CODES: readonly string[] = [RoleCode.SUPER_ADMIN];
@@ -25,6 +28,59 @@ export const NON_ASSIGNABLE_ROLE_CODES: readonly string[] = [RoleCode.SUPER_ADMI
  */
 export function isAssignableRoleCode(code: string): boolean {
   return !NON_ASSIGNABLE_ROLE_CODES.includes(code);
+}
+
+/** The acting user, as far as the no-escalation rules need it (a `Principal` fits). */
+export interface PeopleActor {
+  userId: string;
+  roleCode: string;
+  permissions: ReadonlySet<string>;
+}
+
+/**
+ * ADMIN (and SUPER_ADMIN) may manage everybody: their permissions cannot be edited, so the
+ * no-escalation rules only concern custom roles that were given `user.manage`.
+ *
+ * @param actor - The acting user.
+ * @returns True for a full administrator.
+ */
+export function isFullAdmin(actor: Pick<PeopleActor, 'roleCode'>): boolean {
+  return LOCKED_ROLE_CODES.includes(actor.roleCode);
+}
+
+/**
+ * The permissions of a role that the acting user does not hold. Non-empty = the role outranks
+ * them: they may not give it to anybody, nor edit, reset or (de)activate a user who has it
+ * (resetting the password of a stronger account is the same as taking its permissions).
+ *
+ * @param actor           - The acting user.
+ * @param rolePermissions - `role_permissions` codes of the role (unknown codes are ignored).
+ * @returns The missing codes, sorted; always empty for a full administrator.
+ */
+export function permissionsBeyond(
+  actor: PeopleActor,
+  rolePermissions: readonly string[],
+): string[] {
+  if (isFullAdmin(actor)) return [];
+  return rolePermissions.filter((p) => isPermission(p) && !actor.permissions.has(p)).sort();
+}
+
+/**
+ * Whether a save would give the acting user access to more sites than they have.
+ *
+ * @param actor   - The acting user.
+ * @param userId  - The user being saved.
+ * @param current - That user's sites now.
+ * @param next    - Their sites after the save.
+ * @returns True when a user who is not a full administrator adds a site to their own account.
+ */
+export function widensOwnSites(
+  actor: PeopleActor,
+  userId: string,
+  current: readonly string[],
+  next: readonly string[],
+): boolean {
+  return !isFullAdmin(actor) && actor.userId === userId && next.some((id) => !current.includes(id));
 }
 
 /**

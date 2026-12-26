@@ -7,7 +7,8 @@
  * (approval requested/decided/timed out, visitor arrived, overstay, watchlist hit). For every
  * active rule of the event the router:
  *   1. resolves the recipients (HOST, HOST_MANAGER, CURRENT_APPROVER, GATE_GUARDS, ROLE:<CODE>,
- *      USER:<id>) to active user ids, at most {@link MAX_RECIPIENTS};
+ *      USER:<id>) to active user ids, at most {@link MAX_RECIPIENTS}. For approval events a ROLE
+ *      means the people of that role at the visit's site, like a ROLE approval step;
  *   2. writes the outbox rows of ladder rung 0 (one per recipient and channel), PENDING, or
  *      SKIPPED when the channel is off / in quiet hours;
  *   3. schedules every later rung as a NOTIFY_LADDER_STEP task at event time + afterMinutes.
@@ -34,6 +35,7 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
+import { worksAtSite } from '../../common/context/site-scope.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { DEFAULT_TIMEZONE } from '../../common/time/zoned.js';
 import { EventsHub } from '../events/events-hub.service.js';
@@ -51,6 +53,13 @@ const LOUD_CHANNELS = new Set<NotificationChannel>(['PUSH', 'IN_APP_RING', 'SMS'
  * off until an admin enables and configures them.
  */
 const BUILT_IN_CHANNELS = new Set<NotificationChannel>(['PUSH', 'IN_APP_RING', 'IN_APP', 'GUARD_CALL', 'CONSOLE']);
+
+/** Events about one approval request: ROLE recipients are limited to the visit's site. */
+const APPROVAL_EVENTS = new Set<NotificationEvent>([
+  'APPROVAL_REQUESTED',
+  'APPROVAL_DECIDED',
+  'APPROVAL_TIMEOUT',
+]);
 
 /** What a notifiable event is about. */
 export interface NotifyContext {
@@ -188,7 +197,7 @@ export class NotificationRouter implements OnModuleInit {
   ): Promise<number> {
     const channels = rung.channels ?? [];
     if (channels.length === 0) return 0;
-    const recipients = await this.recipients(tx, rule.recipient, ctx);
+    const recipients = await this.recipients(tx, rule.recipient, ctx, event);
     if (recipients.length === 0) return 0;
     const enabled = await this.enabledChannels(tx);
     const quiet = quietHours ? inWindow(localClock(now, await this.siteZone(tx, ctx.siteId)), quietHours.from, quietHours.to) : false;
@@ -246,9 +255,15 @@ export class NotificationRouter implements OnModuleInit {
    * @param tx        - Transaction.
    * @param recipient - Rule recipient code.
    * @param ctx       - Event context.
+   * @param event     - The event.
    * @returns Distinct user ids (≤ MAX_RECIPIENTS).
    */
-  async recipients(tx: TenantTx, recipient: string, ctx: NotifyContext): Promise<string[]> {
+  async recipients(
+    tx: TenantTx,
+    recipient: string,
+    ctx: NotifyContext,
+    event: NotificationEvent,
+  ): Promise<string[]> {
     let ids: string[] = [];
     if (recipient === 'HOST' || recipient === 'HOST_MANAGER') {
       let employeeId = ctx.hostEmployeeId;
@@ -268,10 +283,7 @@ export class NotificationRouter implements OnModuleInit {
         where: {
           isActive: true,
           role: { permissions: { some: { permission: 'visit.checkin' } } },
-          OR: [
-            { siteIds: { has: ctx.siteId } },
-            { role: { permissions: { some: { permission: 'visit.view_all_sites' } } } },
-          ],
+          ...worksAtSite(ctx.siteId),
         },
         select: { id: true },
         orderBy: { id: 'asc' },
@@ -280,7 +292,11 @@ export class NotificationRouter implements OnModuleInit {
       ids = users.map((u) => u.id);
     } else if (recipient.startsWith('ROLE:')) {
       const users = await tx.user.findMany({
-        where: { isActive: true, role: { code: recipient.slice(5) } },
+        where: {
+          isActive: true,
+          role: { code: recipient.slice(5) },
+          ...(ctx.siteId && APPROVAL_EVENTS.has(event) ? worksAtSite(ctx.siteId) : {}),
+        },
         select: { id: true },
         orderBy: { id: 'asc' },
         take: MAX_RECIPIENTS,

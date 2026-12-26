@@ -72,7 +72,11 @@ const OPEN_VISIT_STATUSES = ['INVITED', 'PENDING_APPROVAL', 'CHECKED_IN'];
 const OVERSTAY_BATCH = 200;
 /** Audit rows read per page while writing an archive. */
 const ARCHIVE_PAGE = 1_000;
-/** Photo files examined per purge run. */
+/**
+ * Photo files deleted per purge run (the next night continues). Counts deleted files, not files
+ * looked at: photos kept for a long time are looked at again every night, and counting them let
+ * 5,000 of them use up the whole run, so due photos after them were never deleted.
+ */
 const PURGE_MAX_PER_RUN = 5_000;
 
 /** Maps an archive row to the contract (bigints as strings: JSON has no bigint). */
@@ -168,30 +172,10 @@ export class MaintenanceService implements OnModuleInit {
     let flagged = 0;
     for (const site of sites) {
       const grace = await this.config.resolve('visit.overstayGraceMinutes', { siteId: site.id });
-      const visits = await this.db.client.visit.findMany({
-        where: {
-          siteId: site.id,
-          status: 'CHECKED_IN',
-          expectedOutAt: { lt: new Date(now.getTime() - grace * 60_000) },
-        },
-        select: { id: true, siteId: true, hostEmployeeId: true, badgeNo: true, expectedOutAt: true },
-        orderBy: { expectedOutAt: 'asc' },
-        take: OVERSTAY_BATCH,
-      });
-      if (visits.length === 0) continue;
-      // "Already flagged for this expected time" lives in the audit trail itself: no extra
-      // column, and an extended stay (new expected_out_at) is flagged again when it runs out.
-      const prior = await this.db.client.auditLog.findMany({
-        where: { action: 'VISIT.OVERSTAY_FLAGGED', entity: 'Visit', entityId: { in: visits.map((v) => v.id) } },
-        select: { entityId: true, meta: true },
-      });
-      const seen = new Set(
-        prior.map((p) => `${p.entityId}|${String((p.meta as { expectedOutAt?: unknown } | null)?.expectedOutAt)}`),
-      );
+      const visits = await this.unflaggedOverstays(site.id, new Date(now.getTime() - grace * 60_000));
       for (const v of visits) {
-        if (!v.expectedOutAt || !isOverstaying(v.expectedOutAt, grace, now)) continue;
+        if (!isOverstaying(v.expectedOutAt, grace, now)) continue;
         const expected = v.expectedOutAt.toISOString();
-        if (seen.has(`${v.id}|${expected}`)) continue;
         const minutes = minutesOver(v.expectedOutAt, now);
         await this.db.client.$transaction(async (tx) => {
           await this.audit.record(tx, {
@@ -204,7 +188,15 @@ export class MaintenanceService implements OnModuleInit {
           await this.router.dispatch(
             tx,
             'OVERSTAY',
-            { visitId: v.id, siteId: v.siteId, hostEmployeeId: v.hostEmployeeId, vars: { minutes } },
+            {
+              visitId: v.id,
+              siteId: site.id,
+              hostEmployeeId: v.hostEmployeeId,
+              // One alert per expected time: without its own key the alert after an extended stay
+              // looked like a duplicate of the first one and was dropped.
+              stepKey: `overstay-${v.expectedOutAt.getTime()}`,
+              vars: { minutes },
+            },
             now,
           );
         });
@@ -213,6 +205,39 @@ export class MaintenanceService implements OnModuleInit {
     }
     if (flagged > 0) this.sender.kick();
     return { flagged };
+  }
+
+  /**
+   * Overstaying visits not flagged yet for their current expected time, longest overdue first.
+   * "Already flagged" lives in the audit trail itself: no extra column, and an extended stay (new
+   * expected_out_at) is flagged again when it runs out. The query leaves flagged visits out, so
+   * {@link OVERSTAY_BATCH} long-flagged visitors cannot hide the new ones behind them.
+   *
+   * @param siteId - Site.
+   * @param before - Expected check-out before this moment counts as overstay.
+   * @returns At most {@link OVERSTAY_BATCH} visits.
+   */
+  private unflaggedOverstays(
+    siteId: string,
+    before: Date,
+  ): Promise<Array<{ id: string; hostEmployeeId: string; badgeNo: string | null; expectedOutAt: Date }>> {
+    const tenantId = RequestContext.requireTenantId();
+    // Raw SQL is not tenant-scoped by the extension: tenant_id is in both WHERE clauses. The
+    // to_char format is Date.toISOString(), as written to the audit meta below.
+    return this.db.client.$queryRaw(Prisma.sql`
+      SELECT v.id, v.host_employee_id AS "hostEmployeeId", v.badge_no AS "badgeNo",
+             v.expected_out_at AS "expectedOutAt"
+        FROM visits v
+       WHERE v.tenant_id = ${tenantId}::uuid AND v.site_id = ${siteId}::uuid
+         AND v.status = 'CHECKED_IN' AND v.expected_out_at < ${before}
+         AND NOT EXISTS (
+               SELECT 1 FROM audit_logs a
+                WHERE a.tenant_id = ${tenantId}::uuid AND a.entity = 'Visit' AND a.entity_id = v.id::text
+                  AND a.action = 'VISIT.OVERSTAY_FLAGGED'
+                  AND a.meta ->> 'expectedOutAt'
+                      = to_char(v.expected_out_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+       ORDER BY v.expected_out_at
+       LIMIT ${OVERSTAY_BATCH}`);
   }
 
   /* ----------------------------------------------------------------------- audit verify -- */
@@ -238,7 +263,7 @@ export class MaintenanceService implements OnModuleInit {
     let purged = 0;
     let examined = 0;
     let after: string | undefined;
-    while (examined < PURGE_MAX_PER_RUN) {
+    while (purged < PURGE_MAX_PER_RUN) {
       // Cursor by id (uuidv7, time-ordered): files kept for a longer type are skipped, not
       // re-read on every page.
       const files = await this.db.client.storedFile.findMany({

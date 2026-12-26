@@ -44,7 +44,7 @@ interface MadePdf {
 export function ShareBadge({ visit, orgName, template }: ShareBadgeProps) {
   const t = useLabels();
   const { appName, logoUrl } = useBranding();
-  const { badgeSignatureLines: signatureLines } = useConfig();
+  const { badgeSignatureLines: signatureLines, passInstructions: instructions } = useConfig();
   // The pass on the same screen shows this photo, so it is already downloaded.
   const photoUrl = useFileUrl(visit.visitor.photoFileId);
   const [open, setOpen] = useState(false);
@@ -70,6 +70,7 @@ export function ShareBadge({ visit, orgName, template }: ShareBadgeProps) {
         logoUrl,
         photoUrl: photoUrl ?? null,
         signatureLines,
+        instructions,
         labels: {
           host: t('badge.host'),
           date: t('badge.date'),
@@ -77,6 +78,7 @@ export function ShareBadge({ visit, orgName, template }: ShareBadgeProps) {
           validUntil: t('badge.validUntil'),
           badgeNo: t('badge.no'),
           returnNote: t('badge.returnNote'),
+          instructions: t('badge.instructions'),
           signVisitor: t('badge.signVisitor'),
           signEmployee: t('badge.signEmployee'),
           yes: t('common.yes'),

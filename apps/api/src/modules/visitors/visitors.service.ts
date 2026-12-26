@@ -37,6 +37,7 @@ import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService } from '../../common/prisma/tenant-prisma.service.js';
 import { hashIdNumber, maskMobile } from '../../common/privacy/pii.js';
+import { PhotoGrants } from '../files/photo-grants.service.js';
 import { InvitesService } from '../invites/invites.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 
@@ -88,12 +89,14 @@ export class VisitorsService {
    * @param settings - The tenant's identifier setting.
    * @param env      - ID_HASH_KEY.
    * @param invites  - Today's invites for a looked-up number (ADR-056).
+   * @param photos   - Lets the caller open the found visitor's photo.
    */
   constructor(
     private readonly db: TenantPrismaService,
     private readonly settings: SettingsService,
     @Inject(APP_ENV) private readonly env: AppEnv,
     private readonly invites: InvitesService,
+    private readonly photos: PhotoGrants,
   ) {}
 
   /**
@@ -230,6 +233,8 @@ export class VisitorsService {
    * @param raw - The identifier as typed.
    * @returns The visitor (or null) and the watchlist status.
    * @throws AppException 400 IDENTIFIER_INVALID.
+   * @sideeffect The caller may open the visitor's photo for 30 minutes, also when all earlier
+   *             visits were at other sites (PhotoGrants).
    */
   async lookup(raw: string): Promise<VisitorLookupResponse> {
     const id = await this.resolveIdentifier(raw);
@@ -239,6 +244,9 @@ export class VisitorsService {
       where: { identifierType: id.type, identifierValue: id.value },
       include: { lastHost: { select: { id: true, name: true } } },
     });
+    if (visitor?.photoFileId) {
+      this.photos.allow(requirePrincipal().userId, visitor.photoFileId);
+    }
     // MOBILE / ID_NUMBER match the typed value; other kinds (and a found visitor in general)
     // are also checked on the visitor's stored contact mobile.
     const contactMobile = id.mobile ?? visitor?.mobile ?? null;

@@ -104,7 +104,7 @@ async function registerBackgroundSync(): Promise<void> {
 }
 
 /**
- * Keeps a check-out that could not be sent. Called by the check-out screen when the API call
+ * Keeps a check-out that could not be sent. Called by `useCheckout` (api/visits.ts) when the API call
  * failed with a connection error (OFFLINE, TIMEOUT or NETWORK_ERROR).
  *
  * @param input - The request body and the badge number (display only).

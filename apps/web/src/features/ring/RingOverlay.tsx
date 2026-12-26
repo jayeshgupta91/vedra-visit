@@ -21,6 +21,7 @@ import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { formatClock } from '@/lib/format';
 import { useElapsedSince } from './useElapsed';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link RingOverlay}. */
 export interface RingOverlayProps {
@@ -36,6 +37,7 @@ export function RingOverlay({ visit, onLater }: RingOverlayProps) {
   const decide = useDecide();
   const [rejecting, setRejecting] = useState(false);
   const [remarks, setRemarks] = useState('');
+  useFormInProgress(remarks !== '');
   const waiting = useElapsedSince(visit.approvalRequestedAt ?? visit.createdAt);
 
   return (

@@ -41,11 +41,21 @@
  * `visit.checkoutUndoSeconds`; anonymisation clears it. An offline-queued check-out may carry
  * `clientCheckedOutAt` (validated by effectiveCheckoutTime in visit-state.ts).
  *
+ * Expiry: a request nobody answered ends as EXPIRED after the site's day is over (PENDING_EXPIRY
+ * job, {@link VisitsService.expirePending}, `visit.expirePendingAtDayEnd`).
+ *
+ * A visit counts for the visitor (`visit_count`, `last_visit_at`: "repeat visitor" in approval
+ * rules and on the lookup) only when it is admitted, in admissionData(), which every admission
+ * path runs exactly once.
+ *
+ * Writes run through `TenantPrismaService.write`, which repeats the transaction after a deadlock:
+ * variables a transaction sets for the code after it are reset at the start of each attempt.
+ *
  * "Met host" (ADR-050): the visit's own host confirms the meeting (`markHostMet`, audited
  * `VISIT.HOST_MET`); summaries carry `hostMetAt` only where `visit.hostConfirmsMeeting` is on at
  * the visit's site. Check-out is never blocked by it (the guard only sees a warning).
  */
-import { HttpStatus, Inject, Injectable, type OnModuleInit } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import {
   type ApprovalChain,
   type ApprovalChainStep,
@@ -64,6 +74,7 @@ import {
   LookupErrorCode,
   OrgAdminErrorCode,
   type VisitDetail,
+  passMobileText,
   VisitStatus,
   type VisitSummary,
   buildCustomDataSchema,
@@ -97,7 +108,13 @@ import {
   type Chain,
   type ChainVisit,
 } from './approval-chain.service.js';
-import { afterApproval, afterTimeout, afterSkip, canDecideRow } from './approval-engine.js';
+import {
+  type ApproverIdentity,
+  afterApproval,
+  afterTimeout,
+  afterSkip,
+  canDecideRow,
+} from './approval-engine.js';
 import { planVisitEdit, visitNotEditable } from './visit-edit.js';
 import { visitAuditLabel } from './visit-label.js';
 import {
@@ -106,6 +123,7 @@ import {
   checkoutUndoWindow,
   effectiveCheckoutTime,
   isOverstay,
+  pendingExpiryCutoff,
 } from './visit-state.js';
 
 export { visitAuditLabel } from './visit-label.js';
@@ -128,6 +146,10 @@ type SummaryRow = Prisma.VisitGetPayload<{ include: typeof SUMMARY_INCLUDE }>;
 const SEARCH_LIMIT = 200;
 /** Max rows of the inside/pending lists (a large site's evacuation list still fits). */
 const LIST_LIMIT = 1000;
+/** Waiting visits read per page by the expiry job. */
+const EXPIRE_BATCH = 200;
+/** Visits the expiry job closes per site and run; the next run (5 minutes later) continues. */
+const EXPIRE_MAX_PER_SITE = 1000;
 
 /**
  * Statuses of invited people who never reached the gate (ADR-038). The gate log, search and the
@@ -216,6 +238,8 @@ export function toVisitSummary(
 /** Visit lifecycle, lists and detail. */
 @Injectable()
 export class VisitsService implements OnModuleInit {
+  private readonly logger = new Logger(VisitsService.name);
+
   /**
    * @param db        - Tenant-scoped Prisma client.
    * @param audit     - Audit writer.
@@ -227,7 +251,7 @@ export class VisitsService implements OnModuleInit {
    * @param chain     - Approval chain runtime.
    * @param router    - Notification router.
    * @param sender    - Outbox delivery kick.
-   * @param scheduler - APPROVAL_TIMEOUT handler registration.
+   * @param scheduler - APPROVAL_TIMEOUT and PENDING_EXPIRY handler registration.
    * @param invites   - Arrival checks of invited visitors (ADR-038).
    */
   constructor(
@@ -245,9 +269,10 @@ export class VisitsService implements OnModuleInit {
     private readonly invites: InvitesService,
   ) {}
 
-  /** Registers the approval step timeout handler. */
+  /** Registers the approval step timeout and the pending-visit expiry handlers. */
   onModuleInit(): void {
     this.scheduler.register('APPROVAL_TIMEOUT', (task, now) => this.onApprovalTimeout(task, now));
+    this.scheduler.register('PENDING_EXPIRY', (_task, now) => this.expirePending(now));
   }
 
   /**
@@ -264,7 +289,11 @@ export class VisitsService implements OnModuleInit {
     },
     siteId: string,
     gateId: string | null,
-  ): Promise<{ requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number | null }> {
+  ): Promise<{
+    requiresApproval: boolean;
+    photoRequired: boolean;
+    maxDurationMinutes: number | null;
+  }> {
     const scope = { siteId, gateId };
     const [requiresApproval, photoRequired, maxDurationMinutes] = await Promise.all([
       this.config.resolve('visit.requiresApproval', scope),
@@ -280,16 +309,23 @@ export class VisitsService implements OnModuleInit {
     };
   }
 
-  /** Sends `visit.updated` for a committed change (ids + status only, no personal data). */
+  /**
+   * Sends `visit.updated` for a committed change (ids + status only, no personal data).
+   *
+   * @param approvers - Approvers whose request ended without their answer: their lists refresh
+   *                    too (they may hold neither visit.view nor be the host).
+   */
   private notify(
     visit: { id: string; siteId: string; hostEmployeeId: string },
     status: VisitStatus,
+    approvers?: { employeeIds: string[]; userIds: string[] },
   ): void {
     this.events.visitUpdated(RequestContext.requireTenantId(), {
       visitId: visit.id,
       siteId: visit.siteId,
       status,
       hostEmployeeId: visit.hostEmployeeId,
+      approvers,
     });
   }
 
@@ -410,6 +446,7 @@ export class VisitsService implements OnModuleInit {
           'The photo was not found. Take the photo again.',
         );
       }
+      await this.assertPhotoFree(body.photoFileId, existing?.id ?? null);
     }
     // A repeat visitor's last photo is reused when no new one is taken.
     const photoFileId = body.photoFileId ?? existing?.photoFileId ?? null;
@@ -464,7 +501,6 @@ export class VisitsService implements OnModuleInit {
       typeCode: type.code,
       hostId: host.id,
       profileData,
-      now,
     };
 
     const fromStatus = invite ? VisitStatus.INVITED : null;
@@ -476,8 +512,9 @@ export class VisitsService implements OnModuleInit {
     if (hit?.action === 'BLOCK') {
       // An invitation never bypasses the watchlist: the invited visit is refused like a walk-in.
       assertTransition(fromStatus, VisitStatus.BLOCKED);
-      await this.db.client.$transaction(async (tx) => {
-        const visitor = await this.upsertVisitor(tx, { ...visitorArgs, countVisit: false });
+      await this.db.write(async (tx) => {
+        inviteRefresh = null;
+        const visitor = await this.upsertVisitor(tx, { ...visitorArgs, remember: false });
         await this.putVisit(tx, invite, {
           ...base,
           visitorId: visitor.id,
@@ -540,10 +577,19 @@ export class VisitsService implements OnModuleInit {
     assertTransition(fromStatus, status);
     const after = new AfterCommit();
     let finalStatus: VisitStatus = status;
-    await this.db.client.$transaction(async (tx) => {
-      const visitor = await this.upsertVisitor(tx, { ...visitorArgs, countVisit: true });
+    await this.db.write(async (tx) => {
+      after.clear();
+      finalStatus = status;
+      inviteRefresh = null;
+      const visitor = await this.upsertVisitor(tx, { ...visitorArgs, remember: true });
       if (status === VisitStatus.CHECKED_IN) {
-        const admission = await this.admissionData(tx, site, flags.maxDurationMinutes, now);
+        const admission = await this.admissionData(
+          tx,
+          site,
+          visitor.id,
+          flags.maxDurationMinutes,
+          now,
+        );
         await this.putVisit(tx, invite, { ...base, ...admission, visitorId: visitor.id, status });
         if (plan?.kind === 'AUTO') {
           await this.audit.record(tx, {
@@ -670,6 +716,35 @@ export class VisitsService implements OnModuleInit {
     }
   }
 
+  /**
+   * A photo stays with one person: a photo id taken from another visitor's screen or an old
+   * request would put the wrong face on the badge. A photo no visit uses yet is fine whoever
+   * uploaded it (the guards may change shift between the photo and the check-in).
+   *
+   * @param photoFileId - Photo of the check-in.
+   * @param visitorId   - The known visitor of this check-in, or null for a new one.
+   * @throws AppException 400 PHOTO_NOT_FOUND (the same answer as for an unknown photo).
+   */
+  private async assertPhotoFree(photoFileId: string, visitorId: string | null): Promise<void> {
+    const [visitor, visit] = await Promise.all([
+      this.db.client.visitor.findFirst({
+        where: { photoFileId, ...(visitorId ? { id: { not: visitorId } } : {}) },
+        select: { id: true },
+      }),
+      this.db.client.visit.findFirst({
+        where: { photoFileId, ...(visitorId ? { visitorId: { not: visitorId } } : {}) },
+        select: { id: true },
+      }),
+    ]);
+    if (visitor || visit) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        'PHOTO_NOT_FOUND',
+        'This photo belongs to another visitor. Take the photo again.',
+      );
+    }
+  }
+
   /** After commit: `invite.updated` for the invite of an arrival (ids only). */
   private notifyInvite(refresh: InviteRefresh | null): void {
     if (refresh) this.events.inviteUpdated(RequestContext.requireTenantId(), refresh);
@@ -763,9 +838,10 @@ export class VisitsService implements OnModuleInit {
 
   /**
    * Creates or refreshes the visitor row (repeat-visitor auto-fill), matched on the configured
-   * identifier; a changed contact mobile is updated on the existing visitor.
+   * identifier; a changed contact mobile is updated on the existing visitor. The visit itself is
+   * counted in {@link admissionData}, only once the visitor is admitted.
    *
-   * @param countVisit - false for a BLOCKED attempt: no visit count, profile or last-host update.
+   * @param args - `remember` false (a BLOCKED attempt): no profile or last type / host update.
    * @returns The visitor id.
    */
   private async upsertVisitor(
@@ -779,78 +855,91 @@ export class VisitsService implements OnModuleInit {
       typeCode: string;
       hostId: string;
       profileData: Record<string, unknown>;
-      now: Date;
-      countVisit: boolean;
+      remember: boolean;
     },
   ): Promise<{ id: string }> {
     const tenantId = RequestContext.requireTenantId();
-    const existing = await tx.visitor.findFirst({
-      where: {
-        identifierType: args.identifier.type,
-        identifierValue: args.identifier.value,
-      },
-      select: { id: true, profile: true },
-    });
-    const visitUpdate = args.countVisit
-      ? {
-          lastVisitAt: args.now,
-          lastVisitorTypeId: args.typeId,
-          lastHostEmployeeId: args.hostId,
-        }
-      : {};
-    if (existing) {
-      const profile = { ...((existing.profile ?? {}) as Record<string, unknown>) };
-      if (args.countVisit) profile[args.typeCode] = args.profileData;
-      await tx.visitor.update({
-        where: { id: existing.id },
-        data: {
-          fullName: args.fullName,
-          mobile: args.mobile,
-          identifierDisplay: args.identifier.display,
-          ...(args.photoFileId ? { photoFileId: args.photoFileId } : {}),
-          ...visitUpdate,
-          ...(args.countVisit
-            ? { visitCount: { increment: 1 }, profile: profile as Prisma.InputJsonValue }
-            : {}),
+    const find = () =>
+      tx.visitor.findFirst({
+        where: {
+          identifierType: args.identifier.type,
+          identifierValue: args.identifier.value,
         },
+        select: { id: true, profile: true },
       });
-      return { id: existing.id };
+    const lastUsed = args.remember
+      ? { lastVisitorTypeId: args.typeId, lastHostEmployeeId: args.hostId }
+      : {};
+    let existing = await find();
+    if (!existing) {
+      const id = uuidv7();
+      // skipDuplicates: two gates may register the same new visitor at the same moment. The
+      // second insert waits for the first transaction and then writes nothing, so the check-in
+      // goes on with the row the other gate saved (a unique violation would abort it: 500).
+      const { count } = await tx.visitor.createMany({
+        data: [
+          {
+            id,
+            tenantId,
+            mobile: args.mobile,
+            identifierType: args.identifier.type,
+            identifierValue: args.identifier.value,
+            identifierDisplay: args.identifier.display,
+            fullName: args.fullName,
+            photoFileId: args.photoFileId,
+            visitCount: 0,
+            profile: (args.remember
+              ? { [args.typeCode]: args.profileData }
+              : {}) as Prisma.InputJsonValue,
+            ...lastUsed,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      if (count === 1) return { id };
+      existing = await find();
+      if (!existing) throw new Error('Visitor was neither created nor found');
     }
-    const id = uuidv7();
-    await tx.visitor.create({
+    const profile = { ...((existing.profile ?? {}) as Record<string, unknown>) };
+    if (args.remember) profile[args.typeCode] = args.profileData;
+    await tx.visitor.update({
+      where: { id: existing.id },
       data: {
-        id,
-        tenantId,
-        mobile: args.mobile,
-        identifierType: args.identifier.type,
-        identifierValue: args.identifier.value,
-        identifierDisplay: args.identifier.display,
         fullName: args.fullName,
-        photoFileId: args.photoFileId,
-        visitCount: args.countVisit ? 1 : 0,
-        profile: (args.countVisit
-          ? { [args.typeCode]: args.profileData }
-          : {}) as Prisma.InputJsonValue,
-        ...visitUpdate,
+        mobile: args.mobile,
+        identifierDisplay: args.identifier.display,
+        ...(args.photoFileId ? { photoFileId: args.photoFileId } : {}),
+        ...lastUsed,
+        ...(args.remember ? { profile: profile as Prisma.InputJsonValue } : {}),
       },
     });
-    return { id };
+    return { id: existing.id };
   }
 
   /**
-   * The columns set when a visitor is admitted: badge number, QR token, times.
+   * The columns set when a visitor is admitted: badge number, QR token, times. Also counts the
+   * visit for the visitor: a request that was rejected, blocked, expired or is still waiting is
+   * not a visit, and must not make somebody a "repeat visitor" for `autoApproveIf`.
    *
    * @param site               - Visit site (code + timezone for the badge number).
+   * @param visitorId          - The visitor being admitted.
    * @param maxDurationMinutes - Maximum stay (expected check-out); null = no limit.
    * @param now                - Check-in time.
    * @returns Column values for the visit.
+   * @sideeffect `visitors.visit_count` + 1 and `last_visit_at` in the caller's transaction, so
+   *             a lost race (INVALID_STATE) rolls the count back too.
    */
   private async admissionData(
     tx: Tx,
     site: SiteInfo,
+    visitorId: string,
     maxDurationMinutes: number | null,
     now: Date,
   ): Promise<{ badgeNo: string; qrToken: string; checkInAt: Date; expectedOutAt: Date | null }> {
+    await tx.visitor.update({
+      where: { id: visitorId },
+      data: { visitCount: { increment: 1 }, lastVisitAt: now },
+    });
     const badgeNo = await this.nextBadgeNo(tx, site, now);
     return {
       badgeNo,
@@ -929,7 +1018,9 @@ export class VisitsService implements OnModuleInit {
   /**
    * Checks a visitor out by badge QR or visit id. A QR lookup only matches CHECKED_IN visits, so
    * a badge can't be used twice (a second scan answers 404); the token itself is kept for the
-   * undo window.
+   * undo window. A check-out sent from the offline queue (it carries `clientCheckedOutAt`) whose
+   * badge was meanwhile checked out answers 409 INVALID_STATE instead: the queue treats that as
+   * "already done", while a 404 told the guard the badge was unknown.
    *
    * @param body - `{ qrToken }` or `{ visitId }`, optional `clientCheckedOutAt` (offline queue).
    * @returns The checked-out visit.
@@ -957,7 +1048,15 @@ export class VisitsService implements OnModuleInit {
         hostEmployeeId: true,
       },
     });
-    if (!visit) throw visitNotFound();
+    if (!visit) {
+      if (byQr && body.clientCheckedOutAt) {
+        const done = await this.db.client.visit.count({
+          where: { qrToken: body.qrToken, status: VisitStatus.CHECKED_OUT, ...siteWhere() },
+        });
+        if (done > 0) throw invalidState('This visitor has already been checked out.');
+      }
+      throw visitNotFound();
+    }
     const serverNow = new Date();
     const maxHours = await this.config.resolve('visit.offlineCheckoutMaxHours', {
       siteId: visit.siteId,
@@ -970,7 +1069,7 @@ export class VisitsService implements OnModuleInit {
       maxHours,
     });
     const now = time.at;
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await this.transition(
         tx,
         visit,
@@ -1056,7 +1155,7 @@ export class VisitsService implements OnModuleInit {
         'This check-out can no longer be undone. Check the visitor in again instead.',
       );
     }
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await this.chain.lockVisit(tx, visit.id);
       const { count } = await tx.visit.updateMany({
         where: { id: visit.id, status: VisitStatus.CHECKED_OUT },
@@ -1174,7 +1273,7 @@ export class VisitsService implements OnModuleInit {
     if (visit.status !== VisitStatus.CHECKED_IN)
       throw invalidState('You can only confirm the meeting while the visitor is inside.');
     const now = new Date();
-    const marked = await this.db.client.$transaction(async (tx) => {
+    const marked = await this.db.write(async (tx) => {
       // Optimistic: a check-out (or a second tap) between the read and this write wins.
       const { count } = await tx.visit.updateMany({
         where: { id: visit.id, status: VisitStatus.CHECKED_IN, hostMetAt: null },
@@ -1217,7 +1316,10 @@ export class VisitsService implements OnModuleInit {
    * @throws AppException 404 VISIT_NOT_FOUND (also outside the user's sites), 409 INVALID_STATE,
    *         400 INVALID_EXPECTED_OUT / VALIDATION_FAILED.
    * @sideeffect Audit `VISIT.EDITED` (entity Visit, so it shows on the visit timeline) with the
-   *             reason; nothing is written when nothing changed.
+   *             reason; nothing is written when nothing changed. A corrected ID number that is on
+   *             the watchlist: audit `WATCHLIST.MATCHED` (via EDIT) and WATCHLIST_HIT routed in
+   *             the same transaction. The visit itself is not ended: the visitor is already here,
+   *             so the supervisor who gets the alert decides what to do.
    */
   async edit(id: string, body: EditVisit): Promise<VisitDetail> {
     const visit = await this.db.client.visit.findFirst({
@@ -1248,11 +1350,17 @@ export class VisitsService implements OnModuleInit {
       (raw) => hashIdNumber(this.env.ID_HASH_KEY, raw),
       context,
     );
-    // TODO(step-4): when the edit sets a new ID hash, re-run the watchlist check and alert the
-    // supervisor on a BLOCK match (ADR-026); today only check-in and lookup match.
+    // A new ID number gets the same watchlist check as at check-in (ADR-026). Only the ID: the
+    // mobile was already checked and cannot be edited here.
+    const newIdHash =
+      plan.data.idNumberHash && plan.data.idNumberHash !== visit.idNumberHash
+        ? plan.data.idNumberHash
+        : null;
+    const hit = newIdHash ? await this.visitors.watchlistMatch(null, newIdHash) : null;
+    const now = new Date();
     if (plan.changes.length > 0) {
       const { customData, ...columns } = plan.data;
-      await this.db.client.$transaction(async (tx) => {
+      await this.db.write(async (tx) => {
         // Optimistic lock: a check-out or decision between our read and this write wins, and
         // the edit is refused instead of silently editing a closed visit.
         const { count } = await tx.visit.updateMany({
@@ -1273,8 +1381,25 @@ export class VisitsService implements OnModuleInit {
           reason: body.reason,
           meta: { status: visit.status, formVersion: visit.formVersion.version },
         });
+        if (hit) {
+          await this.audit.record(tx, {
+            action: 'WATCHLIST.MATCHED',
+            entity: 'Visit',
+            entityId: visit.id,
+            entityLabel: visitAuditLabel(visit.badgeNo),
+            meta: { action: hit.action, watchlistEntryId: hit.id, via: 'EDIT' },
+          });
+          await this.router.dispatch(
+            tx,
+            'WATCHLIST_HIT',
+            // Own step key: the alert of the check-in must not swallow this one as a duplicate.
+            { ...ctxOf(visit), stepKey: `edit-${now.getTime()}` },
+            now,
+          );
+        }
       });
       this.notify(visit, visit.status as VisitStatus);
+      if (hit) this.sender.kick();
     }
     return this.loadDetail(visit.id);
   }
@@ -1307,11 +1432,10 @@ export class VisitsService implements OnModuleInit {
       throw invalidState('Only a visit waiting for approval can be admitted this way.');
     const supervisor = principal.permissions.has('visit.override');
     if (!supervisor) {
-      const [open, total] = await Promise.all([
-        this.db.client.approval.count({ where: { visitId: id, status: 'PENDING' } }),
-        this.db.client.approval.count({ where: { visitId: id } }),
-      ]);
-      if (open > 0 || total === 0) {
+      const open = await this.db.client.approval.count({
+        where: { visitId: id, status: 'PENDING' },
+      });
+      if (open > 0) {
         throw new AppException(
           HttpStatus.FORBIDDEN,
           ErrorCode.FORBIDDEN,
@@ -1320,6 +1444,7 @@ export class VisitsService implements OnModuleInit {
       }
       // "No open rows" alone is not enough: a WAIT chain whose last step found no approver also
       // has none, and the policy author chose WAIT (a supervisor decides), not a guard override.
+      // loadChain also knows the chain of a visit whose steps all had no approver (no rows).
       const chain = await this.chain.loadChain(this.db.client, visit.id, visit.siteId);
       if (chain?.onFinalTimeout !== 'GUARD_OVERRIDE') {
         throw new AppException(
@@ -1335,10 +1460,19 @@ export class VisitsService implements OnModuleInit {
       visit.siteId,
       ctx.gateId ?? visit.checkInGateId,
     );
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await this.chain.lockVisit(tx, visit.id);
       const cancelled = await this.chain.closeOpen(tx, visit.id, 'CANCELLED', now);
       await this.chain.cancelTimers(tx, visit.id);
+      // Before the first audit record: a check-in locks the visitor and the badge counter first
+      // and the audit chain second, and the same order here avoids a deadlock with it.
+      const admission = await this.admissionData(
+        tx,
+        visit.site,
+        visit.visitorId,
+        flags.maxDurationMinutes,
+        now,
+      );
       if (cancelled > 0) {
         await this.audit.record(tx, {
           action: 'APPROVAL.CANCELLED',
@@ -1348,7 +1482,6 @@ export class VisitsService implements OnModuleInit {
           meta: { cause: 'OVERRIDE', rows: cancelled },
         });
       }
-      const admission = await this.admissionData(tx, visit.site, flags.maxDurationMinutes, now);
       const label = visitAuditLabel(admission.badgeNo);
       await this.transition(
         tx,
@@ -1400,23 +1533,20 @@ export class VisitsService implements OnModuleInit {
     return me?.employeeId ?? null;
   }
 
-  /** The caller as an approver (user, employee, role). */
-  private async approverMe(): Promise<{
-    userId: string;
-    employeeId: string | null;
-    roleCode: string;
-  }> {
+  /** The caller as an approver (user, employee, role, sites for role steps). */
+  private async approverMe(): Promise<ApproverIdentity> {
     const principal = requirePrincipal();
     return {
       userId: principal.userId,
       employeeId: await this.myEmployeeId(),
       roleCode: principal.roleCode,
+      siteIds: visibleSiteIds(),
     };
   }
 
   /**
    * `GET /approvals/mine`: visits with an open step the caller may decide (as host / manager,
-   * by role or by name).
+   * by name, or by role at one of the caller's sites).
    *
    * @returns Oldest request first (no QR tokens: approvers don't print badges).
    */
@@ -1424,7 +1554,11 @@ export class VisitsService implements OnModuleInit {
     const me = await this.approverMe();
     const mine: Prisma.ApprovalWhereInput[] = [
       { approverType: 'USER', approverUserId: me.userId },
-      { approverType: 'ROLE', approverRoleCode: me.roleCode },
+      {
+        approverType: 'ROLE',
+        approverRoleCode: me.roleCode,
+        ...(me.siteIds === null ? {} : { visit: { siteId: { in: [...me.siteIds] } } }),
+      },
     ];
     if (me.employeeId)
       mine.push({
@@ -1471,7 +1605,7 @@ export class VisitsService implements OnModuleInit {
     const rows = await this.db.client.approval.findMany({ where: { visitId } });
     const related =
       (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) ||
-      rows.some((r) => canDecideRow(r, me));
+      rows.some((r) => canDecideRow(r, me, visit.siteId));
     if (!related) throw visitNotFound();
     if (visit.status !== VisitStatus.PENDING_APPROVAL)
       throw invalidState('This visit has already been decided.');
@@ -1481,13 +1615,15 @@ export class VisitsService implements OnModuleInit {
     const flags = await this.visitFlags(visit.visitorType, visit.siteId, visit.checkInGateId);
     const after = new AfterCommit();
     let status: VisitStatus = VisitStatus.PENDING_APPROVAL;
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
+      after.clear();
+      status = VisitStatus.PENDING_APPROVAL;
       await this.chain.lockVisit(tx, visitId);
       const pending = await tx.approval.findMany({
         where: { visitId, status: 'PENDING' },
         orderBy: [{ stepIndex: 'asc' }, { createdAt: 'asc' }],
       });
-      const row = pending.find((r) => canDecideRow(r, me));
+      const row = pending.find((r) => canDecideRow(r, me, visit.siteId));
       if (!row) {
         if (pending.length === 0) throw invalidState('This visit has already been decided.');
         throw new AppException(
@@ -1558,7 +1694,13 @@ export class VisitsService implements OnModuleInit {
         );
         return;
       }
-      const admission = await this.admissionData(tx, visit.site, flags.maxDurationMinutes, now);
+      const admission = await this.admissionData(
+        tx,
+        visit.site,
+        visit.visitorId,
+        flags.maxDurationMinutes,
+        now,
+      );
       const label = visitAuditLabel(admission.badgeNo);
       await this.transition(tx, visit, VisitStatus.CHECKED_IN, admission, [
         {
@@ -1678,7 +1820,13 @@ export class VisitsService implements OnModuleInit {
       return VisitStatus.REJECTED;
     }
     const flags = await this.visitFlags(row.visitorType, row.siteId, row.checkInGateId);
-    const admission = await this.admissionData(tx, row.site, flags.maxDurationMinutes, now);
+    const admission = await this.admissionData(
+      tx,
+      row.site,
+      row.visitorId,
+      flags.maxDurationMinutes,
+      now,
+    );
     const admitted = visitAuditLabel(admission.badgeNo);
     await this.transition(tx, row, VisitStatus.CHECKED_IN, admission, [
       {
@@ -1726,7 +1874,10 @@ export class VisitsService implements OnModuleInit {
       hostEmployeeId: string;
       status: VisitStatus;
     } | null = null;
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
+      after.clear();
+      result = { skipped: 'NOT_PENDING' };
+      notifyTarget = null;
       await this.chain.lockVisit(tx, visitId);
       const visit = await tx.visit.findFirst({
         where: { id: visitId },
@@ -1783,6 +1934,99 @@ export class VisitsService implements OnModuleInit {
   }
 
   /**
+   * PENDING_EXPIRY (every 5 minutes): requests nobody answered by the end of the site's day
+   * become EXPIRED, so yesterday's visitors do not stay on the gate's waiting list for ever.
+   * A request made shortly before midnight still gets 60 minutes. Idempotent:
+   * each visit is locked and re-checked in its own transaction, so a decision taken at the same
+   * moment wins or gets 409 INVALID_STATE, and a second run changes nothing.
+   *
+   * @param now - Tick time.
+   * @returns `{ expired }`, plus `failed` when a visit could not be closed (counts only).
+   * @sideeffect Open approval rows CANCELLED, timers and ladders cancelled, audit
+   *             `VISIT.PENDING_EXPIRED` (SYSTEM actor) per visit; SSE `visit.updated` to the gate,
+   *             the host and the approvers after the commit. Nobody is notified.
+   */
+  async expirePending(now: Date): Promise<Record<string, unknown>> {
+    const sites = await this.db.client.site.findMany({ select: { id: true, timezone: true } });
+    let expired = 0;
+    let failed = 0;
+    for (const site of sites) {
+      if (!(await this.config.resolve('visit.expirePendingAtDayEnd', { siteId: site.id }))) continue;
+      const before = pendingExpiryCutoff(now, site.timezone);
+      let cursor: string | undefined;
+      // Paging by id: a visit that cannot be closed is passed over instead of being read again
+      // and again, so it never holds up the ones after it.
+      for (let seen = 0; seen < EXPIRE_MAX_PER_SITE; seen += EXPIRE_BATCH) {
+        const page = await this.db.client.visit.findMany({
+          where: {
+            siteId: site.id,
+            status: VisitStatus.PENDING_APPROVAL,
+            approvalRequestedAt: { lt: before },
+            ...(cursor ? { id: { gt: cursor } } : {}),
+          },
+          select: { id: true, siteId: true, hostEmployeeId: true },
+          orderBy: { id: 'asc' },
+          take: EXPIRE_BATCH,
+        });
+        for (const visit of page) {
+          try {
+            if (await this.expireOne(visit, before, now)) expired += 1;
+          } catch (err) {
+            failed += 1;
+            this.logger.warn(`Could not expire visit ${visit.id}: ${(err as Error).name}`);
+          }
+        }
+        cursor = page.at(-1)?.id;
+        if (page.length < EXPIRE_BATCH) break;
+      }
+    }
+    return { expired, ...(failed > 0 ? { failed } : {}) };
+  }
+
+  /**
+   * Expires one waiting visit.
+   *
+   * @returns false when it was decided or closed in the meantime.
+   */
+  private async expireOne(
+    visit: { id: string; siteId: string; hostEmployeeId: string },
+    before: Date,
+    now: Date,
+  ): Promise<boolean> {
+    let approvers: { employeeIds: string[]; userIds: string[] } | null = null;
+    await this.db.write(async (tx) => {
+      approvers = null;
+      await this.chain.lockVisit(tx, visit.id);
+      const row = await tx.visit.findFirst({
+        where: { id: visit.id, status: VisitStatus.PENDING_APPROVAL },
+        select: { id: true, status: true, approvalRequestedAt: true },
+      });
+      if (!row?.approvalRequestedAt || row.approvalRequestedAt >= before) return;
+      const asked = await this.chain.openApprovers(tx, visit);
+      const cancelled = await this.chain.closeOpen(tx, visit.id, 'CANCELLED', now);
+      await this.chain.cancelTimers(tx, visit.id);
+      await this.transition(tx, row, VisitStatus.EXPIRED, {}, [
+        {
+          action: 'VISIT.PENDING_EXPIRED',
+          entity: 'Visit',
+          entityId: visit.id,
+          entityLabel: visitAuditLabel(null),
+          meta: {
+            requestedAt: row.approvalRequestedAt.toISOString(),
+            waitedMinutes: Math.floor((now.getTime() - row.approvalRequestedAt.getTime()) / 60_000),
+            approvalsCancelled: cancelled,
+          },
+        },
+      ]);
+      approvers = asked;
+    });
+    const asked = approvers as { employeeIds: string[]; userIds: string[] } | null;
+    if (!asked) return false;
+    this.notify(visit, VisitStatus.EXPIRED, asked);
+    return true;
+  }
+
+  /**
    * `GET /approvals/visit/:visitId`: the chain of one visit, for its approvers and for users
    * who can view the visit (gate countdown, "who is it waiting for").
    *
@@ -1808,7 +2052,7 @@ export class VisitsService implements OnModuleInit {
       principal.permissions.has('visit.view') && (sites === null || sites.includes(visit.siteId));
     const related =
       (me.employeeId !== null && visit.hostEmployeeId === me.employeeId) ||
-      rows.some((r) => canDecideRow(r, me));
+      rows.some((r) => canDecideRow(r, me, visit.siteId));
     if (!canView && !related) throw visitNotFound();
     const chain = await this.chain.loadChain(this.db.client, visitId, visit.siteId);
     const pending = visit.status === VisitStatus.PENDING_APPROVAL;
@@ -1827,7 +2071,7 @@ export class VisitsService implements OnModuleInit {
         pending &&
         r.status === 'PENDING' &&
         principal.permissions.has('approval.decide') &&
-        canDecideRow(r, me),
+        canDecideRow(r, me, visit.siteId),
     }));
     return {
       visitId,
@@ -1837,7 +2081,7 @@ export class VisitsService implements OnModuleInit {
       guardMayAdmit:
         pending &&
         chain?.onFinalTimeout === 'GUARD_OVERRIDE' &&
-        rows.length > 0 &&
+        // No rows at all = no step had anybody to ask, which is just as final.
         rows.every((r) => r.status !== 'PENDING'),
       steps,
     };
@@ -2042,6 +2286,7 @@ export class VisitsService implements OnModuleInit {
     if (!row) throw visitNotFound();
     const [summary] = await this.toSummaries([row]);
     if (!summary) throw visitNotFound();
+    const atGate = requirePrincipal().permissions.has('visit.checkin');
     return {
       ...summary,
       customData: (row.customData ?? {}) as Record<string, unknown>,
@@ -2061,7 +2306,17 @@ export class VisitsService implements OnModuleInit {
       checkoutUndoUntil: await this.undoUntil(row),
       overrideReason: row.overrideReason,
       // Full number only for gate users (the "Call host" button); lists keep it masked.
-      hostPhone: requirePrincipal().permissions.has('visit.checkin') ? row.host.phone : null,
+      hostPhone: atGate ? row.host.phone : null,
+      // What the pass prints (ADR-072). Only while there is a pass: the full number of a past
+      // visitor must not reach a guard's device.
+      ...(atGate && row.status === VisitStatus.CHECKED_IN
+        ? {
+            passMobile: passMobileText(
+              row.visitor.mobile,
+              await this.config.resolve('badge.mobileDisplay', { siteId: row.siteId }),
+            ),
+          }
+        : {}),
     };
   }
 

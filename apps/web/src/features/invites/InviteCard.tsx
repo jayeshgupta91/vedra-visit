@@ -48,6 +48,7 @@ import {
   toIso,
   VISITOR_STATE_TAG,
 } from './inviteFormat';
+import { useFormInProgress, useUnsavedChanges } from '@/pwa/busy';
 
 /** Props of {@link InviteCard}. */
 export interface InviteCardProps {
@@ -77,6 +78,7 @@ function EditInviteModal({ invite, onClose }: { invite: Invite; onClose: () => v
   const [note, setNote] = useState(invite.note ?? '');
   const [gateId, setGateId] = useState<string | undefined>(invite.gate?.id);
   const [messageApi, holder] = message.useMessage();
+  useUnsavedChanges([date, fromTime, toTime, anyTime, purpose, note, gateId ?? null]);
 
   const expectedFrom = toIso(date, anyTime ? INVITE_ALL_DAY_FROM : fromTime);
   const expectedTo = anyTime
@@ -226,6 +228,7 @@ function CancelModal({
 }) {
   const t = useLabels();
   const [reason, setReason] = useState('');
+  useFormInProgress(reason !== '');
   return (
     <Modal
       open

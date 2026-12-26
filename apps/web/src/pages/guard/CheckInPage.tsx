@@ -61,7 +61,7 @@ export default function CheckInPage() {
   const types: readonly VisitorType[] = typesQuery.data ?? [];
 
   if (inviteId && !snapshot) {
-    if (expected.isError) {
+    if (expected.isError && !expected.data) {
       return (
         <ErrorState
           error={expected.error}
@@ -97,7 +97,8 @@ export default function CheckInPage() {
       </div>
     );
   }
-  if (typesQuery.isError) {
+  // Only without data: a failed background refetch must not throw away a check-in in progress.
+  if (typesQuery.isError && !typesQuery.data) {
     return (
       <ErrorState
         error={typesQuery.error}

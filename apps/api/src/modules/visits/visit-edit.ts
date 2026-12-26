@@ -15,8 +15,10 @@
  *     against the visit's OWN form version (`buildCustomDataSchema`), so a later form change can't
  *     make an old visit uneditable or accept fields it never had. Sensitive `id_number` answers
  *     are stored masked: a value equal to the stored masked one (the edit form echoes it) means
- *     "unchanged"; a different value is a new ID, stored masked, and when it is the visit's first
- *     ID field its HMAC replaces `visits.id_number_hash` (watchlist matching).
+ *     "unchanged" and is not checked against the field's pattern or length again (it was, when it
+ *     was captured; the masked text could not match); a different value is a new ID, stored
+ *     masked, and when it is the visit's first ID field its HMAC replaces
+ *     `visits.id_number_hash` (VisitsService.edit then repeats the watchlist check).
  *   - Audit `changes` (CLAUDE.md rule 5): `purpose` and every `customData.<key>` appear as
  *     `"[changed]"`; only `expectedOutAt` is recorded with its from → to values (a time, not
  *     personal data).
@@ -29,6 +31,7 @@ import {
   type FormRuleContext,
   VisitStatus,
   buildCustomDataSchema,
+  definitionForStoredAnswers,
 } from '@entrygate/shared';
 import { AppException, ValidationFailedException } from '../../common/errors/app.exception.js';
 import { maskIdNumber } from '../../common/privacy/pii.js';
@@ -112,7 +115,17 @@ export function planCustomDataEdit(
   context: FormRuleContext = {},
 ): CustomDataEditPlan {
   const merged = { ...stored, ...incoming };
-  const parsed = buildCustomDataSchema(definition, context).safeParse(merged);
+  const isUnchanged = (key: string) => !(key in incoming) || incoming[key] === stored[key];
+  // Only stored texts are masked; anything else is checked by the field's own rules as before.
+  const unchangedKeys = new Set(
+    definition.fields
+      .map((f) => f.key)
+      .filter((key) => typeof stored[key] === 'string' && isUnchanged(key)),
+  );
+  const parsed = buildCustomDataSchema(
+    definitionForStoredAnswers(definition, unchangedKeys),
+    context,
+  ).safeParse(merged);
   if (!parsed.success) {
     throw new ValidationFailedException(
       toValidationIssues(parsed.error.issues).map((i) => ({
@@ -132,8 +145,7 @@ export function planCustomDataEdit(
     // Optional fields arrive as '' or null from the form: store nothing for them.
     if (isBlank(value)) continue;
     if (field.sensitive === 'id_number' && typeof value === 'string') {
-      const isNew = field.key in incoming && incoming[field.key] !== stored[field.key];
-      if (isNew) {
+      if (!isUnchanged(field.key)) {
         const masked = maskIdNumber(value);
         customData[field.key] = masked;
         if (!firstIdSeen) idNumber = { key: field.key, masked, hash: hashId(value) };

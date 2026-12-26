@@ -12,6 +12,20 @@
 | **Last updated** | 2026-12-22 (phone logouts fixed: lost refresh answer no longer counts as token theft, ADR-058, deployed 20:08; check-in number finds the person's invite, ADR-056; host shares a day's visitor list as PDF, ADR-055, no file for an empty day; invite card fixes: created-by, drawer spacing, people counts. Committed `efee326` (not pushed) and DEPLOYED to https://visit.vedratech.com 2026-12-22 16:32, release 20261222163213, no migration, health ok) |
 | **Goal** | Working MVP demo for the client (SYSTEM_DESIGN §16, step 7) |
 
+## ▶ CURRENT WORK 2026-12-26 (local only, uncommitted; deploy only when the owner says so)
+
+1. **DONE locally: fixes from the full code/security review** that do not change how people work.
+2. **DONE locally: pending visits expire** at the end of the site's day (status `EXPIRED`, setting `visit.expirePendingAtDayEnd`, default on) and **role approvers + visitor photos limited to the user's own sites**. ADR-067 to 071.
+3. **DONE locally: Reports step 1**: the visitor register on the Reports screen with search, filters and paging.
+4. **Pass options (ADR-072, ADR-073): LIVE since 2026-12-26, release `20261226153800` (git `f865ecc`), no migration. Checked after the deploy: health ok, defaults masked + off, a live pass still masked. Rollback: `20261226124532`.** Built on branch `feature/pass-mobile-display` (work tree `../vedra-visit-pass-mobile`, commit `f865ecc`, from `3218cf8` = the version that was live). The same change is in this tree, uncommitted; merge the branch before committing this tree, or drop one of the two.
+5. Later, not approved to build: more reports (rejected/blocked/expired, overstayed, frequent, no-shows), report PDF/print, stricter mobile search for guards, change-password screen, badge edit conflict warning.
+
+Browser tests of items 1-3: 48 of 52 passed in the full run, the 3 audit tests that were skipped passed afterwards; `two-tabs` failed only because the dev API restarted during it (it passes alone).
+
+**Before deploying items 1-3:** the first `PENDING_EXPIRY` run closes older waiting visits; head-office role approvers need all their sites on their account (check on live first); custom roles with `user.manage` can no longer give rights they don't have.
+
+The demo tenant on live stays as it is: the customer uses it, and the owner disables it after creating the customer's own.
+
 ## 🎯 CLIENT DEMO: 2026-12-18 at 13:00. The DEMO TRACK has priority
 
 Follow **[DEMO_PLAN.md](DEMO_PLAN.md)** (demo story, waves D0–D4, API contract, simplifications). Shared contracts for the demo are in `packages/shared/src/contracts/forms.ts` + `visits.ts`. Demo-ready cut-off: 10:00 on 2026-12-18 (user rehearsal). ROADMAP Step 2+ resumes after the demo.

@@ -24,6 +24,12 @@
  * when sessions end). Audit `changes` hold field names plus non-personal values (role code, site
  * count, active flag, sign-in flag); names, emails and phones appear only as `"[changed]"`.
  *
+ * No escalation (same rule as the roles editor, ADR-027): `user.manage` alone does not let a
+ * custom role give, or change a user who has, a role with permissions the caller lacks (403
+ * CANNOT_GRANT_PERMISSION), nor add sites to the caller's own account (403 FORBIDDEN); both are
+ * recorded as denied `SECURITY.PERMISSION_DENIED`. ADMIN is not limited. The last active ADMIN
+ * can be neither demoted nor deactivated (409 LAST_ACTIVE_ADMIN).
+ *
  * Secrets: argon2id with the auth module's parameters (PasswordHasher), hashed before the
  * transaction opens so the slow hash does not hold the audit chain lock. A password reset or a
  * deactivation revokes the user's sessions; an admin acting on their own account keeps the
@@ -35,6 +41,7 @@ import {
   type AdminUser,
   type AdminUserQuery,
   type CreateAdminUser,
+  ErrorCode,
   RoleCode,
   type RoleOption,
   type SiteOption,
@@ -54,10 +61,13 @@ import { isLocked } from '../auth/lockout.js';
 import { ConfigService } from '../config/config.service.js';
 import { userAuditLabel } from '../users/users.service.js';
 import {
+  EscalationDenied,
   assertAssignableRole,
   assertEmailFree,
   assertEmployeeCodeFree,
+  assertNotLastAdmin,
   assertPhoneFree,
+  assertRoleWithinReach,
   assertSitesExist,
   cannotModifySelf,
   concurrentSaveConflict,
@@ -72,6 +82,7 @@ import {
   planPasswordLogin,
   receivesVisitors,
   userAuditSnapshot,
+  widensOwnSites,
   wouldCreateManagerCycle,
 } from './people-rules.js';
 
@@ -256,7 +267,7 @@ export class UsersAdminService {
    * @param body - Validated body.
    * @returns The new user.
    * @throws 400 ROLE_NOT_ASSIGNABLE / SITE_NOT_FOUND / MANAGER_NOT_FOUND / LOGIN_METHOD_REQUIRED
-   *         / VALIDATION_FAILED (password policy), 409 EMAIL_TAKEN / PHONE_TAKEN /
+   *         / VALIDATION_FAILED (password policy), 403 CANNOT_GRANT_PERMISSION (role), 409 EMAIL_TAKEN / PHONE_TAKEN /
    *         EMPLOYEE_CODE_TAKEN.
    * @sideeffect Audit `ADMIN.USER_CREATED` (+ `ADMIN.EMPLOYEE_CREATED` for a host).
    */
@@ -266,7 +277,7 @@ export class UsersAdminService {
     const tenantId = RequestContext.requireTenantId();
     const id = uuidv7();
     await this.inTransaction(async (tx) => {
-      const role = await assertAssignableRole(tx, body.roleId);
+      const role = await this.grantableRole(tx, body.roleId);
       const siteIds = await assertSitesExist(tx, body.siteIds);
       const email = body.email ?? null;
       const phone = body.phone ?? null;
@@ -308,8 +319,9 @@ export class UsersAdminService {
    * @param id   - User id.
    * @param body - Validated body.
    * @returns The updated user.
-   * @throws 404 USER_NOT_FOUND, 409 CANNOT_MODIFY_SELF (own role), 400 ROLE_NOT_ASSIGNABLE /
-   *         SITE_NOT_FOUND / MANAGER_NOT_FOUND / MANAGER_CYCLE / LOGIN_METHOD_REQUIRED,
+   * @throws 404 USER_NOT_FOUND, 403 CANNOT_GRANT_PERMISSION (the user's or the new role outranks
+   *         the caller) / FORBIDDEN (more sites for oneself), 409 CANNOT_MODIFY_SELF (own role) /
+   *         LAST_ACTIVE_ADMIN, 400 ROLE_NOT_ASSIGNABLE / SITE_NOT_FOUND / MANAGER_NOT_FOUND / MANAGER_CYCLE / LOGIN_METHOD_REQUIRED,
    *         409 EMAIL_TAKEN / PHONE_TAKEN / EMPLOYEE_CODE_TAKEN.
    * @sideeffect Audit `ADMIN.USER_UPDATED` (nothing when nothing changed), `ADMIN.EMPLOYEE_*`
    *             for the host record, `AUTH.SESSION_REVOKED` when sign-in was lost.
@@ -317,13 +329,23 @@ export class UsersAdminService {
   async update(id: string, body: UpdateAdminUser): Promise<AdminUser> {
     const principal = requirePrincipal();
     await this.inTransaction(async (tx) => {
-      const current = await this.load(tx, id);
+      const current = await this.loadManageable(tx, id);
       if (body.roleId !== current.roleId && id === principal.userId) {
         throw cannotModifySelf('change the role of');
       }
       const role =
-        body.roleId === current.roleId ? current.role : await assertAssignableRole(tx, body.roleId);
+        body.roleId === current.roleId ? current.role : await this.grantableRole(tx, body.roleId);
+      if (current.isActive && isAdminRole(current.role) && !isAdminRole(role)) {
+        await assertNotLastAdmin(tx, id);
+      }
       const siteIds = await assertSitesExist(tx, body.siteIds);
+      if (widensOwnSites(principal, id, current.siteIds, siteIds)) {
+        throw new EscalationDenied(
+          ErrorCode.FORBIDDEN,
+          'You cannot add sites to your own account. Ask an administrator.',
+          { entity: 'User', entityId: id, entityLabel: userAuditLabel(current) },
+        );
+      }
       const email = body.email ?? null;
       const phone = body.phone ?? null;
       if (email && email !== current.email) await assertEmailFree(tx, email, id);
@@ -380,14 +402,15 @@ export class UsersAdminService {
    *
    * @param id       - User id.
    * @param password - New password (schema floor + `auth.password.minLength`).
-   * @throws 404 USER_NOT_FOUND, 400 PASSWORD_NEEDS_EMAIL (neither email nor mobile).
+   * @throws 404 USER_NOT_FOUND, 403 CANNOT_GRANT_PERMISSION (the user outranks the caller),
+   *         400 PASSWORD_NEEDS_EMAIL (neither email nor mobile).
    * @sideeffect Audit `ADMIN.USER_PASSWORD_RESET`; sessions revoked (`AUTH.SESSION_REVOKED`).
    */
   async resetPassword(id: string, password: string): Promise<void> {
     await this.assertPasswordPolicy(password);
     const hash = await this.hasher.hash(password);
     await this.inTransaction(async (tx) => {
-      const current = await this.load(tx, id);
+      const current = await this.loadManageable(tx, id);
       if (!current.email && !current.phone) {
         throw new AppException(
           HttpStatus.BAD_REQUEST,
@@ -427,14 +450,16 @@ export class UsersAdminService {
    * @param id       - User id.
    * @param isActive - Target state.
    * @returns The user.
-   * @throws 404 USER_NOT_FOUND, 409 CANNOT_MODIFY_SELF (own deactivation).
+   * @throws 404 USER_NOT_FOUND, 403 CANNOT_GRANT_PERMISSION (the user outranks the caller),
+   *         409 CANNOT_MODIFY_SELF (own deactivation) / LAST_ACTIVE_ADMIN.
    * @sideeffect Audit `ADMIN.USER_DEACTIVATED` / `ADMIN.USER_REACTIVATED` (+ `ADMIN.EMPLOYEE_*`).
    */
   async setActive(id: string, isActive: boolean): Promise<AdminUser> {
     if (!isActive && id === requirePrincipal().userId) throw cannotModifySelf('deactivate');
-    await this.db.client.$transaction(async (tx) => {
-      const current = await this.load(tx, id);
+    await this.inTransaction(async (tx) => {
+      const current = await this.loadManageable(tx, id);
       if (current.isActive === isActive) return;
+      if (!isActive && isAdminRole(current.role)) await assertNotLastAdmin(tx, id);
       await tx.user.update({ where: { id }, data: { isActive } });
       if (!isActive) await this.auth.revokeUserSessions(tx, id, 'USER_DEACTIVATED');
       await this.audit.record(tx, {
@@ -457,13 +482,13 @@ export class UsersAdminService {
    * `POST /admin/users/:id/unlock`: clears the failed-login counter and the lockout.
    *
    * @param id - User id.
-   * @throws 404 USER_NOT_FOUND.
+   * @throws 404 USER_NOT_FOUND, 403 CANNOT_GRANT_PERMISSION (the user outranks the caller).
    * @sideeffect Audit `ADMIN.USER_UNLOCKED` (also when the account was not locked: the admin
    *             action itself is worth recording).
    */
   async unlock(id: string): Promise<void> {
-    await this.db.client.$transaction(async (tx) => {
-      const current = await this.load(tx, id);
+    await this.inTransaction(async (tx) => {
+      const current = await this.loadManageable(tx, id);
       await tx.user.update({ where: { id }, data: { failedLoginCount: 0, lockedUntil: null } });
       await this.audit.record(tx, {
         action: 'ADMIN.USER_UNLOCKED',
@@ -608,12 +633,53 @@ export class UsersAdminService {
     return row;
   }
 
-  /** Runs a write transaction, turning a unique-index race into 409 CONFLICT. */
+  /**
+   * {@link load} for a change: the caller must hold every permission of the user's role.
+   *
+   * @throws AppException 404 USER_NOT_FOUND, 403 CANNOT_GRANT_PERMISSION.
+   */
+  private async loadManageable(tx: TenantTx, id: string): Promise<UserRow> {
+    const row = await this.load(tx, id);
+    await assertRoleWithinReach(
+      tx,
+      requirePrincipal(),
+      row.role.id,
+      { entity: 'User', entityId: id, entityLabel: userAuditLabel(row) },
+      'This user has permissions that you do not have. Ask an administrator to change the account.',
+    );
+    return row;
+  }
+
+  /**
+   * A role the caller may give to somebody.
+   *
+   * @throws AppException 400 ROLE_NOT_ASSIGNABLE, 403 CANNOT_GRANT_PERMISSION.
+   */
+  private async grantableRole(
+    tx: TenantTx,
+    roleId: string,
+  ): Promise<{ id: string; code: string; name: string }> {
+    const role = await assertAssignableRole(tx, roleId);
+    await assertRoleWithinReach(
+      tx,
+      requirePrincipal(),
+      role.id,
+      { entity: 'Role', entityId: role.id, entityLabel: `Role ${role.code}` },
+      'You can only give a role whose permissions you have yourself.',
+    );
+    return role;
+  }
+
+  /**
+   * Runs a write transaction, turning a unique-index race into 409 CONFLICT and recording a
+   * refused escalation (denied `SECURITY.PERMISSION_DENIED`) after the rollback.
+   */
   private async inTransaction(work: (tx: TenantTx) => Promise<void>): Promise<void> {
     try {
       await this.db.client.$transaction(work);
     } catch (err) {
       if (isUniqueViolation(err)) throw concurrentSaveConflict();
+      if (err instanceof EscalationDenied) await this.audit.recordOutcome(err.auditEvent());
       throw err;
     }
   }
@@ -625,6 +691,11 @@ export class UsersAdminService {
     });
     return new Map(sites.map((s) => [s.id, s]));
   }
+}
+
+/** Whether a role is the built-in ADMIN role. */
+function isAdminRole(role: { code: string }): boolean {
+  return role.code === RoleCode.ADMIN;
 }
 
 /**

@@ -3,12 +3,13 @@
  * @module web/features/admin7
  *
  * Saved reports on the Reports page (SYSTEM_DESIGN §11.4, ADR-034): pick a saved view to apply its
- * range, "Save this view" to keep the current filters under a name, and for a report the user may
+ * dates and filters, "Save this view" to keep the current ones under a name (never the search
+ * text, which is personal data), and for a report the user may
  * edit: update it with the current filters (asks first), rename it / change who sees it, or delete
  * it (asks first). Sharing: "Share with other report viewers" (`isShared`); "Everyone in the
  * organisation" (`tenantWide`) is offered only with `config.manage`. Name clashes, a report that
  * vanished and not-the-owner answers are shown in plain language.
- * Props: the page's current `view`, `valid` (dates OK) and `onApply`.
+ * Props: the page's current `view`, `valid` (dates OK), `searching` and `onApply`.
  * Governing permission: report.view (the page); tenant-wide needs config.manage.
  * Data: `/reports/saved`.
  */
@@ -33,14 +34,17 @@ import { errorLabelKey } from '@/api/errors';
 import { Can } from '@/auth/Can';
 import { useLabels } from '@/i18n/labels';
 import { definitionFromView, viewFromDefinition, type ReportView } from './savedReportModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link SavedReportsBar}. */
 export interface SavedReportsBarProps {
-  /** The page's current range and dates. */
+  /** The page's current range, dates and filters. */
   view: ReportView;
+  /** A search is typed: the dialogs say that it is not saved. */
+  searching?: boolean;
   /** False while the dates are invalid: saving is disabled. */
   valid: boolean;
-  /** Applies a saved report's range to the page. */
+  /** Applies a saved report's dates and filters to the page. */
   onApply: (view: ReportView) => void;
 }
 
@@ -48,7 +52,7 @@ export interface SavedReportsBarProps {
 type Dialog = { mode: 'create' } | { mode: 'edit'; report: SavedReport } | null;
 
 /** The saved reports controls. */
-export function SavedReportsBar({ view, valid, onApply }: SavedReportsBarProps) {
+export function SavedReportsBar({ view, valid, searching, onApply }: SavedReportsBarProps) {
   const t = useLabels();
   const query = useSavedReports();
   const save = useSaveReport();
@@ -62,6 +66,7 @@ export function SavedReportsBar({ view, valid, onApply }: SavedReportsBarProps) 
   const [messageApi, holder] = message.useMessage();
   const reports = query.data ?? [];
   const selected = reports.find((r) => r.id === selectedId);
+  useFormInProgress(dialog !== null && name !== (dialog.mode === 'edit' ? dialog.report.name : ''));
 
   const openDialog = (next: Dialog) => {
     setError(null);
@@ -169,6 +174,7 @@ export function SavedReportsBar({ view, valid, onApply }: SavedReportsBarProps) 
           <>
             <Popconfirm
               title={t('a7.reports.confirmUpdate', { name: selected.name })}
+              description={searching ? t('reports.searchNotSaved') : undefined}
               okText={t('a7.confirm')}
               cancelText={t('common.cancel')}
               onConfirm={() => updateWithCurrent(selected)}
@@ -229,6 +235,9 @@ export function SavedReportsBar({ view, valid, onApply }: SavedReportsBarProps) 
       >
         <Flex vertical gap={16}>
           {error !== null && <Alert type="error" showIcon title={t(errorLabelKey(error))} />}
+          {searching && dialog?.mode === 'create' && (
+            <Alert type="info" showIcon title={t('reports.searchNotSaved')} />
+          )}
           <label>
             <Typography.Text strong>{t('a7.reports.name')}</Typography.Text>
             <Input

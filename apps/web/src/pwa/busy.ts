@@ -5,9 +5,10 @@
  * Tracks whether the user is in the middle of a form. The "Update available" prompt only lets
  * the user reload when nothing is in progress, so a new version never throws away a half-filled
  * check-in (SYSTEM_DESIGN §9.2 "no forced reload mid check-in").
- * Forms (FlowRunner, DynamicForm, login) call `useFormInProgress(isDirty)`.
+ * The check-in runner, the editors and the dialogs with typed text call `useFormInProgress(isDirty)`
+ * or `useUnsavedChanges(values)`, so the automatic reload (idleUpdate.ts) never discards work.
  */
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { createStore, useStore } from './store';
 
 const busyIds = createStore<ReadonlySet<string>>(new Set());
@@ -28,6 +29,18 @@ export function useFormInProgress(active: boolean): void {
       busyIds.set(next);
     };
   }, [active, id]);
+}
+
+/**
+ * Marks the calling form as in progress while its values differ from the saved ones.
+ *
+ * @param values - What is on screen (JSON-serialisable).
+ * @param saved - What is saved; by default the values the form opened with (a form that closes,
+ *   or is remounted, when it is saved).
+ */
+export function useUnsavedChanges(values: unknown, saved?: unknown): void {
+  const [opened] = useState(values);
+  useFormInProgress(JSON.stringify(values) !== JSON.stringify(saved ?? opened));
 }
 
 /** True while any form is in progress. */

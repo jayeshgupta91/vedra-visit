@@ -432,20 +432,29 @@ export class InvitesService implements OnModuleInit {
       if (byMobile) return byMobile.id;
     }
     const id = uuidv7();
-    await tx.visitor.create({
-      data: {
-        id,
-        tenantId: RequestContext.requireTenantId(),
-        mobile: person.mobile,
-        identifierType: 'MOBILE',
-        identifierValue: person.mobile,
-        identifierDisplay: person.mobile,
-        fullName: person.name,
-        visitCount: 0,
-        profile: {},
-      },
+    // skipDuplicates: another invite or a check-in may be saving the same new person right now.
+    const { count } = await tx.visitor.createMany({
+      data: [
+        {
+          id,
+          tenantId: RequestContext.requireTenantId(),
+          mobile: person.mobile,
+          identifierType: 'MOBILE',
+          identifierValue: person.mobile,
+          identifierDisplay: person.mobile,
+          fullName: person.name,
+          visitCount: 0,
+          profile: {},
+        },
+      ],
+      skipDuplicates: true,
     });
-    return id;
+    if (count === 1) return id;
+    const saved = await tx.visitor.findFirstOrThrow({
+      where: { identifierType: 'MOBILE', identifierValue: person.mobile },
+      select: { id: true },
+    });
+    return saved.id;
   }
 
   /* ----------------------------------------------------------------------------- writes -- */
@@ -522,7 +531,7 @@ export class InvitesService implements OnModuleInit {
     const onBehalf = hostId !== (await this.myEmployeeId());
     const id = uuidv7();
     const note = body.note?.trim() || null;
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await tx.invite.create({
         data: {
           id,
@@ -618,7 +627,7 @@ export class InvitesService implements OnModuleInit {
       now,
       after.expectedFrom.getTime() !== row.expectedFrom.getTime(),
     );
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await lockInvite(tx, id);
       const { count } = await tx.invite.updateMany({
         where: { id, status: 'ACTIVE' },
@@ -660,7 +669,7 @@ export class InvitesService implements OnModuleInit {
     if (row.status !== 'ACTIVE') throw notActive();
     const now = new Date();
     const reason = body.reason?.trim() || null;
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await lockInvite(tx, id);
       const pending = await tx.visit.findMany({
         where: { inviteId: id, status: VisitStatus.INVITED },
@@ -721,7 +730,7 @@ export class InvitesService implements OnModuleInit {
     if (!row.visits.some((v) => v.id === visitId)) throw visitorNotFound();
     if (row.status !== 'ACTIVE') throw notActive();
     const now = new Date();
-    await this.db.client.$transaction(async (tx) => {
+    await this.db.write(async (tx) => {
       await lockInvite(tx, id);
       assertTransition(VisitStatus.INVITED, VisitStatus.CANCELLED);
       const { count } = await tx.visit.updateMany({
@@ -980,7 +989,10 @@ export class InvitesService implements OnModuleInit {
 
   /**
    * Invited people at a site whose window overlaps a site-local day, mapped to the guard's
-   * {@link ExpectedVisit} (arrival window, `canArrive`, masked mobile).
+   * {@link ExpectedVisit} (arrival window, `canArrive`, masked mobile). Today's list also has the
+   * people of yesterday's or tomorrow's invites who may arrive right now: around midnight the
+   * early / late grace (`invite.arrivalEarlyMinutes` / `invite.arrivalLateMinutes`) reaches into
+   * the neighbouring day, and they could be checked in but were not listed.
    *
    * @param site  - The site.
    * @param date  - Site-local day.
@@ -998,6 +1010,8 @@ export class InvitesService implements OnModuleInit {
       this.config.resolve('invite.arrivalLateMinutes', { siteId: site.id }),
       this.config.resolve('invite.autoApprove', { siteId: site.id }),
     ]);
+    const dayStart = startOfLocalDay(date, site.timezone);
+    const dayEnd = startOfLocalDay(addDays(date, 1), site.timezone);
     const { invite: inviteWhere, ...rest } = where;
     const rows = await this.db.client.visit.findMany({
       where: {
@@ -1006,9 +1020,28 @@ export class InvitesService implements OnModuleInit {
         inviteId: { not: null },
         invite: {
           ...(inviteWhere as Prisma.InviteWhereInput | undefined),
-          expectedFrom: { lt: startOfLocalDay(addDays(date, 1), site.timezone) },
-          expectedTo: { gt: startOfLocalDay(date, site.timezone) },
         },
+        // AND, because a search already uses OR.
+        AND: [
+          {
+            OR: [
+              { invite: { expectedFrom: { lt: dayEnd }, expectedTo: { gt: dayStart } } },
+              ...(now >= dayStart && now < dayEnd
+                ? [
+                    {
+                      status: VisitStatus.INVITED,
+                      invite: {
+                        status: 'ACTIVE',
+                        // The same window as arrivalWindow(): from - early … to + late.
+                        expectedFrom: { lte: new Date(now.getTime() + earlyMinutes * 60_000) },
+                        expectedTo: { gte: new Date(now.getTime() - lateMinutes * 60_000) },
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
       },
       include: EXPECTED_INCLUDE,
       orderBy: [{ invite: { expectedFrom: 'asc' } }, { inviteeName: 'asc' }],
@@ -1166,7 +1199,10 @@ export class InvitesService implements OnModuleInit {
       if (!isInvitePastGrace(c.expectedTo, late, now)) continue;
       let refresh: InviteRefresh | null = null;
       let moved = 0;
-      await this.db.client.$transaction(async (tx) => {
+      await this.db.write(async (tx) => {
+        // Reset per attempt: the transaction may run again after a deadlock.
+        refresh = null;
+        moved = 0;
         await lockInvite(tx, c.id);
         const pending = await tx.visit.findMany({
           where: { inviteId: c.id, status: VisitStatus.INVITED },

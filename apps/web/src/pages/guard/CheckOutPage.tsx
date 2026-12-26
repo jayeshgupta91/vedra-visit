@@ -33,7 +33,7 @@ import type { VisitSummary } from '@entrygate/shared';
 import { errorLabelKey } from '@/api/errors';
 import { PageHeader } from '@/components/PageHeader';
 import { ApiRequestError, isConnectionError } from '@/api/client';
-import { useCheckout, useInside, useVisit, useVisitList } from '@/api/visits';
+import { CheckoutQueuedError, useCheckout, useInside, useVisit, useVisitList } from '@/api/visits';
 import { useConfig } from '@/config/appConfig';
 import { HostMetTag } from '@/features/visit/HostMet';
 import { needsMetWarning } from '@/features/visit/hostMetModel';
@@ -42,7 +42,7 @@ import { TypeTag } from '@/components/VisitTags';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime, formatElapsed } from '@/lib/format';
-import { queueCheckout, useCheckoutQueue, useInsideCopy } from '@/offline/offlineSync';
+import { useCheckoutQueue, useInsideCopy } from '@/offline/offlineSync';
 import { playTone, unlockAudio } from '@/lib/sound';
 import { visitorMobileText } from '@/lib/visitorMobile';
 
@@ -116,37 +116,36 @@ export default function CheckOutPage() {
       busy.current = true;
       setErrorText(null);
       setQueuedText(null);
-      checkout.mutate(body, {
-        onSuccess: (visit) => {
-          playTone('success');
-          setUndone(null);
-          setDone(visit);
-        },
-        onError: (error) => {
-          setDone(null);
-          // No answer from the server: keep the check-out on this device and send it later. A
-          // timeout may have gone through; the later send then gets "already checked out", which
-          // the queue treats as success.
-          if (isConnectionError(error)) {
-            void queueCheckout({ body, badgeNo }).then(({ pending }) => {
+      checkout.mutate(
+        { ...body, badgeNo },
+        {
+          onSuccess: (visit) => {
+            playTone('success');
+            setUndone(null);
+            setDone(visit);
+          },
+          onError: (error) => {
+            setDone(null);
+            // Kept on this device by `useCheckout`, to be sent later.
+            if (error instanceof CheckoutQueuedError) {
               playTone('success');
-              setQueuedText(t('checkout.queued', { count: pending }));
-            });
-            return;
-          }
-          playTone('error');
-          setErrorText(
-            error instanceof ApiRequestError && error.code === 'VISIT_NOT_FOUND'
-              ? t('checkout.unknownBadge')
-              : error instanceof ApiRequestError && error.code === 'INVALID_STATE'
-                ? t('checkout.alreadyOut')
-                : t(errorLabelKey(error)),
-          );
+              setQueuedText(t('checkout.queued', { count: error.pending }));
+              return;
+            }
+            playTone('error');
+            setErrorText(
+              error instanceof ApiRequestError && error.code === 'VISIT_NOT_FOUND'
+                ? t('checkout.unknownBadge')
+                : error instanceof ApiRequestError && error.code === 'INVALID_STATE'
+                  ? t('checkout.alreadyOut')
+                  : t(errorLabelKey(error)),
+            );
+          },
+          onSettled: () => {
+            busy.current = false;
+          },
         },
-        onSettled: () => {
-          busy.current = false;
-        },
-      });
+      );
     },
     [checkout, t],
   );
@@ -157,6 +156,18 @@ export default function CheckOutPage() {
     if (!cameraOn) return;
     let scanner: import('html5-qrcode').Html5Qrcode | null = null;
     let cancelled = false;
+    // `stop()` throws at once (not a rejected promise) when the camera is not scanning: still
+    // starting, or it never started. Uncaught in an effect cleanup it takes the whole page down.
+    const release = (s: import('html5-qrcode').Html5Qrcode) => {
+      try {
+        void s
+          .stop()
+          .then(() => s.clear())
+          .catch(() => undefined);
+      } catch {
+        // Nothing to stop.
+      }
+    };
     void (async () => {
       try {
         const { Html5Qrcode } = await import('html5-qrcode');
@@ -174,19 +185,15 @@ export default function CheckOutPage() {
           },
           () => undefined,
         );
+        // Left the page (or stopped the camera) while it was still starting.
+        if (cancelled) release(scanner);
       } catch {
         if (!cancelled) setCameraFailed(true);
       }
     })();
     return () => {
       cancelled = true;
-      const s = scanner;
-      if (s) {
-        void s
-          .stop()
-          .then(() => s.clear())
-          .catch(() => undefined);
-      }
+      if (scanner) release(scanner);
     };
     // `run` is stable enough for the scanner callback (it reads refs); restarting the camera on
     // every render would flicker.

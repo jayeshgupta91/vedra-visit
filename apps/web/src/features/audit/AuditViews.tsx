@@ -62,7 +62,7 @@ export function AuditTimeline({ entity, id }: { entity: string; id: string }) {
   const t = useLabels();
   const query = useEntityTimeline(entity, id);
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 5 }} />;
-  if (query.isError) {
+  if (query.isError && !query.data) {
     return (
       <ErrorState
         error={query.error}

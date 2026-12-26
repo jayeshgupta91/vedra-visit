@@ -14,7 +14,9 @@
  *   - approved: a green confirmation, then the printable badge (drawn from the badge template of the
  *     visitor type, ADR-066; the standard pass if that cannot be loaded) with its Print button and, with
  *     `badge.shareEnabled` on and the visitor inside, "Share PDF" (ADR-064);
- *   - REJECTED / BLOCKED: a red screen with the host's remarks and who answered.
+ *   - REJECTED / BLOCKED: a red screen with the host's remarks and who answered;
+ *   - EXPIRED: nobody answered by the end of the site's day; a plain screen that offers a new
+ *     check-in (no pass, no Print).
  * Reload-proof: everything comes from the server state of the visit.
  * Governing permission: visit.checkin (route); the Override button needs visit.override, or
  * visit.checkin after a GUARD_OVERRIDE final timeout.
@@ -52,6 +54,7 @@ import { useLabels } from '@/i18n/labels';
 import { useCallHostRequested } from '@/live/gatePrompts';
 import { formatClock } from '@/lib/format';
 import { playTone } from '@/lib/sound';
+import { useFormInProgress } from '@/pwa/busy';
 
 function useElapsedSeconds(sinceIso: string | null): number {
   const [now, setNow] = useState(() => Date.now());
@@ -74,6 +77,7 @@ function OverrideModal({
   const t = useLabels();
   const override = useOverride();
   const [reason, setReason] = useState('');
+  useFormInProgress(open && reason !== '');
   const valid = reason.trim().length >= 5;
   return (
     <Modal
@@ -275,6 +279,49 @@ function RejectedScreen({ visit }: { visit: VisitDetail }) {
   );
 }
 
+/** Nobody answered in time (`visit.expirePendingAtDayEnd`): no pass, offer a new check-in. */
+function ExpiredScreen() {
+  const t = useLabels();
+  return (
+    <Flex vertical align="center" gap={16} style={{ textAlign: 'center' }}>
+      <Typography.Title level={2} style={{ margin: 0 }}>
+        {t('expired.title')}
+      </Typography.Title>
+      <Typography.Text style={{ fontSize: 18 }}>{t('expired.help')}</Typography.Text>
+      <Link to="/guard/check-in">
+        <Button type="primary" size="large" style={{ minHeight: 64 }}>
+          {t('nav.guard.checkIn')}
+        </Button>
+      </Link>
+      <Link to="/guard">
+        <Button size="large">{t('badge.done')}</Button>
+      </Link>
+    </Flex>
+  );
+}
+
+let printPending = false;
+
+/**
+ * Prints once the QR code and the photo are on the pass (at most 4 s), so that a quick tap does
+ * not print grey placeholders.
+ */
+async function printWhenReady(): Promise<void> {
+  // A second tap while waiting must not queue a second print dialog.
+  if (printPending) return;
+  printPending = true;
+  const loading = () =>
+    document.querySelector('.eg-badge-print .ant-skeleton') !== null ||
+    Array.from(document.querySelectorAll<HTMLImageElement>('.eg-badge-print img')).some(
+      (img) => !img.complete,
+    );
+  for (let i = 0; i < 40 && loading(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  printPending = false;
+  window.print();
+}
+
 /** The visit status page. */
 export default function VisitStatusPage() {
   const { visitId } = useParams();
@@ -304,7 +351,8 @@ export default function VisitStatusPage() {
   }, [status]);
 
   if (visitQuery.isLoading) return <Skeleton active paragraph={{ rows: 6 }} />;
-  if (visitQuery.isError || !visit) {
+  // Only without a visit: a failed poll must not replace the pass or the waiting screen.
+  if (!visit) {
     return (
       <ErrorState
         error={visitQuery.error}
@@ -317,6 +365,7 @@ export default function VisitStatusPage() {
   if (visit.status === 'PENDING_APPROVAL') return <PendingScreen visit={visit} />;
   if (visit.status === 'REJECTED' || visit.status === 'BLOCKED')
     return <RejectedScreen visit={visit} />;
+  if (visit.status === 'EXPIRED') return <ExpiredScreen />;
 
   if (flash) {
     return (
@@ -360,7 +409,7 @@ export default function VisitStatusPage() {
           icon={<PrinterOutlined />}
           style={{ minHeight: 72, minWidth: 220, fontSize: 22 }}
           disabled={!template}
-          onClick={() => window.print()}
+          onClick={() => void printWhenReady()}
         >
           {t('badge.print')}
         </Button>

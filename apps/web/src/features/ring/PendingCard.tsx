@@ -16,9 +16,10 @@
  * Governing permission: approval.decide (host area).
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Card, Flex, Input, Tag, Typography, theme } from 'antd';
+import { Alert, Button, Card, Flex, Input, Tag, Typography, theme } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import type { VisitSummary } from '@entrygate/shared';
+import { errorLabelKey } from '@/api/errors';
 import { useDecide } from '@/api/visits';
 import { ApprovalChainView } from '@/features/approvals/ApprovalChainView';
 import { StatusTag, TypeTag } from '@/components/VisitTags';
@@ -28,6 +29,7 @@ import { MarkMetButton } from '@/features/visit/HostMet';
 import { hostMetEnabled } from '@/features/visit/hostMetModel';
 import { useLabels } from '@/i18n/labels';
 import { formatDate, formatDayDate, formatDayDateTime, formatTime } from '@/lib/format';
+import { useFormInProgress } from '@/pwa/busy';
 
 /**
  * When the visitor came and left. The day and date show once for a same-day visit and for each
@@ -176,6 +178,7 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
   const decide = useDecide();
   const [rejecting, setRejecting] = useState(startRejecting === true);
   const [remarks, setRemarks] = useState('');
+  useFormInProgress(rejecting && remarks !== '');
   const [showSteps, setShowSteps] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -232,6 +235,15 @@ export function PendingCard({ visit, actions, highlight, startRejecting }: Pendi
             </Button>
             {showSteps && <ApprovalChainView visitId={visit.id} compact />}
           </div>
+          {decide.isError && (
+            <Alert
+              type="error"
+              showIcon
+              role="alert"
+              title={t(errorLabelKey(decide.error))}
+              style={{ marginTop: 12 }}
+            />
+          )}
           {rejecting ? (
             <Flex vertical gap={8} style={{ marginTop: 12 }}>
               <Input.TextArea

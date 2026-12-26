@@ -11,6 +11,7 @@ import {
   assertTransition,
   canTransition,
   isOverstay,
+  pendingExpiryCutoff,
 } from './visit-state.js';
 
 describe('visit state machine', () => {
@@ -22,7 +23,13 @@ describe('visit state machine', () => {
     expect(canTransition(null, VisitStatus.REJECTED)).toBe(false);
   });
 
-  it('pending → checked in or rejected', () => {
+  it('pending → checked in, rejected or expired', () => {
+    expect(canTransition(VisitStatus.PENDING_APPROVAL, VisitStatus.EXPIRED)).toBe(true);
+    // Only a waiting request can expire.
+    for (const from of VISIT_STATUSES.filter((s) => s !== VisitStatus.PENDING_APPROVAL)) {
+      expect(canTransition(from, VisitStatus.EXPIRED)).toBe(false);
+    }
+    expect(canTransition(null, VisitStatus.EXPIRED)).toBe(false);
     expect(canTransition(VisitStatus.PENDING_APPROVAL, VisitStatus.CHECKED_IN)).toBe(true);
     expect(canTransition(VisitStatus.PENDING_APPROVAL, VisitStatus.REJECTED)).toBe(true);
     expect(canTransition(VisitStatus.PENDING_APPROVAL, VisitStatus.CHECKED_OUT)).toBe(false);
@@ -41,6 +48,7 @@ describe('visit state machine', () => {
       VisitStatus.BLOCKED,
       VisitStatus.CANCELLED,
       VisitStatus.NO_SHOW,
+      VisitStatus.EXPIRED,
     ]) {
       for (const to of VISIT_STATUSES) expect(canTransition(from, to)).toBe(false);
     }
@@ -75,5 +83,37 @@ describe('visit state machine', () => {
     expect(isOverstay({ status: 'CHECKED_IN', expectedOutAt: past }, now)).toBe(true);
     expect(isOverstay({ status: 'CHECKED_OUT', expectedOutAt: past }, now)).toBe(false);
     expect(isOverstay({ status: 'CHECKED_IN', expectedOutAt: null }, now)).toBe(false);
+  });
+});
+
+describe('pendingExpiryCutoff', () => {
+  const tz = 'Asia/Kolkata';
+  /** Whether a request made at `requested` is over at `now` (both site-local, +05:30). */
+  const over = (requested: string, now: string) =>
+    new Date(`${requested}+05:30`) < pendingExpiryCutoff(new Date(`${now}+05:30`), tz);
+
+  it('keeps every request of the site’s current day, however long it waits', () => {
+    expect(over('2026-12-20T00:00:00', '2026-12-20T23:59:59')).toBe(false);
+    expect(over('2026-12-20T09:00:00', '2026-12-20T23:55:00')).toBe(false);
+  });
+
+  it('ends yesterday’s requests right after local midnight, not UTC midnight', () => {
+    expect(over('2026-12-20T18:00:00', '2026-12-21T00:00:00')).toBe(true);
+    // 04:00 IST on the 21st is still the 20th in UTC; 05:30 IST is UTC midnight.
+    expect(over('2026-12-20T18:00:00', '2026-12-21T04:00:00')).toBe(true);
+    expect(over('2026-12-21T00:05:00', '2026-12-21T06:00:00')).toBe(false);
+  });
+
+  it('lets a late request wait at least 60 minutes', () => {
+    expect(over('2026-12-20T23:50:00', '2026-12-21T00:05:00')).toBe(false);
+    expect(over('2026-12-20T23:50:00', '2026-12-21T00:49:59')).toBe(false);
+    expect(over('2026-12-20T23:50:00', '2026-12-21T00:50:00')).toBe(true);
+  });
+
+  it('uses the timezone of the site', () => {
+    const now = new Date('2026-12-20T19:30:00Z'); // 01:00 on the 21st in India, 20th in London
+    const requested = new Date('2026-12-20T17:00:00Z');
+    expect(requested < pendingExpiryCutoff(now, tz)).toBe(true);
+    expect(requested < pendingExpiryCutoff(now, 'Europe/London')).toBe(false);
   });
 });

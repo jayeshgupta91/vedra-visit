@@ -62,6 +62,7 @@ import {
   type RuleDraft,
   type RungDraft,
 } from './notifyModel';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Plain-language ladder: "At once: Push + In-app → after 5 min: Call host". */
 function useLadderText() {
@@ -96,6 +97,7 @@ function RuleEditor({ rule, availability, onClose, onSaved }: RuleEditorProps) {
   const users = useAdminUsers({}, canReadPeople);
   const initial = useMemo(() => (rule ? draftFromRule(rule) : emptyRule()), [rule]);
   const [draft, setDraft] = useState<RuleDraft>(initial);
+  useUnsavedChanges(draft, initial);
   const [showProblems, setShowProblems] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<unknown>(null);

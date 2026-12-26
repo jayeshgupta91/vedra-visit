@@ -21,8 +21,12 @@
  *      site, the email/mobile given in the file; re-activated with the record). A record
  *      without a user gets one.
  *
+ * No escalation (as on the Users screen): the user of a row is left exactly as it is when their
+ * role holds permissions the importer lacks, or is SUPER_ADMIN; their host record (no access
+ * rights) is still updated. An importer who is not ADMIN cannot add a site to their own account.
+ *
  * Audit: exactly ONE `ADMIN.EMPLOYEES_IMPORTED` record in the same transaction, with
- * `meta` = mode + counts. No names, phones or emails, and no per-row records: a 2000-row import
+ * `meta` = mode + counts (`usersSkipped` when users were left alone, see above). No names, phones or emails, and no per-row records: a 2000-row import
  * would otherwise add thousands of chain entries under the audit lock.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
@@ -35,6 +39,7 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../../common/context/request-context.js';
+import { requirePrincipal } from '../../common/context/site-scope.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { TenantPrismaService, type TenantTx } from '../../common/prisma/tenant-prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -43,7 +48,12 @@ import {
   hostRole,
   isUniqueViolation,
 } from '../admin-users/people-checks.js';
-import { linkedUserSiteIds } from '../admin-users/people-rules.js';
+import {
+  isAssignableRoleCode,
+  linkedUserSiteIds,
+  permissionsBeyond,
+  widensOwnSites,
+} from '../admin-users/people-rules.js';
 import {
   type ImportDbState,
   type ImportPlan,
@@ -68,6 +78,8 @@ interface ApplyCounts {
   updated: number;
   reactivated: number;
   usersCreated: number;
+  /** Linked users left alone because their role outranks the importer (absent when none). */
+  usersSkipped?: number;
 }
 
 /** "Import users" CSV. */
@@ -129,6 +141,7 @@ export class EmployeeImportService {
   /** Writes a valid plan. Runs inside the import transaction. */
   private async apply(tx: TenantTx, plan: ImportPlan): Promise<ApplyCounts> {
     const tenantId = RequestContext.requireTenantId();
+    const actor = requirePrincipal();
     const counts: ApplyCounts = { created: 0, updated: 0, reactivated: 0, usersCreated: 0 };
 
     // Ids of every host record the file can reference as a manager: existing ones and new ones.
@@ -154,7 +167,7 @@ export class EmployeeImportService {
         siteIds: true,
         name: true,
         isActive: true,
-        role: { select: { code: true } },
+        role: { select: { code: true, permissions: { select: { permission: true } } } },
       },
     });
     const userOfEmployee = new Map(linkedUsers.map((u) => [u.employeeId as string, u]));
@@ -210,7 +223,18 @@ export class EmployeeImportService {
         newUserRows.push(r);
         continue;
       }
-      const siteIds = linkedUserSiteIds(user.role.code, user.siteIds, existing.siteId, r.siteId);
+      const rolePermissions = user.role.permissions.map((p) => p.permission);
+      if (
+        !isAssignableRoleCode(user.role.code) ||
+        permissionsBeyond(actor, rolePermissions).length > 0
+      ) {
+        // Email and mobile are sign-in identifiers: changing them on a stronger account would be
+        // a way into it.
+        counts.usersSkipped = (counts.usersSkipped ?? 0) + 1;
+        continue;
+      }
+      const moved = linkedUserSiteIds(user.role.code, user.siteIds, existing.siteId, r.siteId);
+      const siteIds = widensOwnSites(actor, user.id, user.siteIds, moved) ? user.siteIds : moved;
       // A row is a host who receives visitors: re-activating the record re-activates the user.
       await tx.user.update({
         where: { id: user.id },

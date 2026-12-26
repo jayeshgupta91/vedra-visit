@@ -32,6 +32,7 @@ import {
   type WatchlistErrors,
   type WatchlistFormValues,
 } from './watchlistModel';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Props of {@link WatchlistDrawer}. */
 export interface WatchlistDrawerProps {
@@ -83,6 +84,7 @@ function WatchlistForm({
       ? { ...EMPTY_WATCHLIST_FORM, name: entry.name, action: entry.action, reason: entry.reason }
       : EMPTY_WATCHLIST_FORM,
   );
+  useUnsavedChanges(values);
   const [errors, setErrors] = useState<WatchlistErrors>({});
   const [banner, setBanner] = useState<LabelKey | undefined>();
   /** The active entry that already matches (from `details.entryId` of a duplicate). */

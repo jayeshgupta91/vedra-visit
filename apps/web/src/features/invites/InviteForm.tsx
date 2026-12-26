@@ -48,6 +48,7 @@ import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { EmployeePicker } from './EmployeePicker';
 import { addDays, fmtWindow, localDate, localTime, toIso } from './inviteFormat';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** One person row of the form (strings while typing). */
 interface PersonDraft {
@@ -129,6 +130,15 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
   const [mode, setMode] = useState<'edit' | 'review' | 'done'>('edit');
   const [showErrors, setShowErrors] = useState(false);
   const [saved, setSaved] = useState<Invite | null>(null);
+
+  useFormInProgress(
+    mode !== 'done' &&
+      (purpose !== '' ||
+        note !== '' ||
+        hostId !== null ||
+        people.length > 1 ||
+        people.some((p) => p.name || p.mobile || p.company || p.email)),
+  );
 
   // The host is picked by an admin, or by a login that is not linked to an employee.
   const needsHost = admin || !user?.employeeId;
@@ -273,7 +283,7 @@ export function InviteForm({ admin = false, onCreated }: InviteFormProps) {
   if (!config.inviteEnabled) {
     return <Alert type="info" showIcon title={t('inv.form.disabled')} />;
   }
-  if (types.isError) {
+  if (types.isError && !types.data) {
     return (
       <ErrorState
         error={types.error}

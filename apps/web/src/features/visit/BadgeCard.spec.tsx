@@ -51,6 +51,43 @@ function renderBadge(
 
 afterEach(() => resetTestApi());
 
+describe('BadgeCard safety instructions (ADR-073)', () => {
+  it('prints them with every copy, and leaves the pass alone when there are none', () => {
+    const { container, unmount } = renderBadge(false);
+    expect(container.querySelector('.eg-instructions, .eg-sheet-pass')).toBeNull();
+    unmount();
+    const on = renderWithUser(
+      <AppConfigProvider value={{ ...DEFAULT_APP_CONFIG, passInstructions: ['No smoking'] }}>
+        <BadgeCard
+          visit={VISIT}
+          orgName="Demo Corp"
+          template={{ ...FALLBACK_TEMPLATE, copies: 2 }}
+        />
+      </AppConfigProvider>,
+      userOf('GUARD', MOCK_IDS.guard),
+    );
+    expect(on.container.querySelectorAll('.eg-instructions')).toHaveLength(2);
+    expect(on.container.querySelector('.eg-instructions')).toHaveTextContent(
+      'Safety instructionsNo smoking',
+    );
+  });
+});
+
+describe('BadgeCard mobile number (ADR-072)', () => {
+  it('is masked unless the server sends another text, and can be left out', () => {
+    const { unmount } = renderBadge(false);
+    expect(screen.getByText('98•••••210')).toBeInTheDocument();
+    unmount();
+    const full = renderBadge(false, { ...VISIT, passMobile: '9876543210' });
+    expect(screen.getByText('9876543210')).toBeInTheDocument();
+    expect(screen.queryByText('98•••••210')).toBeNull();
+    full.unmount();
+    renderBadge(false, { ...VISIT, passMobile: null });
+    expect(screen.queryByText(/^98/)).toBeNull();
+    expect(screen.getByText('Asha Verma')).toBeInTheDocument();
+  });
+});
+
 describe('BadgeCard template (ADR-066)', () => {
   const design = (
     blocks: BadgeBlock[],

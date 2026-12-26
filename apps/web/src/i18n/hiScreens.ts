@@ -167,6 +167,9 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'pending.override.reason': 'कारण (ज़रूरी)',
   'pending.override.confirm': 'विज़िटर को अंदर आने दें',
   'approved.title': 'मंज़ूर',
+  'expired.title': 'अनुरोध का समय समाप्त',
+  'expired.help':
+    'किसी ने जवाब नहीं दिया, इसलिए यह अनुरोध समाप्त हो गया। विज़िटर अभी भी यहाँ हों तो उनका दोबारा चेक-इन करें।',
   'rejected.title': 'विज़िट अस्वीकृत',
   'rejected.remarks': 'होस्ट की टिप्पणी: {remarks}',
   'rejected.noRemarks': 'होस्ट ने कोई टिप्पणी नहीं छोड़ी। कृपया विज़िटर से लौटने को कहें।',
@@ -181,6 +184,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'badge.date': 'तारीख़',
   'badge.qr': 'चेक-आउट के लिए QR कोड',
   'badge.returnNote': 'यह पास गेट पर लौटाएँ',
+  'badge.instructions': 'सुरक्षा निर्देश',
   'badge.signVisitor': 'विज़िटर के हस्ताक्षर',
   'badge.signEmployee': 'कर्मचारी के हस्ताक्षर',
   'badge.print': 'बैज प्रिंट करें',
@@ -422,6 +426,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'error.ROLE_NOT_ASSIGNABLE': 'यह भूमिका यहाँ नहीं दी जा सकती। कोई और भूमिका चुनें।',
   'error.SITE_NOT_FOUND': 'चुनी गई साइटों में से एक अब मौजूद नहीं है। साइटें फिर से चुनें।',
   'error.MANAGER_NOT_FOUND': 'चुना गया मैनेजर नहीं मिला। मैनेजर फिर से चुनें।',
+  'error.LAST_ACTIVE_ADMIN': 'यह आख़िरी सक्रिय एडमिन है। पहले किसी और को एडमिन बनाएँ।',
   'error.CANNOT_MODIFY_SELF':
     'आप अपना खाता निष्क्रिय नहीं कर सकते और न अपनी भूमिका बदल सकते हैं। किसी दूसरे एडमिन से कहें।',
   'error.LOGIN_METHOD_REQUIRED':
@@ -676,7 +681,7 @@ export const hiScreens: Readonly<Record<keyof typeof enScreens, string>> = {
   'error.ROLE_LOCKED': 'यह भूमिका लॉक है और बदली नहीं जा सकती, ताकि कोई सबको बाहर न कर दे।',
   'error.ROLE_CODE_TAKEN': 'यह कोड किसी और भूमिका में पहले से है। दूसरा कोड चुनें।',
   'error.CANNOT_GRANT_PERMISSION':
-    'जो अनुमति आपके पास नहीं है वह आप नहीं दे सकते। उसका निशान हटाएँ, या ऐसे एडमिन से कहें जिसके पास वह है।',
+    'इसके लिए वह अनुमति चाहिए जो आपके पास नहीं है। ऐसे एडमिन से कहें जिसके पास वह है।',
   'error.UNKNOWN_PERMISSION': 'इनमें से एक अनुमति पहचानी नहीं गई। पेज रीलोड करके फिर कोशिश करें।',
   'error.IMPORT_TOO_LARGE': 'फ़ाइल में बहुत ज़्यादा पंक्तियाँ हैं। उसे छोटी फ़ाइलों में बाँटें।',
 

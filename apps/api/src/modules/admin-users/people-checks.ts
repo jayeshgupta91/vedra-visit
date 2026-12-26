@@ -11,16 +11,126 @@
  *   - an email and a mobile are sign-in identifiers, unique among the tenant's users
  *     (409 EMAIL_TAKEN / PHONE_TAKEN);
  *   - an employee code is one namespace across users AND host records (409 EMPLOYEE_CODE_TAKEN):
- *     a host user carries its record's code.
+ *     a host user carries its record's code;
+ *   - no escalation: a role holding permissions the acting user lacks may not be given, and a
+ *     user who has one may not be changed (403 CANNOT_GRANT_PERMISSION, {@link EscalationDenied}:
+ *     the service records it as a denied `SECURITY.PERMISSION_DENIED` after the rollback);
+ *   - the last active ADMIN stays (409 LAST_ACTIVE_ADMIN).
  * The unique indexes stay the last line of defence: a race between two admins ends in a P2002
  * that the services turn into 409 CONFLICT.
  */
 import { HttpStatus } from '@nestjs/common';
-import { AdminPeopleErrorCode, ErrorCode, RoleCode } from '@entrygate/shared';
+import {
+  AdminPeopleErrorCode,
+  ErrorCode,
+  OrgAdminErrorCode,
+  Outcome,
+  RoleCode,
+} from '@entrygate/shared';
 import { Prisma } from '../../generated/prisma/client.js';
+import { RequestContext } from '../../common/context/request-context.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import type { TenantTx } from '../../common/prisma/tenant-prisma.service.js';
-import { distinct, isAssignableRoleCode } from './people-rules.js';
+import type { AuditEvent } from '../audit/audit.types.js';
+import {
+  type PeopleActor,
+  distinct,
+  isAssignableRoleCode,
+  permissionsBeyond,
+} from './people-rules.js';
+
+/**
+ * A refused escalation. Carries the audit event so the service can record it once the refused
+ * transaction is rolled back (recording inside it would need a second connection meanwhile).
+ */
+export class EscalationDenied extends AppException {
+  /**
+   * @param code    - Contract error code.
+   * @param message - User-facing text.
+   * @param target  - Audit entity (no personal data in the label).
+   * @param details - Response details and audit meta (codes only).
+   */
+  constructor(
+    code: string,
+    message: string,
+    private readonly target: Pick<AuditEvent, 'entity' | 'entityId' | 'entityLabel'>,
+    details: Record<string, unknown> = {},
+  ) {
+    super(HttpStatus.FORBIDDEN, code, message, details);
+    this.auditMeta = { reason: code, ...details };
+  }
+
+  private readonly auditMeta: Record<string, unknown>;
+
+  /** @returns The denied `SECURITY.PERMISSION_DENIED` event of this refusal. */
+  auditEvent(): AuditEvent {
+    return {
+      action: 'SECURITY.PERMISSION_DENIED',
+      outcome: Outcome.DENIED,
+      ...this.target,
+      meta: this.auditMeta,
+    };
+  }
+}
+
+/**
+ * Refuses a role that outranks the acting user, either to give it or to change somebody who has
+ * it (ADR-027 "no escalation", applied to people).
+ *
+ * @param tx     - Transaction.
+ * @param actor  - The acting user.
+ * @param roleId - The role given, or the role of the user being changed.
+ * @param target - What the refusal is about (audit).
+ * @param message - User-facing text.
+ * @throws EscalationDenied 403 CANNOT_GRANT_PERMISSION with the missing permission codes.
+ */
+export async function assertRoleWithinReach(
+  tx: TenantTx,
+  actor: PeopleActor,
+  roleId: string,
+  target: Pick<AuditEvent, 'entity' | 'entityId' | 'entityLabel'>,
+  message: string,
+): Promise<void> {
+  const rows = await tx.rolePermission.findMany({
+    where: { roleId },
+    select: { permission: true },
+  });
+  const beyond = permissionsBeyond(
+    actor,
+    rows.map((r) => r.permission),
+  );
+  if (beyond.length === 0) return;
+  throw new EscalationDenied(OrgAdminErrorCode.CANNOT_GRANT_PERMISSION, message, target, {
+    permissions: beyond,
+  });
+}
+
+/**
+ * Refuses to take the last active ADMIN away (demotion or deactivation). The active ADMIN rows
+ * are locked first, in id order, so two admins removing each other at the same moment queue up
+ * and the second one sees the result of the first.
+ *
+ * @param tx     - Transaction.
+ * @param userId - The active ADMIN about to lose the role or be deactivated.
+ * @throws AppException 409 LAST_ACTIVE_ADMIN.
+ */
+export async function assertNotLastAdmin(tx: TenantTx, userId: string): Promise<void> {
+  const tenantId = RequestContext.requireTenantId();
+  // Raw SQL (FOR UPDATE) is not tenant-scoped by the extension: tenant_id is in the WHERE.
+  const admins = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT u.id
+      FROM users u
+      JOIN roles r ON r.id = u.role_id AND r.tenant_id = u.tenant_id
+     WHERE u.tenant_id = ${tenantId}::uuid AND u.is_active AND r.code = ${RoleCode.ADMIN}
+     ORDER BY u.id
+       FOR UPDATE OF u`);
+  if (admins.some((a) => a.id !== userId)) return;
+  throw new AppException(
+    HttpStatus.CONFLICT,
+    AdminPeopleErrorCode.LAST_ACTIVE_ADMIN,
+    'This is the last active administrator. Make somebody else an administrator first.',
+  );
+}
 
 /**
  * @param siteIds - Requested site ids.

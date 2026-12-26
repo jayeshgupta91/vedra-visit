@@ -107,6 +107,8 @@ export const SavedReportDefinitionSchema = z.object({
       status: z.string().max(30).optional(),
       visitorTypeCodes: z.array(z.string().max(40)).max(20).optional(),
       siteIds: z.array(Uuid).max(50).optional(),
+      hostEmployeeId: Uuid.optional(),
+      department: z.string().max(100).optional(),
       q: z.string().max(100).optional(),
     })
     .default({}),

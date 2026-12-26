@@ -98,7 +98,11 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
   const insecure = useLabel('photo.insecure');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Counts starts and stops: a camera that arrives after a later one is closed at once.
+  const request = useRef(0);
+
   const stop = useCallback(() => {
+    request.current += 1;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
   }, []);
@@ -109,12 +113,19 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
       return;
     }
     setProblem(null);
+    const mine = ++request.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         // `ideal`, not `exact`: a device with one camera still opens it instead of failing.
         video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } },
         audio: false,
       });
+      // The guard left the step (or took the photo) while the camera was still opening.
+      if (mine !== request.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = stream;
       // Device labels/count are only reliable once permission is granted, i.e. now.
       void navigator.mediaDevices
@@ -128,7 +139,7 @@ export function PhotoCapture({ onAccept, uploading, error }: PhotoCaptureProps) 
         setReady(true);
       }
     } catch (err) {
-      setProblem(problemOf(err));
+      if (mine === request.current) setProblem(problemOf(err));
     }
   }, [facing]);
 

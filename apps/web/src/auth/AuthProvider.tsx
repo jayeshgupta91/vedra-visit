@@ -12,13 +12,24 @@
  *
  * A connection failure at startup (offline, server unreachable) is NOT "logged out": the session
  * cookie may still be valid. Then the app shows a connection screen with a retry, instead of the
- * login form, and retries by itself when the browser reports the network is back.
+ * login form; that screen retries by itself (StatusPages). A server error at startup (502/503
+ * while the API restarts) is treated the same way.
+ *
+ * A sign-out made offline is sent at the next start or when the network returns
+ * (api/pendingLogout.ts). When the shared cookie passes to another user (a sign-in in another
+ * tab), the tab reloads and shows that user.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AuthUser } from '@entrygate/shared';
 import * as authApi from '@/api/auth';
-import { isConnectionError, onSessionLost, refreshSession } from '@/api/client';
+import {
+  type ApiRequestError,
+  isConnectionError,
+  onSessionLost,
+  refreshSession,
+  sessionOwner,
+} from '@/api/client';
 import { LazyConnectionProblemPage } from '@/components/LazyStatusPages';
 import { clearLocalData } from '@/utils/clearLocalData';
 import { AuthContext, type AuthContextValue, type AuthStatus } from './authContext';
@@ -41,21 +52,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // double effect in dev does not rotate the token twice.
   useEffect(() => {
     let cancelled = false;
+    // A sign-out the server never heard is sent first (it retries by itself, signInOut.ts).
+    void authApi.completePendingLogout().catch(() => undefined);
     refreshSession()
       .then((session) => {
         if (cancelled) return;
         setUnreachable(false);
+        sessionOwner.id = session.user.id;
         setSessionUser(session.user);
         setStatus('authenticated');
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        if (isConnectionError(error)) {
+        if (isConnectionError(error) || (error as ApiRequestError).status >= 500) {
           // Offline or server down: keep the session (the cookie is untouched) and show the
           // connection screen. Not "anonymous", which would show the login form.
           setUnreachable(true);
           return;
         }
+        // The server answered: leave the connection screen, or it would hide the login form.
+        setUnreachable(false);
         setStatus('anonymous');
       });
     return () => {
@@ -63,16 +79,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
-  // When the browser reports the network is back, try the startup check again by itself.
-  useEffect(() => {
-    if (!unreachable) return;
-    const retry = () => setAttempt((n) => n + 1);
-    window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [unreachable]);
-
   const endSession = useCallback(
     (reason: 'logout' | 'expired') => {
+      sessionOwner.id = null;
       setSessionUser(null);
       setStatus('anonymous');
       queryClient.clear();
@@ -96,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthContextValue>(() => {
     const begin = (next: AuthUser) => {
+      sessionOwner.id = next.id;
       queryClient.clear();
       setSessionUser(next);
       setStatus('authenticated');
@@ -106,12 +116,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       login: async (body) => begin((await authApi.login(body)).user),
       logout: async () => {
-        // Stop this device's alerts for the signed-out user (best effort, at most 3 s, while the
-        // token is still valid); a failure never blocks the logout.
-        await Promise.race([
-          import('@/features/push/unsubscribeOnLogout').then((m) => m.unsubscribeThisDevice()),
-          new Promise<void>((resolve) => setTimeout(resolve, 3000)),
-        ]).catch(() => undefined);
         try {
           await authApi.logout();
         } finally {

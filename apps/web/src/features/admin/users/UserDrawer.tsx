@@ -48,6 +48,7 @@ import {
   type FieldErrors,
   type UserFormValues,
 } from './usersModel';
+import { useUnsavedChanges } from '@/pwa/busy';
 
 /** Props of {@link UserDrawer}. */
 export interface UserDrawerProps {
@@ -110,6 +111,7 @@ function UserForm({
   const create = useCreateAdminUser();
   const update = useUpdateAdminUser();
   const [values, setValues] = useState<UserFormValues>(user ? formFromUser(user) : EMPTY_USER_FORM);
+  useUnsavedChanges(values);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [banner, setBanner] = useState<LabelKey | undefined>();
   const [sitesTouched, setSitesTouched] = useState(false);

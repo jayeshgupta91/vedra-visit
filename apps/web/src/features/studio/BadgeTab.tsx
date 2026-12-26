@@ -8,7 +8,8 @@
  * organisation, free text) with a size, set colours, and watch a live preview (the real pass, ADR-066) with a sample
  * visitor and a badge number made by the tenant's `badge.numberFormat` (changed on the Settings
  * tab). Saving a template makes a new version; one template is the default; a template that is
- * switched off is not offered. Governing permission: config.manage (route).
+ * switched off is not offered. Unsaved edits stay when the list is refetched, and block the
+ * automatic app reload. Governing permission: config.manage (route).
  * Data: `/admin/badge-templates*`.
  */
 import { useMemo, useState } from 'react';
@@ -51,11 +52,13 @@ import {
   useSetBadgeStatus,
 } from '@/api/configStudio';
 import { errorLabelKey } from '@/api/errors';
+import { useAdminVisitorTypes } from '@/api/visits';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
 import { useSnapshot } from '@/config/snapshotStore';
 import type { LabelKey } from '@/i18n/en';
 import { useLabels } from '@/i18n/labels';
+import { useFormInProgress } from '@/pwa/busy';
 import {
   addBlock,
   moveBlock,
@@ -66,19 +69,9 @@ import {
 } from './badgeModel';
 import { BadgePreview } from './BadgePreview';
 
-/** Editor of one template (or a new one when `template` is null). Remount (key) per template + version. */
-function BadgeEditor({
-  template,
-  numberFormat,
-  onSaved,
-}: {
-  template: BadgeTemplate | null;
-  numberFormat: string;
-  onSaved: (t: BadgeTemplate) => void;
-}) {
-  const t = useLabels();
-  const [messageApi, holder] = message.useMessage();
-  const initial: BadgeTemplateUpsert = template
+/** The editable part of a template; a new one starts from the built-in layout. */
+function bodyOf(template: BadgeTemplate | null): BadgeTemplateUpsert {
+  return template
     ? {
         name: template.name,
         paper: template.paper,
@@ -86,12 +79,42 @@ function BadgeEditor({
         definition: template.definition,
       }
     : { name: '', paper: 'THERMAL_80', copies: 1, definition: DEFAULT_BADGE_DEFINITION };
-  const [body, setBody] = useState<BadgeTemplateUpsert>(initial);
+}
+
+/** Editor of one template (or a new one when `template` is null). Remount (key) per template. */
+function BadgeEditor({
+  template,
+  numberFormat,
+  formKeys,
+  onSaved,
+}: {
+  template: BadgeTemplate | null;
+  numberFormat: string;
+  /** Field keys of all visitor type forms; undefined while they are not known. */
+  formKeys: ReadonlySet<string> | undefined;
+  onSaved: (t: BadgeTemplate) => void;
+}) {
+  const t = useLabels();
+  // The version the edits started from. A newer one from the server is taken over only while
+  // nothing is unsaved: a refetch must not wipe what the admin is designing.
+  const [base, setBase] = useState(() => ({
+    version: template?.version ?? 0,
+    body: bodyOf(template),
+  }));
+  const [body, setBody] = useState<BadgeTemplateUpsert>(base.body);
+  /** Restarts the editor from a version of the template. */
+  const load = (from: BadgeTemplate) => {
+    const next = bodyOf(from);
+    setBase({ version: from.version, body: next });
+    setBody(next);
+  };
   const save = useSaveBadgeTemplate();
   const makeDefault = useMakeBadgeDefault();
   const status = useSetBadgeStatus();
   const validation = useMemo(() => validateBadge(body), [body]);
-  const dirty = !sameBadge(body, initial);
+  const dirty = !sameBadge(body, base.body);
+  if (template && template.version > base.version && !dirty) load(template);
+  useFormInProgress(dirty);
   const blocks = body.definition.blocks;
   const patchBlocks = (next: typeof blocks) =>
     setBody((b) => ({ ...b, definition: { ...b.definition, blocks: next } }));
@@ -104,7 +127,6 @@ function BadgeEditor({
 
   return (
     <div>
-      {holder}
       <Flex gap={8} wrap align="center" style={{ marginBottom: 12 }}>
         {template && <Tag color="blue">{t('builder.version', { version: template.version })}</Tag>}
         {template?.isDefault && <Tag color="green">{t('studio.badge.default')}</Tag>}
@@ -185,6 +207,14 @@ function BadgeEditor({
                       }
                     />
                   )}
+                  {block.type === 'COMPANY' &&
+                    formKeys &&
+                    !formKeys.has(block.field ?? 'company') && (
+                      // The preview shows a sample value for any key, so a typo only shows here.
+                      <Typography.Text type="warning" role="status" style={{ flex: '1 1 100%' }}>
+                        {t('studio.badge.field.unknown')}
+                      </Typography.Text>
+                    )}
                   {block.type === 'COMPANY' && (
                     <Input
                       style={{ flex: '1 1 140px' }}
@@ -251,7 +281,12 @@ function BadgeEditor({
                     }
                     onChange={(e) => setColor(k, e.target.value)}
                   />
-                  <span>{t(`studio.badge.color.${k}` as LabelKey)}</span>
+                  <span>
+                    {/* Unset, the band prints in the visitor type's colour, not the one shown. */}
+                    {k === 'accent' && !body.definition.colors?.accent
+                      ? t('studio.badge.color.accentAuto')
+                      : t(`studio.badge.color.${k}` as LabelKey)}
+                  </span>
                 </Flex>
               ))}
             </Flex>
@@ -300,7 +335,7 @@ function BadgeEditor({
               { ...(template ? { id: template.id } : {}), body: validation.body },
               {
                 onSuccess: (saved) => {
-                  void messageApi.success(t('studio.badge.saved', { version: saved.version }));
+                  load(saved);
                   onSaved(saved);
                 },
               },
@@ -343,7 +378,17 @@ export default function BadgeTab() {
   const rawFormat = snapshot?.values['badge.numberFormat'];
   const numberFormat = typeof rawFormat === 'string' ? rawFormat : DEFAULT_BADGE_NUMBER_FORMAT;
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Here, not in the editor, so that the "Saved" message outlives a change of editor.
+  const [messageApi, holder] = message.useMessage();
+  const types = useAdminVisitorTypes();
+  const formKeys = useMemo(
+    () =>
+      types.data && new Set(types.data.flatMap((x) => x.form.definition.fields.map((f) => f.key))),
+    [types.data],
+  );
   const items = query.data ?? [];
+  // Keep showing the template first shown: a re-ordered list must not swap it under the admin.
+  if (selectedId === null && items[0]) setSelectedId(items[0].id);
   const current =
     selectedId === 'new'
       ? null
@@ -351,6 +396,7 @@ export default function BadgeTab() {
 
   return (
     <div>
+      {holder}
       <Typography.Paragraph type="secondary">{t('studio.badge.intro')}</Typography.Paragraph>
       {query.isError && (
         <ErrorState
@@ -395,10 +441,14 @@ export default function BadgeTab() {
             {current !== undefined || selectedId === 'new' ? (
               <Card>
                 <BadgeEditor
-                  key={current ? `${current.id}-${current.version}` : 'new'}
+                  key={current?.id ?? 'new'}
                   template={current ?? null}
                   numberFormat={numberFormat}
-                  onSaved={(saved) => setSelectedId(saved.id)}
+                  formKeys={formKeys}
+                  onSaved={(saved) => {
+                    void messageApi.success(t('studio.badge.saved', { version: saved.version }));
+                    setSelectedId(saved.id);
+                  }}
                 />
               </Card>
             ) : (

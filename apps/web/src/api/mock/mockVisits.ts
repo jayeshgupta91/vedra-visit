@@ -11,13 +11,14 @@
  * time out; approve them from the host window. Responses are plain objects shaped like the
  * contract. Reached only through `mockServer.ts` (DEV).
  */
-/* eslint-disable @typescript-eslint/no-non-null-assertion -- dev-only mock with fixed demo data */
 import {
   DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_VISITOR_IDENTIFIER,
   maskMobile,
   maskVisitorIdentifier,
   normalizeVisitorIdentifier,
+  PASS_MOBILE_DISPLAYS,
+  passMobileText,
   VisitorIdentifierConfigSchema,
   type AuditIntegrity,
   type AuditLogItem,
@@ -388,6 +389,15 @@ export function detail(s: MockState, x: MockVisit, req: MockRequest): VisitDetai
     approvals: x.approvals,
     overrideReason: x.overrideReason,
     hostPhone: EMPLOYEES.find((e) => e.id === x.hostId)?.phone ?? null,
+    ...(x.status === 'CHECKED_IN'
+      ? {
+          passMobile: passMobileText(
+            x.mobile,
+            PASS_MOBILE_DISPLAYS.find((d) => d === mockSettingValue('badge.mobileDisplay')) ??
+              'MASKED',
+          ),
+        }
+      : {}),
   };
 }
 
@@ -916,72 +926,6 @@ export function handleVisitsApi(req: MockRequest): Response | null {
       pendingApproval: s.visits.filter((x) => x.status === 'PENDING_APPROVAL').length,
       overstay: s.visits.filter((x) => summary(s, x, req).overstay).length,
       last7Days,
-    });
-  }
-
-  if (method === 'GET' && path === '/reports/summary') {
-    const from = query.get('from') ?? dayKey(minutesAgo(30 * 1440));
-    const to = query.get('to') ?? dayKey(iso(new Date()));
-    const days = Math.max(
-      1,
-      Math.min(
-        60,
-        Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1,
-      ),
-    );
-    const byDay = Array.from({ length: days }, (_, i) => {
-      const d = new Date(new Date(from).getTime() + i * 86_400_000);
-      return { date: dayKey(iso(d)), visits: [6, 11, 9, 14, 8, 3, 2][i % 7] as number };
-    });
-    const total = byDay.reduce((a, d) => a + d.visits, 0);
-    return json(200, {
-      from,
-      to,
-      totalVisits: total,
-      uniqueVisitors: Math.round(total * 0.7),
-      avgDurationMinutes: 74.5,
-      byType: s.types.map((t, i) => ({
-        code: t.code,
-        name: t.name,
-        color: t.color,
-        visits: Math.round(total * [0.4, 0.3, 0.2, 0.1][i % 4]!),
-      })),
-      byDay,
-      byHour: Array.from({ length: 24 }, (_, h) => ({
-        hour: h,
-        visits: h >= 9 && h <= 18 ? ([8, 14, 12, 9, 6, 10, 13, 11, 6, 3][h - 9] as number) : 0,
-      })).filter((x) => x.hour >= 8 && x.hour <= 19),
-      topHosts: EMPLOYEES.map((e, i) => ({
-        name: e.name,
-        visits: [34, 28, 21, 17, 9][i] as number,
-      })),
-    });
-  }
-  if (method === 'GET' && path === '/reports/export') {
-    addAudit(
-      s,
-      {
-        action: 'DATA_ACCESS.REPORT_EXPORTED',
-        entity: 'report',
-        entityId: null,
-        entityLabel: 'Visitor register',
-        changes: { rows: 60 },
-      },
-      req,
-    );
-    save(s);
-    const csv =
-      'Visitor,Type,Host,In,Out\n' +
-      s.visits
-        .map(
-          (x) => `${x.fullName},${x.typeId},${x.hostId},${x.checkInAt ?? ''},${x.checkOutAt ?? ''}`,
-        )
-        .join('\n');
-    return new Response(csv, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      },
     });
   }
 

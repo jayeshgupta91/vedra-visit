@@ -36,6 +36,7 @@ import { enScreens } from '@/i18n/enScreens';
 import { loadLanguage, resolveLabel, type Language } from '@/i18n/labels';
 import { useLabels } from '@/i18n/labels';
 import { formatDateTime } from '@/lib/format';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** At most this many search matches are drawn; refine the search to narrow down. */
 const MAX_RESULTS = 40;
@@ -70,6 +71,7 @@ function LabelRow({
   const set = useSetLabel();
   const reset = useResetLabel();
   const [text, setText] = useState(override?.text ?? '');
+  useFormInProgress(text.trim() !== (override?.text ?? ''));
   const [messageApi, holder] = message.useMessage();
   const error = set.error ?? reset.error;
   return (

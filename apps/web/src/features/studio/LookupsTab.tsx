@@ -42,6 +42,7 @@ import { errorLabelKey } from '@/api/errors';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorState } from '@/components/ErrorState';
 import { useLabels } from '@/i18n/labels';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** One editable item row. Remount (key) when the server copy changes. */
 function ItemRow({
@@ -59,6 +60,7 @@ function ItemRow({
   const [sortOrder, setSortOrder] = useState(item.sortOrder);
   const [active, setActive] = useState(item.isActive);
   const dirty = label !== item.label || sortOrder !== item.sortOrder || active !== item.isActive;
+  useFormInProgress(dirty);
   return (
     <div style={{ padding: '10px 0', borderBottom: '1px solid rgba(128,128,128,.2)' }}>
       <Flex gap={8} wrap align="center">
@@ -130,9 +132,13 @@ function ListEditor({ id }: { id: string }) {
   const updateList = useUpdateLookupList();
   const [messageApi, holder] = message.useMessage();
   const [form] = Form.useForm<{ code: string; label: string }>();
+  const newCode = Form.useWatch('code', form);
+  const newLabel = Form.useWatch('label', form);
+  useFormInProgress(!!newCode || !!newLabel);
   const list = query.data;
 
-  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError && !list)
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!list) return <Skeleton active />;
   const items = [...(list.items ?? [])].sort(
     (a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label),
@@ -239,6 +245,9 @@ export default function LookupsTab() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [form] = Form.useForm<{ code: string; name: string }>();
+  const newCode = Form.useWatch('code', form);
+  const newName = Form.useWatch('name', form);
+  useFormInProgress(creating && (!!newCode || !!newName));
   const items = lists.data ?? [];
   const activeId = selectedId ?? items[0]?.id ?? null;
 

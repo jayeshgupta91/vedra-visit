@@ -16,6 +16,7 @@ import { useSetWatchlistStatus } from '@/api/security';
 import type { LabelKey } from '@/i18n/en';
 import { useLabels } from '@/i18n/labels';
 import { validateWatchlistStatus, watchlistServerError } from './watchlistModel';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** Props of {@link WatchlistStatusModal}. */
 export interface WatchlistStatusModalProps {
@@ -63,6 +64,7 @@ function StatusForm({
   const t = useLabels();
   const mutation = useSetWatchlistStatus();
   const [reason, setReason] = useState('');
+  useFormInProgress(reason !== '');
   const [error, setError] = useState<LabelKey | undefined>();
   const [existingId, setExistingId] = useState<string | undefined>();
   // The dialog flips the CURRENT state: an active entry is deactivated, an inactive one reactivated.

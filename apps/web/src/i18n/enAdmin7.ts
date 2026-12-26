@@ -7,7 +7,8 @@
  * audit archives, saved reports, user activity, and the API errors those screens can show. Spread
  * into `enScreens` so it is part of the lazy screens dictionary (never in the guard route's first
  * download). The Hindi counterpart is `hiAdmin7.ts`; `hi.spec.ts` checks keys and placeholders.
- * Everything uses the `a7.` prefix (except `error.*`) so it cannot collide with other dictionaries.
+ * Everything uses the `a7.` prefix (except `error.*` and the Reports page's `reports.*`) so it cannot
+ * collide with other dictionaries.
  */
 export const enAdmin7 = {
   // Shared words
@@ -384,6 +385,12 @@ export const enAdmin7 = {
   'a7.jobs.type.VISIT_ANONYMISE': 'Visit anonymisation',
   'a7.jobs.type.AUDIT_ARCHIVE': 'Audit archive',
   'a7.jobs.type.HOUSEKEEPING': 'Housekeeping',
+  'a7.jobs.type.INVITE_EXPIRY': 'Invite expiry',
+  'a7.jobs.type.INVITE_EXPIRY.help':
+    'Marks invited people who did not arrive as no-show and closes their invites.',
+  'a7.jobs.type.PENDING_EXPIRY': 'Unanswered requests',
+  'a7.jobs.type.PENDING_EXPIRY.help':
+    "Closes visits still waiting for approval after the site's day has ended.",
   'a7.jobs.type.OVERSTAY_SCAN.help': 'Flags visitors who stayed past their expected time.',
   'a7.jobs.type.AUDIT_VERIFY.help': 'Checks that the audit trail has not been tampered with.',
   'a7.jobs.type.RETENTION_PURGE.help': 'Deletes visitor photos older than the retention period.',
@@ -410,6 +417,59 @@ export const enAdmin7 = {
   'a7.archives.sha': 'SHA-256',
   'a7.archives.created': 'Created',
 
+  // Reports: filters and the visitor list
+  'reports.search': 'Search name, mobile or badge no.',
+  'reports.period': 'Period',
+  'reports.filters': 'Filters',
+  'reports.filtersCount': 'Filters ({count})',
+  'reports.clearFilters': 'Clear filters',
+  'reports.activeFilters': 'Active filters',
+  'reports.removeFilter': 'Remove filter: {name}',
+  'reports.filter.site': 'Site',
+  'reports.filter.type': 'Visitor type',
+  'reports.filter.host': 'Host',
+  'reports.filter.department': 'Department',
+  'reports.filter.status': 'Status',
+  'reports.filter.allSites': 'All sites',
+  'reports.filter.allTypes': 'All visitor types',
+  'reports.filter.allHosts': 'All hosts',
+  'reports.filter.allDepartments': 'All departments',
+  'reports.filter.anyStatus': 'Any status',
+  'reports.filter.noHost': 'No host found',
+  'reports.unknownChoice': 'Not available',
+  'reports.chip': '{name}: {value}',
+  'reports.chip.search': 'Search',
+  'reports.chip.dates': 'Dates: {from} to {to}',
+  'reports.rangeTooLong': 'Choose a period of at most 366 days.',
+  'reports.exportCount': 'Export Excel ({count} visits)',
+  'reports.exportOne': 'Export Excel (1 visit)',
+  'reports.exportCapped':
+    'The Excel file holds at most {max} visits, the oldest first. Choose a shorter period to get them all.',
+  'reports.chart.hint': 'Select a visitor type, host or day to see those visits in the list below.',
+  'reports.chart.show': 'Show visits: {name} ({count})',
+  'reports.visits': 'Visitors',
+  'reports.pager': '{from} to {to} of {total}',
+  'reports.noMatch': 'No visits match these filters',
+  'reports.noVisits': 'No visits in these dates',
+  'reports.openVisit': 'Open the visit of {name}',
+  'reports.searchNotSaved': 'The search text is not saved with the report.',
+  'reports.notMet': 'Not confirmed',
+  'reports.col.badge': 'Badge no.',
+  'reports.col.date': 'Date',
+  'reports.col.in': 'In',
+  'reports.col.out': 'Out',
+  'reports.col.minutes': 'Minutes',
+  'reports.col.visitor': 'Visitor',
+  'reports.col.mobile': 'Mobile',
+  'reports.col.type': 'Type',
+  'reports.col.host': 'Host',
+  'reports.col.department': 'Department',
+  'reports.col.purpose': 'Purpose',
+  'reports.col.status': 'Status',
+  'reports.col.site': 'Site',
+  'reports.col.gateIn': 'Gate in',
+  'reports.col.gateOut': 'Gate out',
+  'reports.col.metHost': 'Met host',
   // Saved reports
   'a7.reports.pick': 'Saved reports',
   'a7.reports.none': 'No saved reports yet',

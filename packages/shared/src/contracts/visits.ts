@@ -10,7 +10,7 @@
  * server. Errors use `ApiError` (contracts/errors.ts).
  */
 import { z } from 'zod';
-import { VISIT_STATUSES } from '../enums.js';
+import { VISIT_STATUSES, VisitStatus } from '../enums.js';
 import { FormDefinitionSchema, MobileSchema } from './forms.js';
 import { ExpectedVisitSchema } from './invites.js';
 import {
@@ -206,6 +206,26 @@ export function maskMobile(mobile: string | null | undefined): string | null {
   return `${mobile.slice(0, 2)}${'x'.repeat(mobile.length - 4)}${mobile.slice(-2)}`;
 }
 
+/** Values of `badge.mobileDisplay`: the visitor's mobile number on the pass (ADR-072). */
+export const PASS_MOBILE_DISPLAYS = ['MASKED', 'FULL', 'HIDDEN'] as const;
+/** How the pass shows the mobile number. */
+export type PassMobileDisplay = (typeof PASS_MOBILE_DISPLAYS)[number];
+
+/**
+ * The mobile number as printed on the visitor pass.
+ *
+ * @param mobile  - The full number, or null/empty when there is none.
+ * @param display - The `badge.mobileDisplay` setting.
+ * @returns The text to print, or null for nothing.
+ */
+export function passMobileText(
+  mobile: string | null | undefined,
+  display: PassMobileDisplay,
+): string | null {
+  if (!mobile || display === 'HIDDEN') return null;
+  return display === 'FULL' ? mobile : maskMobile(mobile);
+}
+
 /** A visit as shown in lists and on the badge. */
 export const VisitSummarySchema = z.object({
   id: Uuid,
@@ -287,6 +307,12 @@ export const VisitDetailSchema = VisitSummarySchema.extend({
    * with `visit.checkin`; null otherwise or when the host has no phone.
    */
   hostPhone: z.string().nullable(),
+  /**
+   * The mobile number to print on the visitor pass (`badge.mobileDisplay` of the visit's site,
+   * ADR-072); null = print none. Only for `visit.checkin` users while the visitor is inside:
+   * absent otherwise, and the pass then uses `visitor.mobileMasked`.
+   */
+  passMobile: z.string().nullable().optional(),
 });
 /** Full visit detail. */
 export type VisitDetail = z.infer<typeof VisitDetailSchema>;
@@ -444,16 +470,111 @@ export const ReportSummarySchema = z.object({
   ),
   byDay: z.array(z.object({ date: z.iso.date(), visits: z.number().int() })),
   byHour: z.array(z.object({ hour: z.number().int().min(0).max(23), visits: z.number().int() })),
-  topHosts: z.array(z.object({ name: z.string(), visits: z.number().int() })),
+  /** `id` = employee id, so a click on a host filters the register. */
+  topHosts: z.array(z.object({ id: Uuid, name: z.string(), visits: z.number().int() })),
 });
 /** Report summary. */
 export type ReportSummary = z.infer<typeof ReportSummarySchema>;
 
-/** Query of the report endpoints. Defaults: the last 30 days. Max range 366 days. */
+/** Visit states a report row can have: reports list admitted visits (check-in in the range). */
+export const REPORT_STATUSES = [VisitStatus.CHECKED_IN, VisitStatus.CHECKED_OUT] as const;
+
+/**
+ * Query of the report endpoints. Defaults: the last 30 days. Max range 366 days. The summary, the
+ * register and the Excel export take the same filters, so all three always show the same visits.
+ */
 export const ReportQuerySchema = z.object({
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
+  /**
+   * Part of the visitor's name or badge number, or the mobile. Callers without
+   * `visitor.mobile_view` match a mobile only by the complete number, so searching digit by digit
+   * cannot reveal a masked one. Never written to the audit trail (personal data).
+   */
+  q: z.string().trim().max(100).optional(),
+  siteId: Uuid.optional(),
+  visitorTypeCode: z.string().max(40).optional(),
+  hostEmployeeId: Uuid.optional(),
+  /** Exact department name of the host. */
+  department: z.string().trim().max(100).optional(),
+  status: z.enum(REPORT_STATUSES).optional(),
 });
+/** Filters shared by the report endpoints. */
+export type ReportQuery = z.infer<typeof ReportQuerySchema>;
+
+/** Rows per page of the on-screen register. */
+export const REPORT_PAGE_SIZE_MAX = 100;
+
+/** Query of `GET /reports/register`: the report filters plus the page. */
+export const ReportRegisterQuerySchema = ReportQuerySchema.extend({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(10).max(REPORT_PAGE_SIZE_MAX).default(25),
+});
+/** Query of the on-screen register. */
+export type ReportRegisterQuery = z.infer<typeof ReportRegisterQuerySchema>;
+
+/** One line of the visitor register: the same facts as a row of the Excel export. */
+export const ReportRegisterRowSchema = z.object({
+  /** Visit id (opens the visit details). */
+  id: Uuid,
+  badgeNo: z.string().nullable(),
+  checkInAt: IsoDateTime,
+  checkOutAt: IsoDateTime.nullable(),
+  /** Whole minutes on site; null while the visitor is still inside. */
+  minutes: z.number().int().nullable(),
+  visitorName: z.string(),
+  /** Full with `visitor.mobile_view`, masked otherwise (ADR-053). */
+  mobile: z.string().nullable(),
+  typeName: z.string(),
+  typeColor: z.string(),
+  hostName: z.string(),
+  department: z.string().nullable(),
+  purpose: z.string(),
+  status: z.enum(VISIT_STATUSES),
+  siteName: z.string(),
+  gateIn: z.string().nullable(),
+  gateOut: z.string().nullable(),
+  /** When the host confirmed the meeting (ADR-050). */
+  hostMetAt: IsoDateTime.nullable(),
+});
+/** One line of the visitor register. */
+export type ReportRegisterRow = z.infer<typeof ReportRegisterRowSchema>;
+
+/**
+ * `GET /reports/register` (report.view): one page of the visitor register, newest check-in first.
+ * Audited as `DATA_ACCESS.REPORT_VIEWED` (range, filter names and total; never the search text).
+ */
+export const ReportRegisterPageSchema = z.object({
+  /** IANA timezone the report's days and times are shown in. */
+  timezone: z.string(),
+  total: z.number().int(),
+  page: z.number().int(),
+  pageSize: z.number().int(),
+  items: z.array(ReportRegisterRowSchema),
+});
+/** One page of the visitor register. */
+export type ReportRegisterPage = z.infer<typeof ReportRegisterPageSchema>;
+
+/** `GET /reports/filter-options` (report.view): choices of the filter lists, own sites only. */
+export const ReportFilterOptionsSchema = z.object({
+  sites: z.array(z.object({ id: Uuid, name: z.string() })),
+  types: z.array(z.object({ code: z.string(), name: z.string(), color: z.string() })),
+  departments: z.array(z.string()),
+});
+/** Choices of the report filters. */
+export type ReportFilterOptions = z.infer<typeof ReportFilterOptionsSchema>;
+
+/** Query of `GET /reports/hosts`: a name part, or the id of an already chosen host. */
+export const ReportHostQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  id: Uuid.optional(),
+});
+/** `GET /reports/hosts` (report.view): up to 20 matching hosts, inactive ones included. */
+export const ReportHostsSchema = z.object({
+  items: z.array(z.object({ id: Uuid, name: z.string(), department: z.string().nullable() })),
+});
+/** Hosts offered by the report filter. */
+export type ReportHosts = z.infer<typeof ReportHostsSchema>;
 
 /* ------------------------------------------------------------------------------- audit log -- */
 

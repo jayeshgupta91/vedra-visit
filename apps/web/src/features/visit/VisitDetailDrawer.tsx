@@ -168,7 +168,7 @@ export function VisitDetailDrawer({ visitId, onClose }: VisitDetailDrawerProps) 
 
   const body = query.isLoading ? (
     <Skeleton active paragraph={{ rows: 8 }} />
-  ) : query.isError ? (
+  ) : query.isError && !query.data ? (
     <Alert type="error" showIcon title={t(errorLabelKey(query.error))} />
   ) : canAudit && visitId ? (
     <Tabs

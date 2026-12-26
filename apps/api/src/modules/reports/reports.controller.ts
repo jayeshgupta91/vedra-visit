@@ -3,8 +3,12 @@
  * @module reports
  *
  *   GET /dashboard/today                      live counters + 7 days     visit.view
- *   GET /reports/summary?from=&to=            report summary             report.view
- *   GET /reports/export?from=&to=&format=xlsx Excel visitor register     report.export (audited)
+ *   GET /reports/summary                      report summary             report.view
+ *   GET /reports/register                     register, page by page     report.view   (audited)
+ *   GET /reports/export                       Excel visitor register     report.export (audited)
+ *       summary, register and export take the same filters (`ReportQuerySchema`)
+ *   GET /reports/filter-options               sites, types, departments  report.view
+ *   GET /reports/hosts?q=&id=                 hosts for the filter       report.view
  *   GET    /reports/saved                     own + shared + tenant-wide report.view
  *   POST   /reports/saved                     create                     report.view  ADMIN.SAVED_REPORT_CREATED
  *   PUT    /reports/saved/:id                 owner / admin              report.view  ADMIN.SAVED_REPORT_UPDATED
@@ -13,7 +17,12 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
 import {
   type DashboardToday,
+  type ReportFilterOptions,
+  ReportHostQuerySchema,
+  type ReportHosts,
   ReportQuerySchema,
+  type ReportRegisterPage,
+  ReportRegisterQuerySchema,
   type ReportSummary,
   type SavedReport,
   SavedReportUpsertSchema,
@@ -28,6 +37,10 @@ import { SavedReportsService } from './saved-reports.service.js';
 
 /** Report query (`format` is ignored: xlsx is the only export format; unknown keys are stripped). */
 class ReportQueryDto extends createZodDto(ReportQuerySchema) {}
+/** Register query: the report filters plus the page. */
+class ReportRegisterQueryDto extends createZodDto(ReportRegisterQuerySchema) {}
+/** Host search of the report filter. */
+class ReportHostQueryDto extends createZodDto(ReportHostQuerySchema) {}
 /** Saved report body. */
 class SavedReportDto extends createZodDto(SavedReportUpsertSchema) {}
 /** Dashboard. */
@@ -57,7 +70,7 @@ export class ReportsController {
   ) {}
 
   /**
-   * @param query - from/to (default: last 30 days).
+   * @param query - Period (default: last 30 days) and filters.
    * @returns The summary.
    */
   @Get('summary')
@@ -67,7 +80,35 @@ export class ReportsController {
   }
 
   /**
-   * @param query - from/to.
+   * @param query - Period, filters, page and page size.
+   * @returns One page of the visitor register, newest check-in first.
+   * @sideeffect Audit `DATA_ACCESS.REPORT_VIEWED` (deduplicated).
+   */
+  @Get('register')
+  @RequirePermission('report.view')
+  register(@Query() query: ReportRegisterQueryDto): Promise<ReportRegisterPage> {
+    return this.reports.register(query);
+  }
+
+  /** @returns The choices of the report filters (the caller's sites only). */
+  @Get('filter-options')
+  @RequirePermission('report.view')
+  filterOptions(): Promise<ReportFilterOptions> {
+    return this.reports.filterOptions();
+  }
+
+  /**
+   * @param query - Part of a name, or a host's id.
+   * @returns Up to 20 hosts.
+   */
+  @Get('hosts')
+  @RequirePermission('report.view')
+  hosts(@Query() query: ReportHostQueryDto): Promise<ReportHosts> {
+    return this.reports.hosts(query);
+  }
+
+  /**
+   * @param query - Period and filters.
    * @param res   - Response the workbook is written to.
    * @throws AppException 429 BUSY_TRY_LATER while another export of the tenant runs.
    * @sideeffect Audit `DATA_ACCESS.REPORT_EXPORTED`.

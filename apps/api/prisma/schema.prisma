@@ -544,6 +544,8 @@ model Visitor {
   @@index([tenantId, mobile])
   // Name search in the visit log / reports.
   @@index([tenantId, fullName])
+  // Whose photo is this (files.service.ts, check-in).
+  @@index([tenantId, photoFileId])
   @@map("visitors")
 }
 
@@ -677,6 +679,8 @@ model Visit {
   // Visitor history, host's approvals (`/approvals/mine`).
   @@index([tenantId, visitorId])
   @@index([tenantId, hostEmployeeId, status])
+  // Who may see a photo: is it on a visit at one of my sites (files.service.ts).
+  @@index([tenantId, photoFileId])
   // Search inside custom answers (reports later).
   @@index([customData], type: Gin)
   @@map("visits")

@@ -48,6 +48,8 @@ test('STRICT two tabs: both refresh at the same instant, neither is logged out',
   context,
   page,
 }) => {
+  // While the live stream works the list is polled only once a minute: without it, every few seconds.
+  await context.route(/\/api\/v1\/events(\/|\?|$)/, (route) => route.abort());
   await staffLogin(page, HOST_LOGIN['E003']!, DEMO.password);
   await expect(page).toHaveURL(/\/host$/);
   const second = await context.newPage();

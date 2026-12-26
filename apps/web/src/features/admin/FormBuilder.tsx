@@ -68,6 +68,7 @@ import { initialCustomData } from '@/lib/customData';
 import { formatDateTime } from '@/lib/format';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
+import { useFormInProgress } from '@/pwa/busy';
 import {
   addRow,
   buildPublishPayload,
@@ -97,7 +98,8 @@ function payloadOf(definition: FormDefinition): string {
 /** Loads the form admin view, then renders the editor. */
 export function FormBuilder({ type, onPublished }: FormBuilderProps) {
   const query = useFormAdmin(type.id);
-  if (query.isError) {
+  // Only without data: a failed background refetch must not unmount the editor.
+  if (query.isError && !query.data) {
     return (
       <ErrorState
         error={query.error}
@@ -175,6 +177,7 @@ function FormEditor({
   const differsFromDraft =
     current !== payloadOf(startDefinition) || (!admin.draft && differsFromPublished);
   const hasDraft = admin.draft !== null;
+  useFormInProgress(differsFromDraft);
 
   const livePreview = useMemo(
     () => ({

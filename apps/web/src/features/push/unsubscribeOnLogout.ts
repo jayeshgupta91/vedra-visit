@@ -7,7 +7,8 @@
  * this device" card) and from the browser. Best effort and quiet: offline, no service worker, no
  * subscription or a server error never blocks the logout. The local subscription is dropped even
  * when the server call fails, so the push service refuses later messages (the server then prunes
- * the endpoint). Lazy-loaded by `AuthProvider.logout`, so it is not in the guard's first download.
+ * the endpoint). Lazy-loaded by the sign-out (api/signInOut.ts), so it is not in the guard's first
+ * download.
  */
 import { apiRequest } from '@/api/client';
 import { currentSubscription } from './pushClient';

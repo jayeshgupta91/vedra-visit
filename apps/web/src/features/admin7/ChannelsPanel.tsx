@@ -37,6 +37,7 @@ import { ErrorState } from '@/components/ErrorState';
 import { useLabels } from '@/i18n/labels';
 import type { LabelKey } from '@/i18n/en';
 import { useDrawerWidth } from '@/lib/useMediaQuery';
+import { useFormInProgress } from '@/pwa/busy';
 
 /** A plain setting value. */
 type SettingValue = string | number | boolean;
@@ -88,6 +89,15 @@ function ChannelEditor({ channel, onClose, onSaved }: ChannelEditorProps) {
   const secretsChange = removeSecrets || cleanSecrets.length > 0;
   const settings: Record<string, SettingValue> = Object.fromEntries(
     rows.filter((r) => r.key.trim() !== '').map((r) => [r.key.trim(), r.value]),
+  );
+
+  useFormInProgress(
+    enabled !== channel.isEnabled ||
+      secretsChange ||
+      JSON.stringify(settings) !==
+        JSON.stringify(
+          Object.fromEntries(Object.entries(channel.settings).map(([k, v]) => [k, asSetting(v)])),
+        ),
   );
 
   const submit = () => {
@@ -323,7 +333,7 @@ export function ChannelsPanel() {
   const [messageApi, holder] = message.useMessage();
 
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 6 }} />;
-  if (query.isError) {
+  if (query.isError && !query.data) {
     return (
       <ErrorState
         error={query.error}

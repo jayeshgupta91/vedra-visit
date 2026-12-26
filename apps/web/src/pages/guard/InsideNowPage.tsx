@@ -25,7 +25,7 @@ import { LogoutOutlined, PrinterOutlined, WarningFilled } from '@ant-design/icon
 import type { VisitSummary } from '@entrygate/shared';
 import { ApiRequestError, isConnectionError } from '@/api/client';
 import { errorLabelKey } from '@/api/errors';
-import { useCheckout, useInside } from '@/api/visits';
+import { CheckoutQueuedError, useCheckout, useInside } from '@/api/visits';
 import { useNavigate } from 'react-router';
 import { useCan } from '@/auth/authContext';
 import { EmptyState } from '@/components/EmptyState';
@@ -40,7 +40,7 @@ import { VisitDetailDrawer } from '@/features/visit/VisitDetailDrawer';
 import { useLabels } from '@/i18n/labels';
 import { useIsMobile } from '@/lib/useMediaQuery';
 import { formatDateTime, formatElapsed, formatTime } from '@/lib/format';
-import { insideCopy, queueCheckout, useInsideCopy, useOwnerKey } from '@/offline/offlineSync';
+import { insideCopy, useInsideCopy, useOwnerKey } from '@/offline/offlineSync';
 import { playTone } from '@/lib/sound';
 import { toInsideRows, type InsideRow } from '@/offline/insideCopy';
 
@@ -159,30 +159,34 @@ export default function InsideNowPage() {
       return;
     }
     setConfirmId(null);
-    const body = { visitId: v.id };
-    checkout.mutate(body, {
-      onSuccess: () => {
-        playTone('success');
-        setNotice({ type: 'success', text: t('inside.checkedOut', { name: v.visitor.fullName }) });
-      },
-      onError: (error) => {
-        if (isConnectionError(error)) {
-          void queueCheckout({ body, badgeNo: v.badgeNo }).then(({ pending }) => {
-            playTone('success');
-            setNotice({ type: 'warning', text: t('checkout.queued', { count: pending }) });
+    checkout.mutate(
+      { visitId: v.id, badgeNo: v.badgeNo },
+      {
+        onSuccess: () => {
+          playTone('success');
+          setNotice({
+            type: 'success',
+            text: t('inside.checkedOut', { name: v.visitor.fullName }),
           });
-          return;
-        }
-        playTone('error');
-        setNotice({
-          type: 'error',
-          text:
-            error instanceof ApiRequestError && error.code === 'INVALID_STATE'
-              ? t('checkout.alreadyOut')
-              : t(errorLabelKey(error)),
-        });
+        },
+        onError: (error) => {
+          // Kept on this device by `useCheckout`, to be sent later.
+          if (error instanceof CheckoutQueuedError) {
+            playTone('success');
+            setNotice({ type: 'warning', text: t('checkout.queued', { count: error.pending }) });
+            return;
+          }
+          playTone('error');
+          setNotice({
+            type: 'error',
+            text:
+              error instanceof ApiRequestError && error.code === 'INVALID_STATE'
+                ? t('checkout.alreadyOut')
+                : t(errorLabelKey(error)),
+          });
+        },
       },
-    });
+    );
   };
 
   // Save the list after each successful load (throttled inside `save`).
@@ -204,8 +208,12 @@ export default function InsideNowPage() {
           : null
       : null;
 
+  // A server error on a poll (e.g. the API restarting) keeps the list already on screen.
+  const keepList =
+    !!query.data && query.error instanceof ApiRequestError && query.error.status >= 500;
+
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 6 }} />;
-  if (query.isError && !offlineView) {
+  if (query.isError && !offlineView && !keepList) {
     return (
       <ErrorState
         error={query.error}

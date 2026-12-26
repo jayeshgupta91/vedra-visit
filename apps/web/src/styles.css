@@ -363,3 +363,37 @@ body {
 .eg-row-card:hover {
   border-color: var(--ant-color-primary-border) !important;
 }
+
+/* Hover and focus marks of the clickable bars in components/charts.tsx. */
+.eg-chart-row {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.eg-chart-row:hover,
+.eg-chart-row:focus-visible {
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.eg-chart-bar {
+  cursor: pointer;
+  outline: none;
+}
+
+.eg-chart-bar:hover .eg-chart-target {
+  fill: rgba(128, 128, 128, 0.12);
+}
+
+.eg-chart-bar:focus-visible .eg-chart-target {
+  fill: rgba(128, 128, 128, 0.18);
+  stroke: currentColor;
+  stroke-width: 2;
+}

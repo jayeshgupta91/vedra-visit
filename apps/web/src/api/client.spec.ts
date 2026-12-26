@@ -3,10 +3,16 @@
  * @module web/api
  *
  * The API client: a 401 triggers exactly one shared refresh and one retry; a failed refresh ends
- * the session; the token is never persisted.
+ * the session; the token is never persisted; a tab never goes on as another user.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, onSessionLost, setFetchImplementation, tokenStore } from './client';
+import {
+  apiRequest,
+  onSessionLost,
+  sessionOwner,
+  setFetchImplementation,
+  tokenStore,
+} from './client';
 
 const user = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -94,5 +100,34 @@ describe('apiRequest', () => {
     expect(tokenStore.get()).toBe('secret-token');
     expect(JSON.stringify({ ...localStorage })).not.toContain('secret-token');
     expect(JSON.stringify({ ...sessionStorage })).not.toContain('secret-token');
+  });
+});
+
+describe('another user signed in from a different tab', () => {
+  it('does not repeat the request as that user, and says so', async () => {
+    tokenStore.set('old');
+    sessionOwner.id = user.id;
+    const other = { ...user, id: '00000000-0000-4000-8000-000000000002' };
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(
+        url.endsWith('/auth/refresh')
+          ? ok({ accessToken: 'theirs', expiresIn: 900, user: other })
+          : unauth(),
+      ),
+    );
+    setFetchImplementation(fetchMock);
+    const changed = vi.spyOn(sessionOwner, 'changed').mockImplementation(() => undefined);
+    const lost = vi.fn();
+    const offLost = onSessionLost(lost);
+
+    await expect(apiRequest('/approvals')).rejects.toMatchObject({ status: 401 });
+
+    expect(changed).toHaveBeenCalledOnce();
+    expect(lost).not.toHaveBeenCalled();
+    expect(tokenStore.get()).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/approvals'))).toHaveLength(1);
+    changed.mockRestore();
+    offLost();
+    sessionOwner.id = null;
   });
 });

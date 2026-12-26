@@ -126,7 +126,7 @@ test.describe('mobile 390x844', () => {
     await staffLogin(page, DEMO.admin, DEMO.password);
     await expect(page).toHaveURL(/\/admin/);
     // The sider is a drawer behind a hamburger on a phone.
-    const burger = page.getByRole('button', { name: 'Menu' });
+    const burger = page.getByRole('button', { name: 'Menu', exact: true });
     await expect(burger).toBeVisible();
     await burger.click();
     await expect(page.getByRole('link', { name: 'Reports' })).toBeVisible();
@@ -172,7 +172,11 @@ test.describe('mobile 390x844', () => {
     await shot('cfg-builder-editor');
     await page.getByRole('tab', { name: 'Live preview' }).click();
     await shot('cfg-builder-preview');
-    await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+    // Config Studio has a "Settings" tab of its own: this is the one of the visitor type.
+    await page
+      .getByRole('tabpanel', { name: 'Visitor types & forms' })
+      .getByRole('tab', { name: 'Settings', exact: true })
+      .click();
     await shot('cfg-type-settings');
     await page.getByRole('button', { name: 'New visitor type' }).click();
     await shot('cfg-new-type');
@@ -335,7 +339,7 @@ test.describe('mobile 390x844', () => {
         .getByRole('button', { name: /Asha Rao/ })
         .first()
         .click();
-      await page.getByText('Meeting', { exact: true }).click();
+      await page.getByText('Business meeting', { exact: true }).click();
       await shotOverlay(page, 'ci-5-host');
       await page.getByRole('button', { name: /^Next/ }).click();
       await expect(page.getByText('Check and confirm')).toBeVisible();

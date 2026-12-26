@@ -62,6 +62,12 @@ import {
   userReferences,
 } from './bundle-plan.js';
 
+/**
+ * Transaction limits of an import or its dry run. A bundle may hold thousands of labels, checked
+ * and written one by one, which does not fit in Prisma's default 5 seconds.
+ */
+const IMPORT_TX = { timeout: 120_000, maxWait: 10_000 } as const;
+
 /** How an import is recorded in the audit trail. */
 interface ImportSource {
   kind: 'IMPORT' | 'PRESET';
@@ -309,8 +315,8 @@ export class BundlesService {
       }
       return { dryRun: change === null, items: run.items, counts, warnings: run.warnings };
     };
-    if (dryRun) return this.db.client.$transaction((tx) => work(tx, null));
-    return this.changes.apply((tx, change) => work(tx, change));
+    if (dryRun) return this.db.client.$transaction((tx) => work(tx, null), IMPORT_TX);
+    return this.changes.apply((tx, change) => work(tx, change), IMPORT_TX);
   }
 
   /** Registry checks of the settings section (unknown / non-TENANT keys are warnings later). */

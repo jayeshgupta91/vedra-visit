@@ -34,6 +34,7 @@ import { handleInvitesApi } from './mockInvites';
 import { afterMockRequest, handleLiveApi } from './mockLive';
 import { emitMockEvent } from './mockEvents';
 import { handleOrgAdminApi } from './mockOrgAdmin';
+import { handleReportsApi } from './mockReports';
 import { handleSecurityApi } from './mockSecurity';
 import { handleVisitsApi } from './mockVisits';
 import { MOCK_ACCOUNTS, MOCK_SITES, MOCK_TENANT, SHARED_EMAIL, type MockAccount } from './mockData';
@@ -242,6 +243,7 @@ export function createMockFetch(options: MockFetchOptions = {}) {
         handleAdminUsersApi(request) ??
         handleSecurityApi(request) ??
         handleLiveApi(request) ??
+        handleReportsApi(request) ??
         handleVisitsApi(request);
       if (response) {
         // Notifications a real server's router would create (host asked, guards told).
