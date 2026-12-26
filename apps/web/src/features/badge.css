@@ -126,6 +126,44 @@
   text-align: left;
 }
 
+/* ---- Safety instructions (ADR-073): paper only, and under the designer's preview ---- */
+
+.eg-instructions {
+  display: none;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4mm;
+  border: 1px solid #000;
+  border-radius: 3mm;
+  background: #fff;
+  color: #000;
+  font-size: 9pt;
+  line-height: 1.35;
+}
+
+.eg-instructions--preview {
+  display: block;
+  margin-top: 4mm;
+}
+
+.eg-instructions h2 {
+  margin: 0 0 3mm;
+  font-size: 1.25em;
+  font-weight: 800;
+  text-align: center;
+  color: inherit;
+}
+
+.eg-instructions ol {
+  margin: 0;
+  padding-inline-start: 1.8em;
+}
+
+.eg-instructions li {
+  margin-bottom: 2.5mm;
+  overflow-wrap: anywhere;
+}
+
 /* ---- Print ---- */
 
 @media print {
@@ -180,6 +218,13 @@
     text-align: left;
   }
 
+  /* Small paper has no room under the pass: the instructions are the next page. */
+  .eg-badge-print .eg-instructions {
+    display: block;
+    break-before: page;
+    break-inside: avoid;
+  }
+
   .eg-no-print {
     display: none !important;
   }
@@ -198,5 +243,17 @@
 @media print and (min-width: 150mm) {
   .eg-badge-print .eg-pass:not(.eg-pass--narrow) {
     zoom: 1.2;
+  }
+
+  /* Top half: the pass. Bottom half: the safety instructions. */
+  .eg-badge-print .eg-sheet-pass {
+    min-height: 144mm;
+  }
+
+  .eg-badge-print .eg-instructions {
+    break-before: auto;
+    margin-top: 4mm;
+    padding: 6mm 10mm;
+    font-size: var(--eg-instructions-size);
   }
 }

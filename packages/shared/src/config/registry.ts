@@ -22,6 +22,7 @@ import {
   DEFAULT_VISITOR_IDENTIFIER,
   VisitorIdentifierConfigSchema,
 } from '../contracts/visitor-identifier.js';
+import { PASS_MOBILE_DISPLAYS, type PassMobileDisplay } from '../contracts/visits.js';
 import { DEFAULT_BADGE_NUMBER_FORMAT, badgeNumberFormatProblem } from './badge-number.js';
 import { CONFIG_KEY_PATTERN, type ConfigScopeType } from './codes.js';
 import { TIME_FORMATS, type TimeFormat } from './time-format.js';
@@ -48,6 +49,8 @@ export type ConfigWidget =
   | 'switch'
   | 'number'
   | 'text'
+  /** Several lines of text. */
+  | 'textarea'
   | 'color'
   | 'url'
   | 'select'
@@ -414,6 +417,59 @@ export const CONFIG_REGISTRY = [
     default: false,
     scopes: ['TENANT', 'SITE'],
     ui: { widget: 'switch' },
+  }),
+  defineConfig<'badge.mobileDisplay', PassMobileDisplay>({
+    key: 'badge.mobileDisplay',
+    category: 'Badges',
+    label: 'Mobile number on the visitor pass',
+    description:
+      'How the visitor’s mobile number appears on the pass: on screen, on paper and in the shared PDF. With "Full number" guards see the number of the visitors who are inside when they open the pass, and so does everyone who sees the pass.',
+    schema: z.enum(PASS_MOBILE_DISPLAYS),
+    // Masked by default: the pass is worn all day and may be lost or forwarded (ADR-072).
+    default: 'MASKED',
+    scopes: ['TENANT', 'SITE'],
+    ui: {
+      widget: 'select',
+      options: [
+        { value: 'MASKED', label: 'Masked (98xxxxxx21)' },
+        { value: 'FULL', label: 'Full number' },
+        { value: 'HIDDEN', label: 'Hidden' },
+      ],
+    },
+  }),
+  defineConfig({
+    key: 'badge.instructionsEnabled',
+    category: 'Badges',
+    label: 'Safety instructions with the pass',
+    description:
+      'Prints the safety instructions together with the visitor pass and puts them in the shared PDF: on an A4 sheet they fill the lower half, below the pass; on A6 paper and badge rolls they come out as a second page.',
+    schema: z.boolean(),
+    // Off by default: a pass prints as it always did until an admin chooses this (ADR-073).
+    default: false,
+    scopes: ['TENANT', 'SITE'],
+    ui: { widget: 'switch' },
+  }),
+  defineConfig({
+    key: 'badge.instructions',
+    category: 'Badges',
+    label: 'Safety instructions text',
+    description:
+      'One instruction per line, in any language: at most 10 lines of 100 characters. Printed only when "Safety instructions with the pass" is on.',
+    schema: z
+      .string()
+      .trim()
+      .refine(
+        (v) => v.split('\n').filter((l) => l.trim()).length <= 10,
+        'At most 10 instructions, one per line',
+      )
+      .refine(
+        (v) => v.split('\n').every((l) => l.trim().length <= 100),
+        'At most 100 characters per line',
+      ),
+    default:
+      'Smoking is not allowed.\nPan masala, gutkha and tobacco are not allowed.\nMobile phones are not allowed.',
+    scopes: ['TENANT', 'SITE'],
+    ui: { widget: 'textarea' },
   }),
   /* ---------------------------------------------------------------------- Live updates -- */
   defineConfig({

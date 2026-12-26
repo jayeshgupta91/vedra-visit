@@ -7,21 +7,25 @@
  * template (passLayout.ts, ADR-066), on the top half of the sheet. BadgeCard.tsx + the print rules
  * in features/badge.css draw the same sections: keep the sizes in step. Drawn in the browser
  * so that names in any script look right and the photo never has to be sent anywhere again.
- * Loaded only when the guard taps "Share PDF". The mobile number is always masked (ADR-049).
+ * With `badge.instructionsEnabled` the lower half has the safety instructions (ADR-073).
+ * Loaded only when the guard taps "Share PDF". The mobile number is the one of the printed pass (ADR-072).
  */
 import type { PrintBadgeTemplate, VisitSummary } from '@entrygate/shared';
 import { formatDate, formatDateTime, formatTime, initials } from '@/lib/format';
-import { imageToPdf } from '@/lib/imagePdf';
+import { imageToPdf, type ImagePdfInput } from '@/lib/imagePdf';
 import type { PassVisit } from './BadgeCard';
 import {
+  PASS_HALF_MM,
   PASS_MARGIN_MM,
   PASS_PAPERS,
   answerReader,
+  instructionsPt,
   passColors,
   planPass,
   type PassFact,
   type PassLine,
   type PassSection,
+  passMobileOf,
 } from './passLayout';
 
 /** Texts of the pass, already in the user's language. */
@@ -32,6 +36,7 @@ export interface BadgePdfLabels {
   validUntil: string;
   badgeNo: string;
   returnNote: string;
+  instructions: string;
   signVisitor: string;
   signEmployee: string;
   yes: string;
@@ -50,6 +55,8 @@ export interface BadgePdfInput {
   photoUrl: string | null;
   /** `badge.signatureLines`. */
   signatureLines: boolean;
+  /** Safety instructions for the lower half of the sheet (ADR-073); empty = none. */
+  instructions: readonly string[];
   labels: BadgePdfLabels;
 }
 
@@ -116,6 +123,81 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number): string[
 export function badgePdfName(visit: Pick<VisitSummary, 'badgeNo'>): string {
   const no = (visit.badgeNo ?? '').replace(/[^\w-]+/g, '-');
   return no ? `visitor-pass_${no}.pdf` : 'visitor-pass.pdf';
+}
+
+/** A canvas as JPEG bytes. */
+async function toJpeg(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  const jpeg = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/jpeg', 0.92),
+  );
+  if (!jpeg) throw new Error('No picture');
+  return new Uint8Array(await jpeg.arrayBuffer());
+}
+
+/**
+ * Draws the safety instructions as the framed list of the printed sheet (`.eg-instructions`).
+ *
+ * @param title - Heading.
+ * @param lines - The instructions, numbered in this order.
+ * @param font - Font family.
+ * @returns The picture and its place on the lower half of the page.
+ */
+async function drawInstructions(
+  title: string,
+  lines: readonly string[],
+  font: string,
+): Promise<ImagePdfInput> {
+  const widthMm = 210 - 2 * PASS_MARGIN_MM;
+  const width = widthMm * MM;
+  const size = (instructionsPt(lines) * 96) / 72;
+  const row = size * 1.35;
+  const padX = 10 * MM;
+  const indent = size * 1.8;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('No canvas');
+  const body = `400 ${size}px ${font}`;
+  ctx.font = body;
+  const items = lines.map((line) => wrap(ctx, line, width - 2 * padX - indent));
+  const height =
+    15 * MM + row * 1.25 + items.reduce((sum, rows) => sum + rows.length * row + 2.5 * MM, 0);
+  // Setting the size clears the canvas and its font, so it comes after measuring.
+  canvas.width = Math.round(width * SCALE);
+  canvas.height = Math.ceil(height * SCALE);
+  ctx.scale(SCALE, SCALE);
+  ctx.fillStyle = '#fff';
+  // One pixel more: the canvas is rounded up, and an unpainted edge turns black in a JPEG.
+  ctx.fillRect(0, 0, width + 1, height + 1);
+  ctx.strokeStyle = '#000';
+  ctx.beginPath();
+  ctx.roundRect(0.5, 0.5, width - 1, height - 1, 3 * MM);
+  ctx.stroke();
+  ctx.fillStyle = '#000';
+  ctx.textBaseline = 'top';
+  let y = 6 * MM;
+  ctx.font = `800 ${size * 1.25}px ${font}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(title, width / 2, y);
+  y += row * 1.25 + 3 * MM;
+  ctx.font = body;
+  items.forEach((rows, i) => {
+    ctx.textAlign = 'right';
+    ctx.fillText(`${i + 1}.`, padX + indent - size * 0.35, y);
+    ctx.textAlign = 'left';
+    for (const text of rows) {
+      ctx.fillText(text, padX + indent, y);
+      y += row;
+    }
+    y += 2.5 * MM;
+  });
+  return {
+    jpeg: await toJpeg(canvas),
+    widthPx: canvas.width,
+    heightPx: canvas.height,
+    widthMm,
+    maxHeightMm: 297 - PASS_HALF_MM - 2 * PASS_MARGIN_MM,
+    topMm: PASS_MARGIN_MM + PASS_HALF_MM,
+  };
 }
 
 /**
@@ -205,12 +287,13 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
   }
   const centred: Box = { x: WIDTH / 2, max: WIDTH - 2 * PAD, align: 'center' };
 
-  /** Name (with the masked mobile), company, host or free text. */
+  /** Name (with the mobile), company, host or free text. */
   const drawLine = (line: PassLine, box: Box, divider: boolean) => {
     const s = line.scale;
     if (line.kind === 'name') {
       text(visit.visitor.fullName, 26 * s, 800, colors.text, box);
-      text(visit.visitor.mobileMasked, 14 * s, 400, MUTED, box);
+      const mobile = passMobileOf(visit);
+      if (mobile) text(mobile, 14 * s, 400, MUTED, box);
     } else if (line.kind === 'host') {
       if (divider) {
         y += 6;
@@ -427,16 +510,15 @@ export async function makeBadgePdf(input: BadgePdfInput): Promise<Blob> {
   pageCtx.strokeStyle = '#000';
   pageCtx.lineWidth = SCALE;
   pageCtx.stroke();
-  const jpeg = await new Promise<Blob | null>((resolve) =>
-    page.toBlob(resolve, 'image/jpeg', 0.92),
-  );
-  if (!jpeg) throw new Error('No picture');
-  return imageToPdf({
-    jpeg: new Uint8Array(await jpeg.arrayBuffer()),
+  const pass: ImagePdfInput = {
+    jpeg: await toJpeg(page),
     widthPx: page.width,
     heightPx: page.height,
     widthMm: paper.widthMm * (template.paper.startsWith('THERMAL') ? 1 : A4_ZOOM),
     maxHeightMm: MAX_HEIGHT_MM,
     topMm: PASS_MARGIN_MM,
-  });
+  };
+  return input.instructions.length > 0
+    ? imageToPdf(pass, await drawInstructions(labels.instructions, input.instructions, font))
+    : imageToPdf(pass);
 }

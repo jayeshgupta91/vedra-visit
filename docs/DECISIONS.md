@@ -686,3 +686,17 @@ Never edit an accepted entry. To reverse one, add a new entry that supersedes it
 - **Paper:** `A6` leaves the page size to the printer, as before: `A6` is not a CSS page size, so the old rule was always ignored. A4 and the rolls set it. Rolls get a fixed length (80 x 160 mm, 58 x 200 mm), because CSS has no "as long as needed".
 - **Alternatives:** the stacked layout of the old preview (rejected: it would replace the photo-left pass the owner approved on 2026-12-25); drawing the PDF from the page's HTML (rejected: unreliable in Safari).
 - **Consequences:** a template an admin already saved takes effect at once, including what it leaves out (e.g. no logo block = no logo). The standard pass now shows the visitor's company when it was given. BadgeCard and badgePdf still draw separately: change sizes in both. Only the default template is used, unless a type has its own (set through a bundle; there is no screen for it).
+
+### ADR-072 · 2026-12-26 · The mobile number on the visitor pass can be masked, full or hidden
+
+- **Context:** the pass always showed the masked mobile (ADR-049). The owner asked for a setting to switch the masking on or off.
+- **Decision:** config key `badge.mobileDisplay` (`MASKED` default, `FULL`, `HIDDEN`; TENANT/SITE). The server makes the text (`passMobileText`) and sends it as `passMobile` in `GET /visits/:id`, only to `visit.checkin` users and only while the visitor is inside. The pass, the shared PDF and the designer's preview all print it.
+- **Alternatives:** an on/off switch (rejected: "no number at all" is a likely wish too); a badge designer block (rejected: it would be per template, and a privacy choice belongs to the organisation or site); sending the full number to every guard screen and hiding it there (rejected: masking on the screen only is no masking).
+- **Consequences:** with `FULL` a guard without `visitor.mobile_view` sees the numbers of visitors who are inside by opening their pass. Lists, search and exports stay masked for them. ADR numbers 067-071 belong to work on `main` that is not merged here yet.
+
+### ADR-073 · 2026-12-26 · Safety instructions on the lower half of the pass sheet
+
+- **Context:** the owner wants rules such as no smoking, no pan masala and no mobile phones on the printed pass and the PDF, switched on by the admin, on half of the page.
+- **Decision:** `badge.instructionsEnabled` (off by default) and `badge.instructions` (one per line, at most 10 of 100 characters; new `textarea` settings widget). On A4 the pass keeps the top half and the instructions fill the lower half, in the largest type that fits; on A6 paper and rolls they print as a second page. The PDF draws the same box. When off, the pass markup and PDF are unchanged.
+- **Alternatives:** a badge designer block (rejected: it would push the pass past half a sheet and be repeated in every template); one text per language (later, if asked: the text can be written in both languages now).
+- **Consequences:** a badge roll uses a second label per visitor while this is on.

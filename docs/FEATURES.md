@@ -288,6 +288,9 @@ Generated from `CONFIG_REGISTRY`. Scopes are where an override may be set; resol
 | `approval.defaultTimeoutMinutes` | Approvals | `null` | TENANT, SITE, GATE | For visitor types that need approval but have no policy: after this many minutes the gate is told the host did not answer. Empty = wait without a time limit. |
 | `badge.numberFormat` | Badges | `"{SITE}-{YYMMDD}-{SEQ:4}"` | TENANT, SITE | Tokens: {SITE}, {YYMMDD} (or {YYYY}/{YY}, {MM}, {DD}) and {SEQ:4}. Site, full date and sequence are required. |
 | `badge.signatureLines` | Badges | `true` | TENANT, SITE | Print two blank lines at the bottom of the visitor pass, one for the visitor and one for the employee they met, to sign by hand. |
+| `badge.mobileDisplay` | Badges | `MASKED` | TENANT, SITE | The visitor's mobile number on the pass (screen, print, shared PDF): masked, full or hidden. |
+| `badge.instructionsEnabled` | Badges | `false` | TENANT, SITE | Safety instructions in print and PDF: lower half of the A4 sheet, second page on A6 paper and rolls. |
+| `badge.instructions` | Badges | 3 rules | TENANT, SITE | The instructions, one per line (at most 10). |
 | `badge.shareEnabled` | Badges | `false` | TENANT, SITE | Shows "Share PDF" beside "Print badge", to send the pass on WhatsApp, Telegram, e-mail… Every PDF made is audited. Off = button hidden. |
 | `live.sseEnabled` | Live updates | `true` | TENANT, SITE, GATE | Push changes to open screens at once (server-sent events). When off, screens refresh on a timer only. |
 | `live.pollSeconds` | Live updates | `5` | TENANT, SITE, GATE | How often guard and host screens re-check for changes when instant updates are off or unavailable. |

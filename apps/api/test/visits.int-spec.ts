@@ -22,7 +22,13 @@
  *   - sharing the visitor pass (ADR-064): refused until `badge.shareEnabled` is on, then only for
  *     a visitor inside, only at the user's own tenant and with visit.checkin; audited each time.
  */
-import type { AuditLogPage, VisitSummary, VisitorType } from '@entrygate/shared';
+import {
+  maskMobile,
+  type AuditLogPage,
+  type VisitDetail,
+  type VisitSummary,
+  type VisitorType,
+} from '@entrygate/shared';
 import ExcelJS from 'exceljs';
 import sharp from 'sharp';
 import request from 'supertest';
@@ -655,6 +661,61 @@ describe('dashboard, reports and audit viewer', () => {
     ).toBe(true);
     const guard = await request(t.http).get(api('/audit/logs')).set(bearer(guardA));
     expect(guard.status).toBe(403);
+  });
+});
+
+describe('mobile number on the visitor pass (ADR-072)', () => {
+  it('is masked by default; full or none by setting, only at the gate and while inside', async () => {
+    const mobile = '9123456782';
+    const checkedIn = await checkIn(visitBody(guest, mobile, {}));
+    expect(checkedIn.body.status).toBe('CHECKED_IN');
+    const id = checkedIn.body.id as string;
+    const open = async (token: string) =>
+      (
+        await request(t.http)
+          .get(api(`/visits/${id}`))
+          .set(bearer(token))
+      ).body as VisitDetail;
+    const scope = { scopeType: 'SITE', scopeId: a.siteId };
+    const choose = async (value: string) => {
+      const set = await request(t.http)
+        .put(api('/admin/config/badge.mobileDisplay'))
+        .set(bearer(adminA))
+        .send({ ...scope, value, reason: 'Pass number test' });
+      expect(set.status).toBe(200);
+    };
+
+    expect((await open(guardA)).passMobile).toBe(maskMobile(mobile));
+    try {
+      await choose('FULL');
+      const atGate = await open(guardA);
+      expect(atGate.passMobile).toBe(mobile);
+      // Only the pass: the visitor block and the lists stay masked for a guard.
+      expect(JSON.stringify(atGate.visitor)).not.toContain(mobile);
+      const inside = await request(t.http).get(api('/visits/inside')).set(bearer(guardA));
+      expect(inside.status).toBe(200);
+      expect(JSON.stringify(inside.body)).not.toContain(mobile);
+      // No visit.checkin (host): nothing about the pass.
+      expect(await open(hostA)).not.toHaveProperty('passMobile');
+
+      await choose('HIDDEN');
+      expect((await open(guardA)).passMobile).toBeNull();
+
+      await choose('FULL');
+      const out = await request(t.http)
+        .post(api('/visits/checkout'))
+        .set(bearer(guardA))
+        .set('x-gate-id', a.gateId)
+        .send({ visitId: id });
+      expect(out.status).toBe(200);
+      expect(JSON.stringify(await open(guardA))).not.toContain(mobile);
+    } finally {
+      const reset = await request(t.http)
+        .post(api('/admin/config/badge.mobileDisplay/reset'))
+        .set(bearer(adminA))
+        .send(scope);
+      expect(reset.status).toBeLessThan(300);
+    }
   });
 });
 

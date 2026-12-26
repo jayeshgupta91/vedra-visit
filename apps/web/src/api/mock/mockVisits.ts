@@ -18,6 +18,8 @@ import {
   maskMobile,
   maskVisitorIdentifier,
   normalizeVisitorIdentifier,
+  PASS_MOBILE_DISPLAYS,
+  passMobileText,
   VisitorIdentifierConfigSchema,
   type AuditIntegrity,
   type AuditLogItem,
@@ -388,6 +390,15 @@ export function detail(s: MockState, x: MockVisit, req: MockRequest): VisitDetai
     approvals: x.approvals,
     overrideReason: x.overrideReason,
     hostPhone: EMPLOYEES.find((e) => e.id === x.hostId)?.phone ?? null,
+    ...(x.status === 'CHECKED_IN'
+      ? {
+          passMobile: passMobileText(
+            x.mobile,
+            PASS_MOBILE_DISPLAYS.find((d) => d === mockSettingValue('badge.mobileDisplay')) ??
+              'MASKED',
+          ),
+        }
+      : {}),
   };
 }
 

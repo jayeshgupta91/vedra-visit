@@ -12,9 +12,10 @@
  * photo moves to the left and sizes are in mm. `asPrinted` shows the paper look on screen (the
  * designer's preview). The `qrcode` library is loaded only here.
  * Governing permission: visit.checkin (only check-in users receive the qrToken).
- * Config: badge template, `badge.signatureLines`, branding.
+ * Config: badge template, `badge.signatureLines`, `badge.mobileDisplay` (through the visit),
+ * `badge.instructionsEnabled` + `badge.instructions`, branding.
  */
-import { useEffect, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useState, type CSSProperties } from 'react';
 import { Skeleton } from 'antd';
 import type { PrintBadgeTemplate, VisitSummary } from '@entrygate/shared';
 import { VisitorAvatar } from '@/components/VisitorAvatar';
@@ -26,6 +27,8 @@ import {
   PASS_MARGIN_MM,
   PASS_PAPERS,
   answerReader,
+  instructionsPt,
+  passMobileOf,
   passColors,
   planPass,
   type PassColors,
@@ -36,7 +39,11 @@ import {
 import '../badge.css';
 
 /** What the pass needs of a visit; the form answers fill the company block. */
-export type PassVisit = VisitSummary & { customData?: Record<string, unknown> };
+export type PassVisit = VisitSummary & {
+  customData?: Record<string, unknown>;
+  /** The mobile number to print (`badge.mobileDisplay`, ADR-072): null = none. */
+  passMobile?: string | null;
+};
 
 /** Props of {@link BadgeCard}. */
 export interface BadgeCardProps {
@@ -80,7 +87,7 @@ interface PartProps {
   colors: PassColors;
 }
 
-/** One line of text: name (with the masked mobile), company, host or free text. */
+/** One line of text: name (with the mobile), company, host or free text. */
 function Line({
   line,
   divider,
@@ -94,6 +101,7 @@ function Line({
   const t = useLabels();
   const px = (size: number) => size * line.scale;
   if (line.kind === 'name') {
+    const mobile = passMobileOf(visit);
     return (
       <>
         <div
@@ -101,9 +109,9 @@ function Line({
         >
           {visit.visitor.fullName}
         </div>
-        {/* Always masked, even for users who see full numbers (ADR-049): the pass is handed
-            to the visitor and may be lost or left behind. */}
-        <div style={{ fontSize: px(14), color: colors.muted }}>{visit.visitor.mobileMasked}</div>
+        {/* Masked by default, even for users who see full numbers (ADR-049): the pass may be lost
+            or left behind. An admin can choose the full number or none (ADR-072). */}
+        {mobile && <div style={{ fontSize: px(14), color: colors.muted }}>{mobile}</div>}
       </>
     );
   }
@@ -349,11 +357,32 @@ function Section({
   }
 }
 
+/**
+ * The safety instructions (ADR-073): on paper only, on the lower half of an A4 sheet or on a page
+ * of their own on small paper (badge.css). `preview` shows them under the designer's pass.
+ */
+function Instructions({ lines, preview }: { lines: readonly string[]; preview: boolean }) {
+  const t = useLabels();
+  return (
+    <section
+      className={preview ? 'eg-instructions eg-instructions--preview' : 'eg-instructions'}
+      style={{ '--eg-instructions-size': `${instructionsPt(lines)}pt` } as CSSProperties}
+    >
+      <h2>{t('badge.instructions')}</h2>
+      <ol>
+        {lines.map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** The visitor badge, once on screen and `copies` times on paper. */
 export function BadgeCard({ visit, orgName, template, asPrinted = false }: BadgeCardProps) {
   const t = useLabels();
   const qr = useQrDataUrl(visit.qrToken);
-  const { badgeSignatureLines } = useConfig();
+  const { badgeSignatureLines, passInstructions } = useConfig();
   const { definition } = template;
   const colors = passColors(definition, visit.visitorType.color);
   const paper = PASS_PAPERS[template.paper];
@@ -375,32 +404,42 @@ export function BadgeCard({ visit, orgName, template, asPrinted = false }: Badge
       {!asPrinted && (
         <style>{`@page { size: ${paper.pageSize}; margin: ${PASS_MARGIN_MM}mm; }`}</style>
       )}
-      {Array.from({ length: asPrinted ? 1 : template.copies }, (_, copy) => (
-        <article
-          key={copy}
-          className={copy > 0 ? `${className} eg-pass--copy` : className}
-          aria-label={t('badge.title')}
-          aria-hidden={copy > 0 || undefined}
-          style={
-            {
-              '--eg-paper-width': `${paper.widthMm}mm`,
-              background: colors.background,
-              color: colors.text,
-            } as CSSProperties
-          }
-        >
-          {sections.map((section, i) => (
-            <Section
-              key={i}
-              section={section}
-              visit={visit}
-              colors={colors}
-              orgName={orgName}
-              qr={qr}
-            />
-          ))}
-        </article>
-      ))}
+      {Array.from({ length: asPrinted ? 1 : template.copies }, (_, copy) => {
+        const pass = (
+          <article
+            className={copy > 0 ? `${className} eg-pass--copy` : className}
+            aria-label={t('badge.title')}
+            aria-hidden={copy > 0 || undefined}
+            style={
+              {
+                '--eg-paper-width': `${paper.widthMm}mm`,
+                background: colors.background,
+                color: colors.text,
+              } as CSSProperties
+            }
+          >
+            {sections.map((section, i) => (
+              <Section
+                key={i}
+                section={section}
+                visit={visit}
+                colors={colors}
+                orgName={orgName}
+                qr={qr}
+              />
+            ))}
+          </article>
+        );
+        // Without instructions the markup, and so the print, is exactly the pass alone.
+        return passInstructions.length > 0 ? (
+          <Fragment key={copy}>
+            <div className="eg-sheet-pass">{pass}</div>
+            <Instructions lines={passInstructions} preview={asPrinted} />
+          </Fragment>
+        ) : (
+          <Fragment key={copy}>{pass}</Fragment>
+        );
+      })}
     </div>
   );
 }

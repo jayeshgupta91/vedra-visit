@@ -206,6 +206,26 @@ export function maskMobile(mobile: string | null | undefined): string | null {
   return `${mobile.slice(0, 2)}${'x'.repeat(mobile.length - 4)}${mobile.slice(-2)}`;
 }
 
+/** Values of `badge.mobileDisplay`: the visitor's mobile number on the pass (ADR-072). */
+export const PASS_MOBILE_DISPLAYS = ['MASKED', 'FULL', 'HIDDEN'] as const;
+/** How the pass shows the mobile number. */
+export type PassMobileDisplay = (typeof PASS_MOBILE_DISPLAYS)[number];
+
+/**
+ * The mobile number as printed on the visitor pass.
+ *
+ * @param mobile  - The full number, or null/empty when there is none.
+ * @param display - The `badge.mobileDisplay` setting.
+ * @returns The text to print, or null for nothing.
+ */
+export function passMobileText(
+  mobile: string | null | undefined,
+  display: PassMobileDisplay,
+): string | null {
+  if (!mobile || display === 'HIDDEN') return null;
+  return display === 'FULL' ? mobile : maskMobile(mobile);
+}
+
 /** A visit as shown in lists and on the badge. */
 export const VisitSummarySchema = z.object({
   id: Uuid,
@@ -287,6 +307,12 @@ export const VisitDetailSchema = VisitSummarySchema.extend({
    * with `visit.checkin`; null otherwise or when the host has no phone.
    */
   hostPhone: z.string().nullable(),
+  /**
+   * The mobile number to print on the visitor pass (`badge.mobileDisplay` of the visit's site,
+   * ADR-072); null = print none. Only for `visit.checkin` users while the visitor is inside:
+   * absent otherwise, and the pass then uses `visitor.mobileMasked`.
+   */
+  passMobile: z.string().nullable().optional(),
 });
 /** Full visit detail. */
 export type VisitDetail = z.infer<typeof VisitDetailSchema>;

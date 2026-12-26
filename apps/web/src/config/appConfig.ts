@@ -57,6 +57,11 @@ export interface AppConfig {
   badgeSignatureLines: boolean;
   /** `badge.shareEnabled`: "Share PDF" beside "Print badge" (ADR-064). */
   badgeShareEnabled: boolean;
+  /**
+   * `badge.instructions`, one entry per line; empty when `badge.instructionsEnabled` is off
+   * (ADR-073).
+   */
+  passInstructions: readonly string[];
   /** `visit.consentCheckbox`: the guard must tick the visitor's consent (off: notice only). */
   consentCheckbox: boolean;
   /** `branding.appName`, or null to keep the built-in name. */
@@ -89,6 +94,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   inviteMaxVisitors: 20,
   badgeSignatureLines: true,
   badgeShareEnabled: false,
+  passInstructions: [],
   consentCheckbox: false,
   brandAppName: null,
   brandLogoUrl: null,
@@ -156,6 +162,13 @@ export function deriveAppConfig(snapshot: ConfigSnapshot | null): AppConfig {
     inviteMaxVisitors: num(v['invite.maxVisitorsPerInvite'], D.inviteMaxVisitors),
     badgeSignatureLines: bool(v['badge.signatureLines'], D.badgeSignatureLines),
     badgeShareEnabled: bool(v['badge.shareEnabled'], D.badgeShareEnabled),
+    passInstructions:
+      v['badge.instructionsEnabled'] === true
+        ? (text(v['badge.instructions']) ?? '')
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+        : D.passInstructions,
     consentCheckbox: bool(v['visit.consentCheckbox'], D.consentCheckbox),
     brandAppName: text(v['branding.appName']),
     brandLogoUrl: text(v['branding.logoUrl']),

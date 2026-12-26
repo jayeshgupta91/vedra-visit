@@ -3,7 +3,7 @@
  * @module web/features/studio
  *
  * The input of one setting on the generated settings page. The widget comes from the registry
- * (`def.ui.widget`): switch, number (with unit), text, url, colour, select, multiselect, secret,
+ * (`def.ui.widget`): switch, number (with unit), text, textarea, url, colour, select, multiselect, secret,
  * json and tri-state (Use the visitor type's setting / Yes / No). Options of select widgets come
  * from the registry (English names), so the registry stays the single source. Values are plain
  * JSON; `null` in a tri-state means "use the visitor type's setting" (ADR-032).
@@ -151,6 +151,17 @@ export function SettingInput({ def, value, onChange, disabled, label }: SettingI
       );
     case 'json':
       return <JsonInput value={value} onChange={onChange} disabled={disabled} label={label} />;
+    case 'textarea':
+      return (
+        <Input.TextArea
+          autoSize={{ minRows: 4, maxRows: 12 }}
+          style={{ maxWidth: 560 }}
+          disabled={disabled}
+          aria-label={label}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
     case 'url':
     case 'text':
     default:

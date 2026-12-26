@@ -321,6 +321,9 @@ Registry: `packages/shared/src/config/registry.ts`. Overrides live in `config_en
 | `approval.callHostAfterSeconds` | 0–3600 (guard "call host" countdown) | 60 | TENANT, SITE, GATE |
 | `badge.numberFormat` | pattern: `{SITE}`, date tokens, one `{SEQ:4..6}` | `{SITE}-{YYMMDD}-{SEQ:4}` | TENANT, SITE |
 | `badge.signatureLines` | boolean: print blank visitor + employee signature lines on the pass (signed by hand) | `true` | TENANT, SITE |
+| `badge.mobileDisplay` | `MASKED` · `FULL` · `HIDDEN`: the visitor's mobile number on the pass (screen, print, PDF; ADR-072). `VisitDetail.passMobile` carries the text for `visit.checkin` users while the visitor is inside | `MASKED` | TENANT, SITE |
+| `badge.instructionsEnabled` | boolean: print the safety instructions with the pass (print and PDF; ADR-073): lower half of an A4 sheet, a second page on small paper | `false` | TENANT, SITE |
+| `badge.instructions` | text, one instruction per line, at most 10 × 100 characters | smoking, pan masala/tobacco, mobile phones not allowed | TENANT, SITE |
 | `badge.shareEnabled` | boolean: "Share PDF" beside "Print badge" on the pass screen (ADR-064); off = button hidden, 403 BADGE_SHARE_DISABLED | `false` | TENANT, SITE |
 | `live.sseEnabled` · `live.pollSeconds` | boolean · 3–120 | true · 5 | TENANT |
 | `auth.lockout.maxAttempts` · `auth.lockout.maxDelayMinutes` | 3–20 (attempt number from which each try waits longer) · 1–60 (cap of the growing delay; replaced `auth.lockout.minutes`, ADR-047) | 5 · 5 | TENANT |

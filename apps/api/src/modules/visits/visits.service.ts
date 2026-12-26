@@ -64,6 +64,7 @@ import {
   LookupErrorCode,
   OrgAdminErrorCode,
   type VisitDetail,
+  passMobileText,
   VisitStatus,
   type VisitSummary,
   buildCustomDataSchema,
@@ -264,7 +265,11 @@ export class VisitsService implements OnModuleInit {
     },
     siteId: string,
     gateId: string | null,
-  ): Promise<{ requiresApproval: boolean; photoRequired: boolean; maxDurationMinutes: number | null }> {
+  ): Promise<{
+    requiresApproval: boolean;
+    photoRequired: boolean;
+    maxDurationMinutes: number | null;
+  }> {
     const scope = { siteId, gateId };
     const [requiresApproval, photoRequired, maxDurationMinutes] = await Promise.all([
       this.config.resolve('visit.requiresApproval', scope),
@@ -2042,6 +2047,7 @@ export class VisitsService implements OnModuleInit {
     if (!row) throw visitNotFound();
     const [summary] = await this.toSummaries([row]);
     if (!summary) throw visitNotFound();
+    const atGate = requirePrincipal().permissions.has('visit.checkin');
     return {
       ...summary,
       customData: (row.customData ?? {}) as Record<string, unknown>,
@@ -2061,7 +2067,17 @@ export class VisitsService implements OnModuleInit {
       checkoutUndoUntil: await this.undoUntil(row),
       overrideReason: row.overrideReason,
       // Full number only for gate users (the "Call host" button); lists keep it masked.
-      hostPhone: requirePrincipal().permissions.has('visit.checkin') ? row.host.phone : null,
+      hostPhone: atGate ? row.host.phone : null,
+      // What the pass prints (ADR-072). Only while there is a pass: the full number of a past
+      // visitor must not reach a guard's device.
+      ...(atGate && row.status === VisitStatus.CHECKED_IN
+        ? {
+            passMobile: passMobileText(
+              row.visitor.mobile,
+              await this.config.resolve('badge.mobileDisplay', { siteId: row.siteId }),
+            ),
+          }
+        : {}),
     };
   }
 
