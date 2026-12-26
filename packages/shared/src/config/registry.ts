@@ -477,8 +477,19 @@ export const CONFIG_REGISTRY = [
         (v) => v.split('\n').every((l) => l.trim().length <= 100),
         'At most 100 characters per line',
       ),
-    default:
-      'Smoking is not allowed.\nPan masala, gutkha and tobacco are not allowed.\nMobile phones are not allowed.',
+    // The usual rules of a factory or office; an admin removes what does not apply.
+    default: [
+      'Smoking is not allowed.',
+      'Pan masala, gutkha and tobacco are not allowed.',
+      'Mobile phones are not allowed.',
+      'Photography and video recording are not allowed.',
+      'Alcohol, drugs and weapons are not allowed.',
+      'Do not touch machines or equipment.',
+      'Wear a helmet, safety shoes and other safety gear where required.',
+      'Wear your visitor pass where it can be seen.',
+      'Stay with your host and keep out of restricted areas.',
+      'In an emergency, follow the alarm and go to the assembly point.',
+    ].join('\n'),
     scopes: ['TENANT', 'SITE'],
     ui: { widget: 'textarea' },
   }),

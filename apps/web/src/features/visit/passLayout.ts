@@ -213,20 +213,3 @@ export function passMobileOf(visit: {
 
 /** Height of the top part of an A4 sheet that belongs to the pass, with the gap below it (badge.css). */
 export const PASS_HALF_MM = 148;
-
-/**
- * Font size of the safety instructions on the lower half of an A4 sheet (ADR-073): as large as fits,
- * so three rules can be read from a distance and ten long ones still stay on the sheet.
- *
- * @param lines - The instructions.
- * @returns Size in points.
- */
-export function instructionsPt(lines: readonly string[]): number {
-  const fits = (pt: number) => {
-    const mm = pt * 0.353;
-    const perRow = Math.floor(170 / (mm * 0.55));
-    const rows = lines.reduce((n, l) => n + Math.ceil(l.length / perRow), 0);
-    return rows * mm * 1.35 + lines.length * 2.5 <= 100;
-  };
-  return [20, 17, 14].find(fits) ?? 11;
-}

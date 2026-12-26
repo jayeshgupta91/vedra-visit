@@ -71,6 +71,24 @@ describe('BadgeCard safety instructions (ADR-073)', () => {
       'Safety instructionsNo smoking',
     );
   });
+
+  it('keeps the text of every rule, with a sign or its number', () => {
+    const rules = ['No smoking', 'Wear a helmet', 'Phones are allowed in the lobby'];
+    const { container } = renderWithUser(
+      <AppConfigProvider value={{ ...DEFAULT_APP_CONFIG, passInstructions: rules }}>
+        <BadgeCard visit={VISIT} orgName="Demo Corp" template={FALLBACK_TEMPLATE} />
+      </AppConfigProvider>,
+      userOf('GUARD', MOCK_IDS.guard),
+    );
+    const items = [...container.querySelectorAll('.eg-instructions li')];
+    expect(items.map((li) => li.querySelector('span')?.textContent)).toEqual(rules);
+    expect(items.map((li) => li.querySelector('svg')?.getAttribute('data-sign'))).toEqual([
+      'prohibited smoking',
+      'required helmet',
+      'number',
+    ]);
+    expect(items[2]?.querySelector('svg')).toHaveTextContent('3');
+  });
 });
 
 describe('BadgeCard mobile number (ADR-072)', () => {

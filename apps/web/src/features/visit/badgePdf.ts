@@ -7,7 +7,7 @@
  * template (passLayout.ts, ADR-066), on the top half of the sheet. BadgeCard.tsx + the print rules
  * in features/badge.css draw the same sections: keep the sizes in step. Drawn in the browser
  * so that names in any script look right and the photo never has to be sent anywhere again.
- * With `badge.instructionsEnabled` the lower half has the safety instructions (ADR-073).
+ * With `badge.instructionsEnabled` the lower half has the safety notice (ADR-073, ADR-074).
  * Loaded only when the guard taps "Share PDF". The mobile number is the one of the printed pass (ADR-072).
  */
 import type { PrintBadgeTemplate, VisitSummary } from '@entrygate/shared';
@@ -19,7 +19,6 @@ import {
   PASS_MARGIN_MM,
   PASS_PAPERS,
   answerReader,
-  instructionsPt,
   passColors,
   planPass,
   type PassFact,
@@ -27,6 +26,20 @@ import {
   type PassSection,
   passMobileOf,
 } from './passLayout';
+import {
+  NOTICE_BLUE,
+  NOTICE_NAVY,
+  NOTICE_SIGN_GAP_MM,
+  NOTICE_WIDTH_MM,
+  SHIELD_SHAPES,
+  SIGN_BOX,
+  noticeCells,
+  noticeLayout,
+  signOf,
+  signShapes,
+  type NoticeCell,
+  type Shape,
+} from './safetySigns';
 
 /** Texts of the pass, already in the user's language. */
 export interface BadgePdfLabels {
@@ -134,11 +147,45 @@ async function toJpeg(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Uint8Array(await jpeg.arrayBuffer());
 }
 
+/** Draws the paths of a sign (safetySigns.ts) with its view box scaled to `size` at (x, y). */
+function drawShapes(
+  ctx: CanvasRenderingContext2D,
+  shapes: readonly Shape[],
+  x: number,
+  y: number,
+  size: number,
+  box: number,
+): void {
+  for (const { d, fill, stroke, width, at } of shapes) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size / box, size / box);
+    if (at) {
+      ctx.translate(at.x, at.y);
+      ctx.scale(at.scale, at.scale);
+    }
+    const path = new Path2D(d);
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill(path);
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width ?? 1;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke(path);
+    }
+    ctx.restore();
+  }
+}
+
 /**
- * Draws the safety instructions as the framed list of the printed sheet (`.eg-instructions`).
+ * Draws the safety notice as it is on the printed sheet (SafetyNotice.tsx and the half-sheet rules
+ * in badge.css): keep the two in step.
  *
  * @param title - Heading.
- * @param lines - The instructions, numbered in this order.
+ * @param lines - The instructions, in this order.
  * @param font - Font family.
  * @returns The picture and its place on the lower half of the page.
  */
@@ -147,20 +194,52 @@ async function drawInstructions(
   lines: readonly string[],
   font: string,
 ): Promise<ImagePdfInput> {
-  const widthMm = 210 - 2 * PASS_MARGIN_MM;
-  const width = widthMm * MM;
-  const size = (instructionsPt(lines) * 96) / 72;
-  const row = size * 1.35;
-  const padX = 10 * MM;
-  const indent = size * 1.8;
+  const layout = noticeLayout(lines);
+  const width = NOTICE_WIDTH_MM * MM;
+  const size = (layout.pt * 96) / 72;
+  const row = size * layout.line;
+  const border = 0.4 * MM;
+  const head = layout.headMm * MM;
+  const pad = layout.padMm * MM;
+  const gap = layout.gapMm * MM;
+  const inner = layout.cardPadMm * MM;
+  const sign = layout.signMm * MM;
+  const signGap = NOTICE_SIGN_GAP_MM * MM;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No canvas');
-  const body = `400 ${size}px ${font}`;
+  const body = `600 ${size}px ${font}`;
   ctx.font = body;
-  const items = lines.map((line) => wrap(ctx, line, width - 2 * padX - indent));
-  const height =
-    15 * MM + row * 1.25 + items.reduce((sum, rows) => sum + rows.length * row + 2.5 * MM, 0);
+
+  const fullWidth = width - 2 * border - 2 * pad;
+  const column = (fullWidth - (layout.columns - 1) * gap) / layout.columns;
+  const places = noticeCells(lines.length, layout);
+  const cards = lines.map((line, i) => {
+    const { row: gridRow, start, span } = places[i] as NoticeCell;
+    const w = span > 2 ? fullWidth : column;
+    // `start` counts half columns, each half a column and half a gap wide.
+    const x = border + pad + ((start - 1) / 2) * (column + gap);
+    const room = w - 2 * inner - (layout.stacked ? 0 : sign + signGap);
+    return { line, gridRow, x, w, room, rows: wrap(ctx, line, room) };
+  });
+  const gridRows = Math.ceil(lines.length / layout.columns);
+  /** Height of a text; on the board every card keeps room for the longest one (badge.css). */
+  const textHeight = (rows: string[]) =>
+    Math.max(rows.length, layout.stacked ? layout.textLines : 1) * row;
+  const tallest = Math.max(
+    ...cards.map(({ rows }) => {
+      const text = textHeight(rows);
+      return 2 * inner + (layout.stacked ? sign + signGap + text : Math.max(sign, text));
+    }),
+  );
+  const fixed = 2 * border + head + 2 * pad + (gridRows - 1) * gap;
+  // As on an A4 print, the notice fills the rest of the sheet below the pass.
+  const height = Math.max(
+    (297 - PASS_HALF_MM - 2 * PASS_MARGIN_MM) * MM,
+    fixed + gridRows * tallest,
+  );
+  const cardHeight = (height - fixed) / gridRows;
+
   // Setting the size clears the canvas and its font, so it comes after measuring.
   canvas.width = Math.round(width * SCALE);
   canvas.height = Math.ceil(height * SCALE);
@@ -168,33 +247,73 @@ async function drawInstructions(
   ctx.fillStyle = '#fff';
   // One pixel more: the canvas is rounded up, and an unpainted edge turns black in a JPEG.
   ctx.fillRect(0, 0, width + 1, height + 1);
-  ctx.strokeStyle = '#000';
+
+  // Header band: shield and title centred together, with the blue stripe below.
+  ctx.fillStyle = NOTICE_NAVY;
   ctx.beginPath();
-  ctx.roundRect(0.5, 0.5, width - 1, height - 1, 3 * MM);
-  ctx.stroke();
-  ctx.fillStyle = '#000';
-  ctx.textBaseline = 'top';
-  let y = 6 * MM;
-  ctx.font = `800 ${size * 1.25}px ${font}`;
-  ctx.textAlign = 'center';
-  ctx.fillText(title, width / 2, y);
-  y += row * 1.25 + 3 * MM;
-  ctx.font = body;
-  items.forEach((rows, i) => {
-    ctx.textAlign = 'right';
-    ctx.fillText(`${i + 1}.`, padX + indent - size * 0.35, y);
-    ctx.textAlign = 'left';
-    for (const text of rows) {
-      ctx.fillText(text, padX + indent, y);
-      y += row;
+  ctx.roundRect(0, 0, width, border + head, [3 * MM, 3 * MM, 0, 0]);
+  ctx.fill();
+  ctx.fillStyle = NOTICE_BLUE;
+  ctx.fillRect(border, border + head - MM, width - 2 * border, MM);
+  const heading = title.toUpperCase();
+  const shield = head * 0.66;
+  const headGap = 3.5 * MM;
+  ctx.font = `800 ${(layout.titlePt * 96) / 72}px ${font}`;
+  ctx.letterSpacing = '2px';
+  const headLeft = (width - shield - headGap - ctx.measureText(heading).width) / 2;
+  // The stripe is part of the header's height, so its contents sit half a mm higher.
+  const headMiddle = border + (head - MM) / 2;
+  drawShapes(ctx, SHIELD_SHAPES, headLeft, headMiddle - shield / 2, shield, 24);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(heading, headLeft + shield + headGap, headMiddle);
+  ctx.letterSpacing = '0px';
+
+  cards.forEach(({ line, gridRow, x, w, room, rows }, i) => {
+    const y = border + head + pad + gridRow * (cardHeight + gap);
+    ctx.fillStyle = '#f7f9fd';
+    ctx.strokeStyle = '#b4bfd6';
+    ctx.lineWidth = 0.3 * MM;
+    ctx.beginPath();
+    ctx.roundRect(x + 0.15 * MM, y + 0.15 * MM, w - 0.3 * MM, cardHeight - 0.3 * MM, 2 * MM);
+    ctx.fill();
+    ctx.stroke();
+
+    const text = rows.length * row;
+    const signX = layout.stacked ? x + (w - sign) / 2 : x + inner;
+    const signY = layout.stacked
+      ? y + (cardHeight - sign - signGap - textHeight(rows)) / 2
+      : y + (cardHeight - sign) / 2;
+    const found = signOf(line);
+    drawShapes(ctx, signShapes(found), signX, signY, sign, SIGN_BOX);
+    if (found.kind === 'number') {
+      ctx.fillStyle = NOTICE_NAVY;
+      ctx.font = `800 ${(sign * 23) / SIGN_BOX}px ${font}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), signX + sign / 2, signY + (sign * 24.5) / SIGN_BOX);
     }
-    y += 2.5 * MM;
+
+    ctx.fillStyle = DARK;
+    ctx.font = body;
+    ctx.textAlign = layout.stacked ? 'center' : 'left';
+    const textX = layout.stacked ? x + w / 2 : x + inner + sign + signGap;
+    const textY = layout.stacked ? signY + sign + signGap : y + (cardHeight - text) / 2;
+    // Middle of each line box, as the browser centres its text.
+    rows.forEach((value, n) => ctx.fillText(value, textX, textY + n * row + row / 2, room));
   });
+
+  // The frame last, over the edges of the band.
+  ctx.strokeStyle = NOTICE_NAVY;
+  ctx.lineWidth = border;
+  ctx.beginPath();
+  ctx.roundRect(border / 2, border / 2, width - border, height - border, 3 * MM);
+  ctx.stroke();
   return {
     jpeg: await toJpeg(canvas),
     widthPx: canvas.width,
     heightPx: canvas.height,
-    widthMm,
+    widthMm: NOTICE_WIDTH_MM,
     maxHeightMm: 297 - PASS_HALF_MM - 2 * PASS_MARGIN_MM,
     topMm: PASS_MARGIN_MM + PASS_HALF_MM,
   };

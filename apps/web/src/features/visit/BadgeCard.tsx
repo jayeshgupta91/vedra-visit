@@ -9,7 +9,8 @@
  * so it still reads on a black-and-white printer; the QR code is the visit's `qrToken`, scanned at
  * check-out; with `badge.signatureLines` there are blank lines to sign by hand.
  * On screen the photo is a centred column; on paper (features/badge.css) only the pass prints, the
- * photo moves to the left and sizes are in mm. `asPrinted` shows the paper look on screen (the
+ * photo moves to the left and sizes are in mm; the safety notice (SafetyNotice.tsx) goes with it.
+ * `asPrinted` shows the paper look on screen (the
  * designer's preview). The `qrcode` library is loaded only here.
  * Governing permission: visit.checkin (only check-in users receive the qrToken).
  * Config: badge template, `badge.signatureLines`, `badge.mobileDisplay` (through the visit),
@@ -27,7 +28,6 @@ import {
   PASS_MARGIN_MM,
   PASS_PAPERS,
   answerReader,
-  instructionsPt,
   passMobileOf,
   passColors,
   planPass,
@@ -36,6 +36,7 @@ import {
   type PassLine,
   type PassSection,
 } from './passLayout';
+import { SafetyNotice } from './SafetyNotice';
 import '../badge.css';
 
 /** What the pass needs of a visit; the form answers fill the company block. */
@@ -357,27 +358,6 @@ function Section({
   }
 }
 
-/**
- * The safety instructions (ADR-073): on paper only, on the lower half of an A4 sheet or on a page
- * of their own on small paper (badge.css). `preview` shows them under the designer's pass.
- */
-function Instructions({ lines, preview }: { lines: readonly string[]; preview: boolean }) {
-  const t = useLabels();
-  return (
-    <section
-      className={preview ? 'eg-instructions eg-instructions--preview' : 'eg-instructions'}
-      style={{ '--eg-instructions-size': `${instructionsPt(lines)}pt` } as CSSProperties}
-    >
-      <h2>{t('badge.instructions')}</h2>
-      <ol>
-        {lines.map((line, i) => (
-          <li key={i}>{line}</li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
 /** The visitor badge, once on screen and `copies` times on paper. */
 export function BadgeCard({ visit, orgName, template, asPrinted = false }: BadgeCardProps) {
   const t = useLabels();
@@ -432,10 +412,16 @@ export function BadgeCard({ visit, orgName, template, asPrinted = false }: Badge
         );
         // Without instructions the markup, and so the print, is exactly the pass alone.
         return passInstructions.length > 0 ? (
-          <Fragment key={copy}>
+          // One sheet of paper, so the notice can fill what the pass leaves of it (badge.css).
+          <div key={copy} className="eg-sheet">
             <div className="eg-sheet-pass">{pass}</div>
-            <Instructions lines={passInstructions} preview={asPrinted} />
-          </Fragment>
+            <SafetyNotice
+              lines={passInstructions}
+              preview={asPrinted}
+              narrow={paper.narrow}
+              paperWidthMm={paper.widthMm}
+            />
+          </div>
         ) : (
           <Fragment key={copy}>{pass}</Fragment>
         );

@@ -126,42 +126,122 @@
   text-align: left;
 }
 
-/* ---- Safety instructions (ADR-073): paper only, and under the designer's preview ---- */
+/* ---- Safety notice (ADR-073, ADR-074): paper only, and under the designer's preview ----
+ *
+ * These rules are the small paper (A6, rolls): one rule under the other. The half sheet of A4 and
+ * Letter is at the end of this file. Its sizes come from noticeLayout() (safetySigns.ts), which
+ * the PDF uses too.
+ */
 
 .eg-instructions {
   display: none;
   box-sizing: border-box;
   width: 100%;
-  padding: 4mm;
-  border: 1px solid #000;
+  overflow: hidden;
+  border: 0.4mm solid var(--eg-navy);
   border-radius: 3mm;
   background: #fff;
-  color: #000;
+  color: #111;
   font-size: 9pt;
-  line-height: 1.35;
+  line-height: 1.3;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.eg-instructions * {
+  box-sizing: border-box;
 }
 
 .eg-instructions--preview {
   display: block;
-  margin-top: 4mm;
+  max-width: var(--eg-paper-width);
+  margin: 4mm auto 0;
+}
+
+.eg-instructions header {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2mm;
+  padding: 2mm 3mm;
+  border-bottom: 1mm solid var(--eg-blue);
+  background: var(--eg-navy);
+  color: #fff;
+}
+
+.eg-instructions header svg {
+  width: 1.9em;
+  height: 1.9em;
+  flex: none;
 }
 
 .eg-instructions h2 {
-  margin: 0 0 3mm;
-  font-size: 1.25em;
+  margin: 0;
+  font-size: 1.2em;
   font-weight: 800;
-  text-align: center;
+  letter-spacing: 1px;
+  line-height: 1.2;
+  text-transform: uppercase;
   color: inherit;
 }
 
 .eg-instructions ol {
   margin: 0;
-  padding-inline-start: 1.8em;
+  padding: 1mm 3mm;
+  list-style: none;
 }
 
 .eg-instructions li {
-  margin-bottom: 2.5mm;
+  display: flex;
+  align-items: center;
+  gap: 2.5mm;
+  min-width: 0;
+  padding: 1.5mm 0;
+  break-inside: avoid;
+}
+
+.eg-instructions li + li {
+  border-top: 0.2mm solid #c3cbdc;
+}
+
+.eg-instructions li span {
+  min-width: 0;
+  font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.eg-instructions-sign {
+  width: 9mm;
+  height: 9mm;
+  flex: none;
+}
+
+/* Ten rules must still fit an A6 page. */
+.eg-instructions--many {
+  font-size: 8.5pt;
+  line-height: 1.25;
+}
+
+.eg-instructions--many li {
+  padding: 0.8mm 0;
+}
+
+.eg-instructions--many .eg-instructions-sign {
+  width: 7.5mm;
+  height: 7.5mm;
+}
+
+.eg-instructions--narrow ol {
+  padding: 1mm 2mm;
+}
+
+.eg-instructions--narrow li {
+  gap: 2mm;
+}
+
+.eg-instructions--narrow .eg-instructions-sign {
+  width: 7mm;
+  height: 7mm;
 }
 
 /* ---- Print ---- */
@@ -218,7 +298,7 @@
     text-align: left;
   }
 
-  /* Small paper has no room under the pass: the instructions are the next page. */
+  /* Small paper has no room under the pass: the notice is the next page. */
   .eg-badge-print .eg-instructions {
     display: block;
     break-before: page;
@@ -244,16 +324,128 @@
   .eg-badge-print .eg-pass:not(.eg-pass--narrow) {
     zoom: 1.2;
   }
+}
 
-  /* Top half: the pass. Bottom half: the safety instructions. */
+/*
+ * Safety notice on A4 and Letter: the pass takes the top half, the notice the rest of the sheet.
+ * The sheet has a fixed height (Letter; A4 in the next block) and no `vh`: browsers differ on it in
+ * print. The notice's room is a size container, so it can tell how much the pass has left: the
+ * large signs need 114 mm, and after a very tall pass (long names) the compact list above is
+ * printed instead of a second sheet.
+ */
+@media print and (min-width: 150mm) {
+  .eg-badge-print .eg-sheet {
+    display: flex;
+    flex-direction: column;
+    height: 268mm;
+  }
+
+  /* The wrapper starts the next copy's sheet, not the pass inside it. */
+  .eg-badge-print .eg-sheet + .eg-sheet {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .eg-badge-print .eg-sheet .eg-pass--copy {
+    break-before: auto;
+    page-break-before: auto;
+  }
+
   .eg-badge-print .eg-sheet-pass {
+    flex: none;
     min-height: 144mm;
   }
 
-  .eg-badge-print .eg-instructions {
-    break-before: auto;
+  .eg-badge-print .eg-notice-room {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     margin-top: 4mm;
-    padding: 6mm 10mm;
-    font-size: var(--eg-instructions-size);
+    container-type: size;
+  }
+
+  .eg-badge-print .eg-instructions {
+    flex: none;
+    break-before: auto;
+  }
+
+  @container (min-height: 114mm) {
+    .eg-badge-print .eg-instructions {
+      display: flex;
+      flex-direction: column;
+      flex: 1 0 auto;
+      font-size: var(--eg-n-pt);
+      line-height: var(--eg-n-line);
+    }
+
+    .eg-badge-print .eg-instructions header {
+      flex: none;
+      height: var(--eg-n-head);
+      gap: 3.5mm;
+      font-size: var(--eg-n-title);
+    }
+
+    .eg-badge-print .eg-instructions header svg {
+      width: calc(var(--eg-n-head) * 0.66);
+      height: calc(var(--eg-n-head) * 0.66);
+    }
+
+    .eg-badge-print .eg-instructions h2 {
+      font-size: 1em;
+      letter-spacing: 2px;
+    }
+
+    /* Cards of equal height that share whatever room there is; places come from noticeCells(). */
+    .eg-badge-print .eg-instructions ol {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(var(--eg-n-tracks), minmax(0, 1fr));
+      grid-auto-rows: 1fr;
+      gap: var(--eg-n-gap);
+      padding: var(--eg-n-pad);
+    }
+
+    /* Every card has its own border, in place of the lines between the rows of small paper. */
+    .eg-badge-print .eg-instructions li {
+      gap: 2.5mm;
+      padding: var(--eg-n-card-pad);
+      border: 0.3mm solid #b4bfd6;
+      border-radius: 2mm;
+      background: #f7f9fd;
+    }
+
+    /* The board: each sign above its text. */
+    .eg-badge-print .eg-instructions--stacked li {
+      flex-direction: column;
+      justify-content: center;
+      text-align: center;
+    }
+
+    /* Room for the longest text under every sign, so the signs of a row stand level. */
+    .eg-badge-print .eg-instructions--stacked li span {
+      min-height: calc(var(--eg-n-lines) * var(--eg-n-line) * 1em);
+    }
+
+    .eg-badge-print .eg-instructions .eg-instructions-sign {
+      width: var(--eg-n-sign);
+      height: var(--eg-n-sign);
+    }
+  }
+}
+
+/* Less room than A4 usually leaves (US Letter, a longer pass): the board's signs shrink. */
+@media print and (min-width: 150mm) {
+  @container (min-height: 114mm) and (max-height: 123mm) {
+    .eg-badge-print .eg-instructions--stacked .eg-instructions-sign {
+      width: calc(var(--eg-n-sign) * 0.82);
+      height: calc(var(--eg-n-sign) * 0.82);
+    }
+  }
+}
+
+@media print and (min-width: 150mm) and (min-height: 280mm) {
+  .eg-badge-print .eg-sheet {
+    height: 285mm;
   }
 }
